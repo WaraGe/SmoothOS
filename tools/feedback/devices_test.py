@@ -80,6 +80,35 @@ class Test(unittest.TestCase):
         for s in ('FG1.', 'FG1.%%%', 'FG1.aaaa', 'FG1.' + 'a' * 5):
             self.assertEqual(d.unpack(s), '')
 
+    def test_boundaries(self):
+        # --- v0.2.3 audit: stranger answers with missing cells, 5,000-digit numbers, huge CSV fields or bad bytes
+        # must be handled, not crash the tool with a traceback or ValueError (Python's int digit limit).
+        self.assertEqual(d.unpack(None), '')
+        self.assertEqual(d.unpack(''), '')
+        self.assertEqual(d.plain(None), '')
+        self.assertEqual(d.version('1' * 5000), (999999999,))
+        self.assertEqual(d.version(None), ())
+        self.assertGreater(d.version('0.2.3'), d.version('0.2.2'))
+        huge = d.Answer(answer(report(app='9' * 5000)))
+        self.assertEqual(len(huge.app), 5000)
+        self.assertIn(d.judge([huge])[0], ('숫자 없음', '제보 1건', '문제 제보 1건', '사용자 확인', '엇갈림', '문제 있음'))
+        self.assertEqual(d.Answer(answer('프레임 보간 0.2.3\n기기: A B (C)\nAndroid 15\n지난 보간: ' + '9' * 5000 + '분 1초, 평균 60 → 120fps\n')).seconds, None)
+        self.assertFalse(d.Answer(answer('프레임 보간 0.2.3\n기기: A B (C)\nAndroid 15\nSTAT rest=0 in_fps=' + '9' * 5000 + ' out_fps=120\n')).proven)
+        with self.assertRaises(SystemExit):
+            d.add('표시가 없는 README', {'x': '| x |'})
+        # a field longer than Python's 128 KiB csv default is read (raised to 1 MiB), still bounded
+        r, _ = self.run_tool([dict(self.good[0], **{d.MORE: '가' * 200_000})])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / 'bad.csv'
+            f.write_bytes(b'\xef\xbb\xbf' + '\x00'.join(self.good[0].keys()).encode() + b'\n')
+            r = subprocess.run([sys.executable, d.__file__, str(f)], capture_output=True, encoding='utf-8')
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn('Traceback', r.stderr)
+            r = subprocess.run([sys.executable, d.__file__, str(Path(t) / 'missing.csv')], capture_output=True, encoding='utf-8')
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn('Traceback', r.stderr)
+
     def test_readme(self):
         real = d.README.read_text('utf-8')
         once = d.add(real, {'AYN Odin3': '| AYN Odin3 | c | 15 | 0.21 | 2 |'})

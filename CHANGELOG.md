@@ -1,5 +1,40 @@
 # 변경 내역
 
+## 0.2.3 (2026-12-28)
+
+`v0.2.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 23). 이번 버전은 **`Vrr.mask` 멱등성(idempotence) 수정**과 **`tools/` 보조 스크립트 경계값 감사**, **상류 0.25/Engine 2 고지 기반 자체 발굴 1건**, 그리고 `Vrr`·`ColorOs`·`Broker`·`Update`·`Pack`·`Packs`·`Feedback`·`MainActivity`·`Live`의 심층 감사를 담았습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### `Vrr.mask` 멱등성 수정 (v0.2.3)
+
+- **재마스킹 시 쉼표가 사라지던 비멱등 버그 (버그 수정):** v0.2.2 퍼징에서 `{"api_key": [masked], "secret": ...}`를 다시 마스킹하면 `[masked],`가 값 하나(`NWS+`)로 먹혀 쉼표가 사라지던 문제가 확인되었습니다. 키워드:값 규칙(`token`·`secret`·`password`·`serial` 등)의 값 대안에 **이미 마스킹된 자리표시자(`[masked]`·`[token]`·`[email]`·`[phone]`·`[number]`·`[id]`·`[ip]`·`[mac]`·`[hex]`·`[hash]`·`[webhook]`·`[private-key]`)를 통째로 인식하는 대안을 맨 앞에 추가**해, 뒤따르는 쉼표·마침표·괄호·`&` 등이 보존됩니다.
+- **경계가 드러나며 생기던 비멱등 (규칙을 고정점까지 반복):** 한 항목을 마스킹하면 그 옆 글자의 경계(`\b`, `(?<!\d)`, `(?![A-Z0-9])`)가 새로 드러나 이전 규칙이 뒤늦게 맞는 경우가 있었습니다 — `x@y.com123-45-67890`(번호가 이메일 끝을 가림), `aa:bb:cc:dd:ee:ff123-45-67890`(MAC 끝 `\b`가 없음), `123-45-67890https://u:p@h/...`(URL `\b`가 없음) 등입니다. `Vrr.mask`가 **자기 출력에 규칙을 다시 적용해 더 이상 바뀌지 않는 고정점까지** 반복하도록 바꿨습니다(최대 12회, 규칙이 텍스트를 자리표시자로만 바꾸므로 반드시 수렴; 바뀐 것이 없으면 추가 검사는 없음). 각 패스는 기존의 선형 가드를 그대로 쓰므로 **선형 시간**입니다.
+- **검증:** 개발 중 구조·문자·유니코드 무작위/경계 퍼징 **380,000건에서 멱등 0차이**, 기존 토큰 마스킹 정확도(짧은 값 유지, 실제 토큰 마스킹) 유지. `VrrTest`에 `v023()` 회귀(신고 사례 `{"api_key": "[masked]", "secret": "..."}` → `{"api_key": [masked], "secret": [masked]}`와 재마스킹 동일, 경계 씨드 12종, 정확도 회귀, 고정 시드 구조·문자 퍼징 9,000건 멱등 0차이)를 추가했고, ReDoS 적대 입력 **4종**을 더했습니다(총 133종).
+
+### `tools/` 보조 스크립트 경계값·예외 처리 감사 (v0.2.3)
+
+- **`tools/feedback/devices.py`:** 설문 답은 낯선 사람이 보내는 CSV입니다. ① **5,000자리 숫자 → `ValueError`**(Python 3.11+ `int()` 4,300자리 제한)로 전체 실행이 중단되던 경로를 `version()`·보간 숫자 파싱 상한으로 막았습니다. ② Python 기본 128 KiB CSV 필드 제한을 넘는 긴 붙여넣기 진단이 `csv.Error`로 죽던 것을 **1 MiB 상한**으로 올리고, 읽기 오류(파일 없음·UTF-8 아님·CSV 오류)는 **트레이스백 대신 한 줄 안내**로 끝냅니다. ③ `unpack(None)`·`plain(None)`(짧은 행·빈 칸) 가드, `add()`의 README 표시 누락 시 명확한 `SystemExit`.
+- **`tools/api_check.py`:** ① `find_sdk()`가 플랫폼을 문자열로 정렬해 `android-9`가 `android-35`보다 뒤에 오던 문제를 **API 숫자 정렬**로 고쳤습니다. ② 미리보기 SDK의 비숫자 `since`(코드명)에서 `int()`가 죽던 `Api` 파싱을 `api_since()`로 안전하게 처리합니다(클래스/기본 수준으로 대체, 낮은 값으로 숨기지 않음). ③ 깨진 `api-versions.xml`·실행 오류는 트레이스백 대신 안내 후 소스 패턴 검사 결과를 보고합니다. ④ **`tools/api_check_test.py`** 경계 테스트 5건을 추가해 `tools/test.sh`에 넣었습니다.
+
+### 심층 감사 · 자체 발굴 (v0.2.3)
+
+- **`MainActivity` null 엔진 문구 (버그 수정):** 엔진이 보낸 `notes` 번들에 null 문자열이 들어 있으면 `s.startsWith("!")`에서 메인 스레드가 멈출 수 있어(null `Bundle.getString`), `notes()`·`told()`가 null을 빈 문구로 다루게 했습니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사):** 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.25**(2026-12-27)와 Engine 2 고지는 **캡처가 금지된 창(브라우저 비밀 모드·은행 앱)이 앞에 오면 보간을 쉬고 원래 화면을 보여 주지만, Android 13에서는 이 기능이 동작하지 않는다**(시스템이 금지된 창이 있는지 알려 주지 않아 전처럼 검게 보일 수 있으니 일반 탭을 쓰거나 보간을 끄라고 안내)고 기록합니다. SmoothOS의 `Live.guard`(ScreenCapture `containsSecureLayers`)도 Android 14(API 34) 이상에서만 동작하므로, **화질과 지연 설정에 6개 언어 주의문(`s_guard_note`)** — Android 14 이상은 보호 창에서 보간을 잠시 멈추고 원래 화면을 보여 주지만 Android 12·13은 시스템이 알려 주지 않아 검게 보일 수 있으니 보간을 끄거나 일반 탭을 쓰라는 안내 — 을 넣었습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·README 6종·릴리스 노트에 기록했습니다.
+- **전수 재점검:** `Vrr.java`(마스크·파서·JSON·백업/이력/이벤트·Doctor·명령 빌더·시리얼), `ColorOs.java`(잠금·apply/restore/vote·앱별 주기·진단·이벤트 기준선·importConfig·intOr), `Broker.java`(shell/engine/ask/start/ended/kill·배터리 폴백), `Update.java`(follow/downloadUrl/fetch/install/hand·체크섬), `Pack.java`·`Packs.java`(ZIP 상한·리다이렉트·임시 파일), `Feedback.java`(기기 칸 마스크·주석의 멱등성 설명 갱신), `MainActivity.java`(notes/told/form/credits/picture), `Live.java`(hud·guard·main)를 다시 점검했습니다. 위 항목 외 새 결함은 발견되지 않았습니다. **권한 9개 그대로, `.github/workflows` 추가 없음**, 순수 `#FFFFFF`/`#000000` 배경, 접이식(아코디언) 설정, 글꼴 배율 상한(1.25×/1.2×), 6개 언어 UI 유지.
+- **버전·문서:** `Vrr.VERSION_CODE = 23`, `Update.VERSION = 0.2.3`, `AndroidManifest.xml` versionCode 23 / versionName 0.2.3, `tools/test.sh` 기대값 23, README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` v0.2.3 이력·새 `s_guard_note`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.3 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,148개 참조/103클래스), `api_check_test.py` 5 tests OK, 다국어 문장 쌍, frame probe 등.
+- `VrrTest` **15,254검사** 통과(기존 15,167 + 87) — 신규 `v023()`: 6개 언어 What's New/credit v0.2.3 및 이력 유지, `s_guard_note` 6개 언어, `VERSION_CODE 23`·백업 export `versionCode 23`, 마스킹 멱등성(신고 사례·경계 씨드·정확도·퍼징 9,000건). ReDoS 적대 입력 **133종**: PC JVM 최대 약 51ms, 전체 약 1.09초.
+- `devices_test.py` 9 tests OK(경계 테스트 1건 추가: 5,000자리 숫자·큰 CSV 필드·NUL/깨진 파일·채움점 없는 README).
+- APK: `SmoothOS-0.2.3.apk`, **기존 키스토어 재사용**, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. APK 안 `assets/engine.txt`는 `number 3`, `assets/live/range.spv`·`assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함(v0.2.3), 권한 9개, versionCode 23 / versionName 0.2.3.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 마스킹 고정점 반복의 실제 진단 출력, 새 `s_guard_note` 주의문의 화질과 지연 설정 360dp/태블릿 가로 배치·TalkBack, 엔진 null 문구 가드는 PC JVM 테스트·컴파일·정적 API 31 검사 기준이며 OPD2515 실기기에서 확인하지 않았습니다.
+- 보호 창 보호(`Live.guard`)는 Android 14 이상에서만 동작하며 Android 12·13에서는 감지할 수 없습니다(이번에 화면에 정직하게 안내). 일반판 **SmoothEngine 3**의 실제 화질·GPU 시간(상류 PC 측정 +0.3~0.5ms/프레임)과 폭발 장면 겹침·빠른 불꽃 흐림은 상류도 PC 시험만 거쳤고 OPD2515에서는 측정하지 않았습니다.
+- ReDoS 133종 적대 입력 시간은 PC JVM 결과이고 기기 ART 속도는 별도 측정하지 않았습니다.
+
 ## 0.2.2 (2026-12-28)
 
 `v0.2.1` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 22). 이번 버전은 **`Feedback`·`Pack`·`Packs`·`Update`의 보안·안정성 전수 감사**(마스킹 일관성, ZIP 폭탄 엔트리 상한, 내려받은 엔진의 리다이렉트·체크섬 누락 경로, 임시 파일 정리)와 **상류 동향 자체 발굴 1건**, 그리고 앱 전반의 심층 감사 수정을 담았습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.

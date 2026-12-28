@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 22;
+    static final int VERSION_CODE = 23;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -3031,8 +3031,33 @@ final class Vrr {
 
     // ------------------------------------------------------------------ diagnostics masking
 
-    /** Removes things nobody should paste into an issue: serials, MACs, SSIDs, IPv4, e-mails, tokens, long hex. */
+    /**
+     * Removes things nobody should paste into an issue: serials, MACs, SSIDs, IPv4, e-mails, tokens, long hex.
+     *
+     * <p>v0.2.3: idempotent — {@code mask(mask(s)).equals(mask(s))}. Masking one item can expose a boundary the
+     * earlier rules look for (\b, (?&lt;!\d), (?![A-Z0-9])): a number after an address (x@y.com123-45-67890) hid the
+     * address's end until the number became [number], and an unmasked neighbor hid a MAC's word boundary. The
+     * rules therefore run again on their own output until nothing changes (every pass is linear; text without
+     * anything to mask finishes in one pass). A second problem was the keyword:value rule consuming the comma
+     * after an already-masked value ({"api_key": [masked], "secret": ...} lost the comma when masked again); the
+     * placeholder [masked]/[token]/... is now matched as a whole value on its own, so text after it survives.
+     */
     static String mask(String s) {
+        if (s == null) return "";
+        String t = maskOnce(s);
+        if (t.equals(s)) return t;  // nothing matched: s is already a fixed point
+        for (int pass = 0; pass < MASK_PASSES; ++pass) {
+            final String next = maskOnce(t);
+            if (next.equals(t)) return t;
+            t = next;
+        }
+        return t;
+    }
+
+    /** Upper bound on mask passes for one call (the rules only replace text with placeholders, so it settles). */
+    private static final int MASK_PASSES = 12;
+
+    private static String maskOnce(String s) {
         if (s == null) return "";
         String t = s;
         // v0.1.6: every rule below runs only when the text holds something it could possibly match. The guards are
@@ -3130,7 +3155,7 @@ final class Vrr {
         if (colons > 0 && sc.lowHas("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
         if (colons > 0 && sc.lowHas("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
-        if ((colons > 0 || eq) && hasKeywordValueShape(low) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
+        if ((colons > 0 || eq) && hasKeywordValueShape(low) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\\[(?:masked|token|email|phone|number|id|ip|mac|hex|hash|webhook|private-key)\\]|\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
         if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         if (digit && digitRun >= 15) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         if (hexRun >= 24) t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");

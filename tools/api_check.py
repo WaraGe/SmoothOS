@@ -97,6 +97,14 @@ def source_scan():
     return bad
 
 
+def platform_level(path):
+    """v0.2.3 audit: sort platforms by their API level, not as text ("android-9" would sort above "android-35" and
+    the newest api-versions.xml would never be picked when an old SDK is installed beside it). Unreadable names go last."""
+    name = Path(path).name
+    tail = name.rsplit("-", 1)[-1]
+    return int(tail) if tail.isdigit() else -1
+
+
 def find_sdk():
     cands = []
     for var in ("ANDROID_HOME", "ANDROID_SDK_ROOT", "FG_SDK"):
@@ -106,13 +114,27 @@ def find_sdk():
     cands += [Path.home() / ".cache/fg-tools/sdk", Path("/workspace/.cache/fg-tools/sdk"),
               Path.home() / ".cache/toolchain/sdk", Path("/workspace/.cache/toolchain/sdk")]
     for sdk in cands:
-        platforms = sorted((sdk / "platforms").glob("android-*")) if (sdk / "platforms").is_dir() else []
+        platforms = sorted(((sdk / "platforms").glob("android-*") if (sdk / "platforms").is_dir() else []),
+                           key=platform_level)
         for p in reversed(platforms):
             xml = p / "data/api-versions.xml"
             jar = p / "android.jar"
             if xml.is_file() and jar.is_file():
                 return p, xml, jar
     return None
+
+
+def api_since(value, default):
+    """v0.2.3 audit: an api-versions.xml written for a preview SDK may carry a non-numeric `since` (a code name such
+    as "Baklava"); int() used to crash the whole check. Such an entry is treated as the API it belongs to (or the
+    default when even that is unreadable), never as a low number that would hide an API-level problem."""
+    try:
+        return int(value if value is not None else default)
+    except (TypeError, ValueError):
+        try:
+            return int(default)
+        except (TypeError, ValueError):
+            return MAX_API + 1
 
 
 class Api:
@@ -123,14 +145,14 @@ class Api:
         root = ET.parse(str(xml)).getroot()
         for c in root.findall("class"):
             name = c.get("name")
-            since = int(c.get("since", "1"))
+            since = api_since(c.get("since"), 1)
             supers = [e.get("name") for e in c.findall("extends")] + [e.get("name") for e in c.findall("implements")]
             methods = {}
             for m in c.findall("method"):
-                methods[m.get("name")] = int(m.get("since", str(since)))
+                methods[m.get("name")] = api_since(m.get("since"), since)
             fields = {}
             for f in c.findall("field"):
-                fields[f.get("name")] = int(f.get("since", str(since)))
+                fields[f.get("name")] = api_since(f.get("since"), since)
             self.classes[name] = (since, supers, methods, fields)
         self._memo_m = {}
         self._memo_f = {}
@@ -315,10 +337,21 @@ def main():
     else:
         platform, xml, jar = sdk
         try:
-            bad += compile_and_check(platform, Api(xml))
-        except subprocess.CalledProcessError as e:
-            print("api check: compilation failed:", e)
-            return 1
+            api = Api(xml)
+        except (ET.ParseError, OSError, ValueError) as e:
+            # v0.2.3 audit: an unreadable or damaged api-versions.xml used to end the check with a traceback; the
+            # source pattern scan above still ran, so say so plainly and report its result.
+            print(f"api check: could not read {xml} ({e}); only the source pattern check ran")
+            api = None
+        if api is not None:
+            try:
+                bad += compile_and_check(platform, api)
+            except subprocess.CalledProcessError as e:
+                print("api check: compilation failed:", e)
+                return 1
+            except OSError as e:
+                print("api check: could not run the class check:", e)
+                return 1
     if bad:
         print(f"api check failed: {len(bad)} problem(s) for minSdk {MAX_API}")
         return 1

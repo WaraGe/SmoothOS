@@ -19,6 +19,8 @@ TWICE, MINUTE, BIGGEST = 1.8, 60, 200_000
 
 def unpack(s):
     """The diagnostics as text: as the app packs them (app/src/Feedback.java), or pasted as they are."""
+    if not isinstance(s, str):  # v0.2.3 audit: a missing cell (None from a short CSV row) is empty, not a crash
+        return ''
     s = s.strip()
     if not s.startswith('FG1.'):
         return s
@@ -32,7 +34,9 @@ def unpack(s):
 
 def plain(s, longest=60):
     """Nothing in a name may become a link, a table cell or HTML in the README."""
-    return re.sub(r'\s+', ' ', re.sub(r'[^\w .,()+/-]', ' ', s)).strip()[:longest]
+    if not isinstance(s, str):  # v0.2.3 audit: a missing cell or a number from a hand-built row
+        s = ''
+    return re.sub(r'\s+', ' ', re.sub(r'[^\w .,()+/-]', ' ', s)).strip()[:max(0, longest)]
 
 
 def find(pattern, s):
@@ -41,7 +45,9 @@ def find(pattern, s):
 
 
 def version(s):
-    return tuple(int(n) for n in re.findall(r'\d+', s))
+    """v0.2.3 audit: a stranger's answer can hold a 5,000-digit "version"; Python refuses int() past 4,300 digits,
+    so each numeric part is capped (999999999) instead of raising ValueError and ending the whole run."""
+    return tuple(int(n) if len(n) <= 9 else 999_999_999 for n in re.findall(r'\d+', s or ''))
 
 
 def age(a):
@@ -59,9 +65,10 @@ class Answer:
         self.engine = int((find(r'^(?:SmoothEngine |엔진 )번호: (\d{1,6})', d) or find(r'(?:SmoothEngine|엔진) (\d{1,6})', row[DEVICE]) or [0])[0])  # 0: before 0.24, which had none
         self.beta = bool(find(r'^프레임 보간 (베타) ', d))  # an app of its own with its own numbers: says nothing about the ordinary one
         self.seconds = self.fps = None
-        if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps(?:.*쉰 시간 (\d+)초)?', d):  # app/src/Session.java
+        # v0.2.3 audit: the numbers are bounded in the pattern too, so a huge run of digits can never reach int()
+        if m := find(r'^(?:지금|지난) 보간: (\d{1,6})분 (\d{1,6})초.*평균 (\d{1,4}) → (\d{1,4})fps(?:.*쉰 시간 (\d{1,6})초)?', d):  # app/src/Session.java
             self.seconds, self.fps = int(m[0]) * 60 + int(m[1]) - int(m[4] or 0), (float(m[2]), float(m[3]))
-        elif m := find(r'^STAT rest=0 .*?\bin_fps=([\d.]+) .*?\bout_fps=([\d.]+)', d):  # five seconds of it, copied while it was at work
+        elif m := find(r'^STAT rest=0 .*?\bin_fps=([\d.]{1,12}) .*?\bout_fps=([\d.]{1,12})', d):  # five seconds of it, copied while it was at work
             self.fps = float(m[0]), float(m[1])
         self.proven = bool(not self.beta and not find(r'^(시험 엔진|직접 만든 엔진): ', d) and self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))
         self.marks = {l.strip() for l in d.splitlines() if re.search(r'\(\d\d-\d\d \d\d:\d\d:\d\d\)$', l)} or {d}  # the dated lines of its log: two reports that share one are from one installation
@@ -99,8 +106,10 @@ def line(works):
 
 def add(readme, new):
     """`readme` with the lines in `new` ({device: line}) in the table between the marks; a device already there gets its new line."""
-    head, rest = readme.split(BEGIN)
-    body, tail = rest.split(END)
+    if BEGIN not in readme or END not in readme:
+        raise SystemExit(f'README에 사용자 확인 표시가 없습니다: {BEGIN} ... {END}')
+    head, rest = readme.split(BEGIN, 1)
+    body, tail = rest.split(END, 1)
     rows = {l.split('|')[1].strip().casefold(): l for l in body.splitlines() if l.startswith('| ') and not l.startswith('| 기기 |')}
     rows.update({k.casefold(): v for k, v in new.items()})
     return head + BEGIN + '\n| 기기 | 칩 | Android | 확인한 버전 | 제보 |\n|---|---|---|---|---|\n' + ''.join(rows[k] + '\n' for k in sorted(rows)) + END + tail
@@ -112,14 +121,26 @@ def main():
     p.add_argument('--add', nargs='+', default=[], metavar='DEVICE')
     p.add_argument('--readme', type=Path, default=README)
     a = p.parse_args()
-    with a.answers.open(encoding='utf-8-sig', newline='') as f:
-        rows = csv.DictReader(f)
-        if missing := {RESULT, WHAT, GAME, LONG, MORE, DEVICE, DIAG, PUBLIC} - set(rows.fieldnames or ()):
-            sys.exit(f'설문지의 답이 아닙니다. 없는 칸: {", ".join(sorted(missing))}')
-        devices = defaultdict(list)
-        for r in rows:
-            x = Answer({k: v or '' for k, v in r.items() if k})
-            devices[x.device.casefold()].append(x)
+    # v0.2.3 audit: the answers come from strangers, so a malformed file is reported instead of crashing with a
+    # traceback: field_size_limit used to be Python's 128 KiB default (a long pasted diagnostic raised csv.Error),
+    # and a missing file, NUL byte or broken encoding raised straight out of main. The limit is raised to 1 MiB, still
+    # bounded, and every read error ends with one clear line.
+    csv.field_size_limit(1_000_000)
+    try:
+        with a.answers.open(encoding='utf-8-sig', newline='') as f:
+            rows = csv.DictReader(f)
+            if missing := {RESULT, WHAT, GAME, LONG, MORE, DEVICE, DIAG, PUBLIC} - set(rows.fieldnames or ()):
+                sys.exit(f'설문지의 답이 아닙니다. 없는 칸: {", ".join(sorted(missing))}')
+            devices = defaultdict(list)
+            for r in rows:
+                x = Answer({k: v or '' for k, v in r.items() if k})
+                devices[x.device.casefold()].append(x)
+    except OSError as e:
+        sys.exit(f'답 파일을 읽지 못했습니다: {a.answers} ({e})')
+    except UnicodeDecodeError as e:
+        sys.exit(f'답 파일의 글자를 읽지 못했습니다(UTF-8이 아닙니까?): {a.answers} ({e})')
+    except csv.Error as e:
+        sys.exit(f'CSV를 읽지 못했습니다: {a.answers} ({e})')
     for k, xs in sorted(devices.items(), key=lambda i: -len(i[1])):
         print(f'{xs[-1].device}{f" ({xs[-1].chip})" if xs[-1].chip else ""}: {judge(xs)[0]}, 답 {len(xs)}개')
         print('\n'.join(x.text() for x in xs) + '\n')

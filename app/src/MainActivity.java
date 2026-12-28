@@ -2088,6 +2088,9 @@ public class MainActivity extends Activity {
         final LinearLayout fold = Ui.fold(this, in, t("화질과 지연 설정", "Picture and latency settings"));
         Ui.gap(fold, 10);
         list(0, fold);
+        // v0.2.3 (self discovery, upstream 0.25 / Engine 2 note): capture-blocked windows (a browser's secret mode,
+        // a banking app) are stepped aside for on Android 14+; on Android 12/13 the system does not tell us, so say so.
+        Ui.note(this, fold, Lang.s("s_guard_note"), 8);
     }
 
     /** A place for what the engine says belongs on this page. */
@@ -2142,6 +2145,7 @@ public class MainActivity extends Activity {
 
     /** Words of the engine: Korean, "|", English. `before` them if there are any. */
     private static String told(String before, String s) {
+        if (s == null) return "";  // v0.2.3 audit: an engine's notes bundle may hold a null string
         final int at = s.indexOf('|');
         return at < 0 ? "" : before + t(s.substring(0, at), s.substring(at + 1));
     }
@@ -2152,7 +2156,10 @@ public class MainActivity extends Activity {
         for (Map.Entry<String, TextView> e : notes.entrySet()) {
             final Choices.Item i = listed.item(e.getKey());
             final boolean on = listed.on(i.key, Link::kept), wait = i.ask != null && !live && !on;
-            final String s = now == null || !on ? "" : now.getString(i.key, "");
+            // v0.2.3 audit: Bundle.getString returns null for a key stored with a null value (an engine outside this
+            // app builds the notes bundle); startsWith/substring on it used to crash the main thread.
+            final String raw = now == null || !on ? "" : now.getString(i.key, "");
+            final String s = raw == null ? "" : raw;
             Ui.say(e.getValue(), wait ? t("연결한 뒤 켤 수 있습니다.", "Can be turned on once connected.") : told("", s.startsWith("!") ? s.substring(1) : s));
             Ui.show(e.getValue(), e.getValue().length() > 0);
             e.getValue().setTextColor(s.startsWith("!") ? Ui.WARN : Ui.DIM);

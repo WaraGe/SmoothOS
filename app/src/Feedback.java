@@ -25,8 +25,8 @@ final class Feedback {
         // v0.2.2 audit: the device line (manufacturer, model, Android, app and engine) went into the form unmasked,
         // while the report was already masked at its source (Starter.report). Mask it here, once, so a model string or
         // engine name that holds an e-mail, serial or token cannot leak through the form address. The report itself is
-        // not masked again: Vrr.mask is not idempotent on punctuation right after a masked value ("x=[masked]," would
-        // lose its comma), so it is masked exactly once, where it is built.
+        // not masked again: it is masked exactly once, where it is built (v0.2.3 made Vrr.mask idempotent, so masking
+        // it again would be harmless, but one masking point stays simpler to follow).
         device = Vrr.mask(device);
         // v0.2.1 audit: an out-of-range log offset (negative, past the end, or 0 from a missing marker) used to throw
         // StringIndexOutOfBounds; clamp it instead so the whole report is still packed and sent.
