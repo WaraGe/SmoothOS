@@ -134,7 +134,8 @@ final class ColorOs {
         }
 
         synchronized String text() {
-            return out.toString(StandardCharsets.UTF_8);
+            // v0.1.9 audit: ByteArrayOutputStream.toString(Charset) is API 33; minSdk is 31 (Android 12/12L).
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 

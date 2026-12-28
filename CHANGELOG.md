@@ -1,5 +1,47 @@
 # 변경 내역
 
+## 0.1.9 (2026-12-28)
+
+`v0.1.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 19). **확인 · 복구 명령의 기기 시리얼 `[지우기]` 컴팩트 버튼**, **`Vrr.sortApps` 정렬 키 사전 계산(Schwartzian transform, 적대 입력 `sortApps huge` 약 20ms → 약 3ms, 40,000건 비교 0차이)**, **자체 발굴 1건(qoqoqi 0.25 릴리스가 2026-12-28에 앱 버전은 그대로 두고 배포 파일만 엔진 3으로 교체)**, **Android 12/12L(minSdk 31)에서 API 33 메서드로 죽을 수 있던 호환성 버그와 보안·파서 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 새 기능
+
+- **기기 시리얼 `[지우기]` 원탭 버튼 (v0.1.9):**
+  - 120Hz 페이지의 접이식 **확인 · 복구 명령 (CMD / PowerShell / Shell)** 영역에서 **기기 시리얼 (-s)** 입력칸 옆에 컴팩트 **`[지우기]`** 버튼을 추가했습니다. 입력칸에 값이 있거나 저장된 유효 시리얼(`adbSerial`)이 있을 때만 보이고, 비어 있고 저장된 시리얼도 없으면 숨깁니다(`Vrr.hasSerialToClear`).
+  - 누르면 입력칸·저장된 `adbSerial`·오류 문구를 모두 지우고 복사용 명령 3탭을 다시 만들어 **현재 상태 확인 4줄·Doctor 조치 필요 항목·Doctor 행별 명령이 모두 기본 `adb ...` 형식으로 즉시** 돌아갑니다. 이미 열려 있는 다이얼로그의 글자는 다시 열 때 반영됩니다.
+  - 입력칸과 버튼은 한 줄(`Ui.line`)에서 입력칸이 남는 너비를 차지하도록 두어 360dp에서도 버튼 라벨이 잘리지 않고 다음 줄로 감쌀 수 있습니다. 6개 언어 키 `s_cmd_serial_clear`를 추가했습니다.
+- **`Vrr.sortApps` 정렬 키 사전 계산 (v0.1.9):**
+  - v0.1.8 측정에서 적대 입력 최대 시간은 `sortApps huge`(약 40~80ms)에 남아 있었습니다. 비교기 안에서 매번 하던 라벨 조회·공백 접기(`foldSpaces`)·소문자 변환·주사율/설치 여부 확인을 패키지마다 **한 번만** 계산하도록 바꿨습니다(Schwartzian transform). 비교기는 미리 만든 키(접힌 소문자 이름, Hz, 설치 플래그, 패키지명)만 비교하며, `이름 → 패키지명`의 전순서라 결과는 같습니다.
+  - **출력 동등성:** 이전 구현과 **40,000건(무작위 10,000세트 × 4정렬) 비교에서 0건 차이**, `VrrTest`에도 무작위 400세트 × 4정렬(1,600비교)과 라벨 함수가 패키지당 1회만 호출(`labelCalls == 300`), 주사율순은 설치 확인을 아예 부르지 않음(`instCalls == 0`)을 검증하는 회귀 테스트를 추가했습니다.
+  - **성능(PC JVM):** `sortApps huge`와 같은 2,000개 입력에서 이전 구현 약 20ms → 새 구현 약 3ms(각 7회 최솟값). `VrrTest` ReDoS 120종 최대는 이제 `sortApps huge`가 아니라 `mask keyword colon long` 약 40ms이고, 전체는 약 0.87초입니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — qoqoqi 0.25 릴리스의 엔진 3 교체 (v0.1.9):**
+  - [qoqoqi/android-frame-interpolation Releases](https://github.com/qoqoqi/android-frame-interpolation/releases)의 **0.25** 릴리스는 2026-12-27에 나왔지만, **2026-12-28에 앱 버전과 이름은 그대로 둔 채 배포 파일만 엔진 3이 든 것으로 바꿨습니다**(“이미 설치했다면 업데이트 확인으로 엔진만 받으면 됩니다”). 같은 버전 번호 `0.25`라도 파일에 든 엔진이 2 또는 3일 수 있습니다.
+  - 반영: SmoothOS 0.1.9는 엔진 2가 든 `0.25` 스냅샷을 기반으로 하며 상류 파일을 자동으로 받지 않습니다. **출처 · 라이선스** 접기에 `s_upstream_engine_note`(6개 언어)를 추가해 “엔진 번호는 앱 버전과 따로 확인하라”는 주의와 출처를 표시합니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Android 12/12L(minSdk 31) API 33 메서드 호출 (버그):** 앱은 `minSdkVersion 31`을 선언하지만 Java 11 라이브러리인 `ByteArrayOutputStream.toString(Charset)`(ColorOs `Sink.text`, Broker `Out.text`), `InputStream.transferTo`(Broker `unpack`), `InputStream.readAllBytes`(MainActivity `legal`), `Files.readString`(Broker 배터리 온도·용량·충전 상태 읽기 3곳)은 **API 33** 메서드입니다. Android 12/12L에서 `ColorOs.exec` 결과를 읽을 때 `NoSuchMethodError`(Error)가 나 `exec`의 `IOException` 가드도 피해 스레드가 죽을 수 있었습니다. 각각 `new String(baos.toByteArray(), StandardCharsets.UTF_8)`(API 1), 버퍼 복사 루프, `Pack.read(in, 1<<20)`, `Files.readAllBytes(...)`(API 26)로 바꿨습니다. 컴파일된 클래스에서 android `api-versions.xml`과 대조해 API 31 초과 메서드 참조가 **0개**임을 확인했습니다.
+- **`Broker.ask` 자식 프로세스 누수 (버그):** 출력이 EOF에 이르렀지만 자식이 1초 안에 끝나지 않으면 반환하면서 `finally`가 감시 스레드를 깨워 종료시켜, 자식을 아무도 끝내지 않던 경로를 `waitFor(1s)` 실패 시 `destroyForcibly()`로 고쳤습니다.
+- **`Vrr.mask` 누락 패턴 보강:** New Relic 계정 API 키 `NRAK-`, Grafana 서비스 계정 토큰 `glsa_`, SonarQube 토큰 `squ_`, RubyGems API 키 `rubygems_`, Pinecone API 키 `pcsk_`, Netlify 토큰 `nfp_`를 추가했습니다. 일반 `key=value` 규칙에는 `account key`·`subscription key`를 추가해 Azure 연결 문자열 `AccountKey=...`와 `Ocp-Apim-Subscription-Key`도 가립니다. 모두 원문 접두 문자열 가드가 있어 선형이며, `VrrTest` 적대 입력 113→120종과 런타임 조합(`cat(...)`) 회귀 테스트를 추가했습니다(소스에 가짜 토큰 리터럴 없음).
+- **전수 재점검 요약:** `Vrr.java`의 JSON 파서 엄격성(리터럴 뒤 쓰레기·쉼표 누락·유니코드 이스케이프 중복 키·비유한 숫자·단독 서로게이트 거부), `Vrr.clip`/`clipCodePoints`의 서로게이트 처리, `ColorOs.java`의 잠금(`AtomicBoolean`·`ROOT_LOCK`·`HIST_LOCK`·`EV_LOCK`)과 NPE 가드, `Update.java`의 리다이렉트 allowlist·체크섬·`busy` 복구, `MainActivity.java`의 스레드 시작 가드·백업/복원·Doctor/앱 목록 필터, `Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`의 타일 연타 `compareAndSet`·스레드 가드에서 이번 버전에 새로 고칠 결함은 위 항목 외에 발견되지 않았습니다. **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), 권한 9개 그대로(신규 없음), 6개 언어, `.github/workflows` 추가 없음. 새 시리얼 줄·[지우기] 버튼·출처 안내는 기존 360dp·태블릿 가로 줄바꿈 패턴을 따릅니다.
+- **버전:** `Vrr.VERSION_CODE = 19`, `Update.VERSION = 0.1.9`, `AndroidManifest.xml` versionCode 19 / versionName 0.1.9, `tools/test.sh` 기대값 19, README 6종·CHANGELOG·docs·`s_whats_new_*`·`s_credit_text` 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.1.9 agrees in manifest, READMEs, CHANGELOG and Update.java`, 442개 다국어 문장 쌍, frame probe 등 모두 OK.
+- `VrrTest` **14,921검사** 통과 — 신규 `v019()`: 새 6개 언어 키(`s_cmd_serial_clear`, `s_upstream_engine_note`)·형식·출처, `hasSerialToClear` 경계(빈 칸·공백·잘못된 저장값·유효 저장값), `sortApps` 무작위 동등성 1,600비교·라벨/설치 함수 호출 횟수, 새 마스킹 패턴 6종+Azure 키 2종(런타임 조합)·일반 문자열 유지. ReDoS 적대 입력 **120종**: 최대 약 40ms(`mask keyword colon long`), 전체 약 0.87초(`sortApps huge`는 수 ms로 내려옴).
+- `sortApps` 출력 동등성: 이전 구현과 **40,000건 비교 0건 차이**(임시 하네스, 저장소 밖 `/workspace/tmp/v019bench`). 같은 2,000개 입력에서 이전 구현 약 20ms → 새 구현 약 3ms(PC JVM, 각 7회 최솟값).
+- API 수준 점검: 컴파일된 앱 클래스의 메서드 참조를 Android 35 `api-versions.xml`과 대조해 API 31 초과 참조 0개(수정 전 4종: `ByteArrayOutputStream.toString(Charset)`×2, `InputStream.transferTo`, `InputStream.readAllBytes`; `Files.readString` 3곳은 API 표에 없음).
+- 새 테스트의 토큰은 모두 런타임 조합(`cat(...)`)이며 가짜 토큰 리터럴은 없습니다.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 시리얼 `[지우기]` 버튼의 360dp·태블릿 가로 배치, TalkBack, 실제 탭으로 3탭·상태 확인·Doctor 명령이 기본 `adb ...`로 바뀌는 동작은 기기 확인 전입니다.
+- `sortApps` 40,000건 동등성과 약 20ms→약 3ms 계측은 PC JVM 결과이며, 기기 ART에서의 체감 속도는 별도로 측정하지 않았습니다.
+- API 33 메서드 호환성 수정은 코드·JVM 컴파일·클래스 메서드 대조 기준이며, Android 12/12L 실기기나 에뮬레이터에서 직접 실행해 확인하지 않았습니다.
+- 새 `Vrr.mask` 패턴(New Relic·Grafana·SonarQube·RubyGems·Pinecone·Netlify, Azure AccountKey/Subscription-Key)은 합성 입력 테스트만 했고 실제 기기 진단 문자열의 오탐·누락은 확인하지 않았습니다.
+- 상류 0.25의 엔진 3 교체 안내는 qoqoqi Releases 페이지 관찰 기반이며, SmoothOS 0.1.9에 엔진 3을 넣거나 상류 파일을 받아오지는 않았습니다. `Broker.ask` 누수 수정도 실기기에서 재현하지 않았습니다.
+
 ## 0.1.8 (2026-12-28)
 
 `v0.1.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 18). **`확인 · 복구 명령` 접이식의 선택형 기기 시리얼(-s) 입력칸(엄격 allowlist, 복사·맞춤 ADB 명령 자동 반영, 잘못된 값은 오류만 표시)**, **`Vrr.mask` 사업자등록번호 선형 스캔·필요 조건 가드 최적화(적대 입력 약 55ms → 약 6~15ms, 이전 구현과 41,771건 0차이)**, **자체 발굴 1건(dsk66625 README의 ColorOS 17 `overridePeakRefreshRateIfNeed` — 전역 투표 중 `peak_refresh_rate` 자동 상승 안내)**, **보안·파서·스레드·UI/UX 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.

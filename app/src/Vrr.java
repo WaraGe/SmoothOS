@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 18;
+    static final int VERSION_CODE = 19;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -314,44 +314,56 @@ final class Vrr {
     static List<String> sortApps(java.util.Collection<String> pkgs, Map<String, Integer> rates,
                                  java.util.function.Function<String, String> label,
                                  java.util.function.Predicate<String> installed, int sort) {
-        final List<String> out = new ArrayList<>();
+        final ArrayList<String> out = new ArrayList<>();
         if (pkgs == null) return out;
         final java.util.LinkedHashSet<String> uniq = new java.util.LinkedHashSet<>();
         for (String p : pkgs) if (p != null) uniq.add(p);
-        out.addAll(uniq);
+        if (uniq.isEmpty()) return out;
         final Map<String, Integer> r = rates == null ? java.util.Collections.<String, Integer>emptyMap() : rates;
-        final java.util.Comparator<String> byName = (a, b) -> {
-            final String la = label == null ? null : label.apply(a);
-            final String lb = label == null ? null : label.apply(b);
-            final String na = foldSpaces(la == null || la.isEmpty() ? a : la).toLowerCase(java.util.Locale.ROOT);
-            final String nb = foldSpaces(lb == null || lb.isEmpty() ? b : lb).toLowerCase(java.util.Locale.ROOT);
-            final int c = na.compareTo(nb);
-            return c != 0 ? c : a.compareTo(b);
-        };
-        if (sort == SORT_RATE) {
-            out.sort((a, b) -> {
-                final int ha = rateOf(r.get(a)), hb = rateOf(r.get(b));
-                if (ha != hb) return hb - ha;  // high Hz first, unassigned (0) last
-                return byName.compare(a, b);
-            });
-        } else if (sort == SORT_UNINSTALLED) {
-            out.sort((a, b) -> {
-                boolean ia = true, ib = true;
+        final boolean byRate = sort == SORT_RATE, byInst = sort == SORT_UNINSTALLED;
+        // v0.1.9: Schwartzian transform — look up the label, fold spaces, lower-case it, and read the rate / installed
+        // flag ONCE per package instead of on every comparison. The comparator below then only compares precomputed
+        // keys (the old version called the label function and folded its text O(n log n) times: sortApps huge
+        // ~40-80 ms on a PC JVM, now a few ms). Key order is total (name, then package), so the result is identical.
+        final Key[] keys = new Key[uniq.size()];
+        int k = 0;
+        for (String p : uniq) {
+            final Key key = new Key();
+            key.pkg = p;
+            final String la = label == null ? null : label.apply(p);
+            key.name = foldSpaces(la == null || la.isEmpty() ? p : la).toLowerCase(java.util.Locale.ROOT);
+            key.hz = byRate ? rateOf(r.get(p)) : 0;
+            boolean inst = true;
+            if (byInst && installed != null) {
                 try {
-                    ia = installed == null || installed.test(a);
+                    inst = installed.test(p);
                 } catch (RuntimeException ignored) {
+                    inst = true;  // v0.1.6 audit: a failing installed check counts as installed (kept)
                 }
-                try {
-                    ib = installed == null || installed.test(b);
-                } catch (RuntimeException ignored) {
-                }
-                if (ia != ib) return ia ? -1 : 1;
-                return byName.compare(a, b);
-            });
-        } else {
-            out.sort(byName);
+            }
+            key.installed = inst;
+            keys[k++] = key;
         }
+        final java.util.Comparator<Key> cmp = (a, b) -> {
+            if (byRate) {
+                if (a.hz != b.hz) return b.hz - a.hz;  // high Hz first, unassigned (0) last
+            } else if (byInst) {
+                if (a.installed != b.installed) return a.installed ? -1 : 1;
+            }
+            final int c = a.name.compareTo(b.name);
+            return c != 0 ? c : a.pkg.compareTo(b.pkg);
+        };
+        Arrays.sort(keys, cmp);
+        out.ensureCapacity(keys.length);
+        for (Key key : keys) out.add(key.pkg);
         return out;
+    }
+
+    /** v0.1.9: one precomputed sort key of sortApps (package, folded lower-case name key, Hz, installed flag). */
+    private static final class Key {
+        String pkg, name;
+        int hz;
+        boolean installed;
     }
 
     /** v0.1.6: the Hz of a saved preset for sorting; unassigned, released or invalid presets count as 0 (last). */
@@ -3098,11 +3110,14 @@ final class Vrr {
         if (sc.tHas(t, "PMAK-")) t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
         if (sc.tHas(t, "hvs.")) t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
         if (sc.tHas(t, "AGE-SECRET-KEY-1")) t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
+        // v0.1.9 audit: New Relic, Grafana, SonarQube, RubyGems, Pinecone and Netlify token prefixes.
+        if (sc.tHas(t, "NRAK-")) t = t.replaceAll("\\bNRAK-[A-Z0-9]{20,}\\b", "[token]");
+        if (sc.anyLow("glsa_", "squ_", "rubygems_", "pcsk_", "nfp_")) t = t.replaceAll("(?i)\\b(?:glsa|squ|rubygems|pcsk|nfp)_[A-Za-z0-9_-]{20,}\\b", "[token]");
         if (digit && dashes > 0 && digitRun >= 5) t = maskBizNumbers(t);
         if (colons > 0 && sc.lowHas("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
         if (colons > 0 && sc.lowHas("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
-        if ((colons > 0 || eq) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
+        if ((colons > 0 || eq) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
         if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         if (digit && digitRun >= 15) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         if (hexRun >= 24) t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
@@ -3272,6 +3287,14 @@ final class Vrr {
     static final int SERIAL_MAX = 64;
     /** Strict allowlist for the optional serial: letters, digits, dot, underscore, colon and hyphen only. */
     static final String SERIAL_PATTERN = "[A-Za-z0-9._:-]{1,64}";
+
+    /**
+     * v0.1.9: whether the compact [지우기] button belongs beside the serial box — the box holds any text (valid or
+     * not) or a valid serial is saved. Empty box, whitespace-free saved value and invalid saved text hide it.
+     */
+    static boolean hasSerialToClear(String fieldText, String savedSerial) {
+        return (fieldText != null && !fieldText.isEmpty()) || (savedSerial != null && !cleanSerial(savedSerial).isEmpty());
+    }
 
     /** Whether the exact string matches the serial allowlist: no space, quote, ; & | $ ` newline or other symbol. */
     static boolean validSerial(String s) {

@@ -239,7 +239,9 @@ public class Broker extends Binder {
                 if (!to.getCanonicalPath().startsWith(new File(DIR).getCanonicalPath() + File.separator)) continue;
                 to.delete();
                 try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
-                    in.transferTo(out);
+                    // v0.1.9 audit: InputStream.transferTo is API 33; copy with a plain buffer for Android 12/12L (minSdk 31).
+                    final byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
                 }
                 keep(to);
             }
@@ -393,7 +395,8 @@ public class Broker extends Binder {
             }
 
             synchronized String text() {
-                return buf.toString(java.nio.charset.StandardCharsets.UTF_8);
+                // v0.1.9 audit: ByteArrayOutputStream.toString(Charset) is API 33 (minSdk 31).
+                return new String(buf.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
             }
         }
         final Out out = new Out();
@@ -822,7 +825,7 @@ public class Broker extends Binder {
         if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L) return batteryTempC;
         float v = Float.NaN;
         try {
-            v = Vrr.parseBatteryTempTenths(Files.readString(new File("/sys/class/power_supply/battery/temp").toPath()));
+            v = Vrr.parseBatteryTempTenths(new String(Files.readAllBytes(new File("/sys/class/power_supply/battery/temp").toPath()), StandardCharsets.UTF_8));  // v0.1.9: Files.readString is not API 31
         } catch (Throwable ignored) {
         }
         if (!Float.isNaN(v)) {
@@ -872,10 +875,10 @@ public class Broker extends Binder {
         boolean charging = false;
         try {
             final File f = new File("/sys/class/power_supply/battery/capacity");
-            if (f.exists()) cap = Integer.parseInt(Files.readString(f.toPath()).trim());
+            if (f.exists()) cap = Integer.parseInt(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim());  // v0.1.9: Files.readString is not API 31
             final File st = new File("/sys/class/power_supply/battery/status");
             if (st.exists()) {
-                final String s = Files.readString(st.toPath());
+                final String s = new String(Files.readAllBytes(st.toPath()), StandardCharsets.UTF_8);
                 charging = s.contains("Charging") || s.contains("Full");
             }
         } catch (Throwable ignored) {
@@ -1024,7 +1027,9 @@ public class Broker extends Binder {
                     if (room > 0) b.write(part, 0, Math.min(n, room));
                 }
             }
-            p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS);
+            // v0.1.9 audit: EOF on stdout does not mean the child ended. If it still runs after a second, end it here
+            // (the finally below stops the watchdog, so otherwise nothing would).
+            if (!p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
             return b.toString("UTF-8");
         } catch (InterruptedException e) {
             if (p != null) p.destroyForcibly();

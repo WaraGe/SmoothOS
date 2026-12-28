@@ -143,8 +143,10 @@ public class MainActivity extends Activity {
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
     // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
+    // v0.1.9: compact [지우기] button shown while the box or the saved serial has a value.
     private EditText smoothCmdSerial;
     private TextView smoothCmdSerialBad;
+    private Button smoothCmdSerialClear;
     private String smoothAdbSerial = "";
     private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
     private LinearLayout smoothAppList;
@@ -952,10 +954,34 @@ public class MainActivity extends Activity {
         // every copied and tailored command; an invalid one shows a clear error and is never applied.
         final TextView serialLabel = Ui.bold(this, Lang.s("s_cmd_serial_label"), 14, Ui.TEXT);
         f5.addView(serialLabel); Ui.gap(serialLabel, 6);
+        // v0.1.9: the serial box and its compact [지우기] button share one line; the box takes the remaining width
+        // so the button wraps inside 360 dp and never clips (same pattern as helpRow's ? buttons).
+        final LinearLayout serialRow = Ui.line(this);
+        f5.addView(serialRow);
         smoothCmdSerial = Ui.editText(this, Lang.s("s_cmd_serial_hint"), 15, false);
         smoothCmdSerial.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         smoothCmdSerial.setText(smoothAdbSerial);
-        f5.addView(smoothCmdSerial); Ui.gap(smoothCmdSerial, 4);
+        serialRow.addView(smoothCmdSerial, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        smoothCmdSerialClear = new Button(this);
+        smoothCmdSerialClear.setText(Lang.s("s_cmd_serial_clear"));
+        smoothCmdSerialClear.setAllCaps(false);
+        Ui.size(smoothCmdSerialClear, 15, 1.2f);
+        smoothCmdSerialClear.setMinHeight(Ui.dp(this, 48));
+        smoothCmdSerialClear.setMinimumHeight(Ui.dp(this, 48));
+        smoothCmdSerialClear.setMinWidth(0);
+        smoothCmdSerialClear.setMinimumWidth(0);
+        smoothCmdSerialClear.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        smoothCmdSerialClear.setSingleLine(false);
+        smoothCmdSerialClear.setStateListAnimator(null);
+        smoothCmdSerialClear.setElevation(0);
+        Ui.look(smoothCmdSerialClear, false);
+        smoothCmdSerialClear.setContentDescription(Lang.s("s_cmd_serial_clear") + " — " + Lang.s("s_cmd_serial_label"));
+        smoothCmdSerialClear.setOnClickListener(v -> clearCmdSerial());
+        smoothCmdSerialClear.setVisibility(View.GONE);
+        final LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clearLp.leftMargin = Ui.dp(this, 8);
+        serialRow.addView(smoothCmdSerialClear, clearLp);
+        Ui.gap(serialRow, 4);
         smoothCmdSerialBad = Ui.note(this, f5, Lang.s("s_cmd_serial_bad"), 2);
         smoothCmdSerialBad.setTextColor(Ui.WARN);
         smoothCmdSerialBad.setVisibility(View.GONE);
@@ -968,6 +994,7 @@ public class MainActivity extends Activity {
                 applyCmdSerial(s == null ? "" : s.toString());
             }
         });
+        updateCmdSerialClear();
         smoothCmdTab = Ui.choice(this, f5, CMD_TABS, Lang.s("s_cmd_tab_cmd"), Lang.s("s_cmd_tab_ps"), Lang.s("s_cmd_tab_sh"));
         smoothCmdView = Ui.text(this, smoothCmds[Math.max(0, Math.min(smoothCmdSel, smoothCmds.length - 1))], 12, Ui.TEXT);
         smoothCmdView.setTypeface(Typeface.MONOSPACE);
@@ -1673,6 +1700,38 @@ public class MainActivity extends Activity {
             }
         }
         rebuildCmds();
+        updateCmdSerialClear();
+    }
+
+    /**
+     * v0.1.9: [지우기] — clears the serial box, the saved adbSerial and any error message, then rebuilds every copied
+     * and tailored command (3 tabs, status check, Doctor fix sheet / row dialogs) back to plain `adb ...` at once.
+     */
+    private void clearCmdSerial() {
+        if (smoothCmdSerial != null) {
+            final CharSequence cur = smoothCmdSerial.getText();
+            if (cur != null && cur.length() > 0) {
+                final boolean prev = smoothFilling;
+                smoothFilling = true;
+                try {
+                    smoothCmdSerial.setText("");
+                } finally {
+                    smoothFilling = prev;
+                }
+            }
+        }
+        smoothAdbSerial = "";
+        if (Link.prefs != null) Link.prefs.edit().remove("adbSerial").apply();
+        if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+        rebuildCmds();
+        updateCmdSerialClear();
+    }
+
+    /** v0.1.9: the compact [지우기] button is visible only while the box holds text or a valid serial is saved. */
+    private void updateCmdSerialClear() {
+        if (smoothCmdSerialClear == null) return;
+        final CharSequence cur = smoothCmdSerial == null ? null : smoothCmdSerial.getText();
+        Ui.show(smoothCmdSerialClear, Vrr.hasSerialToClear(cur == null ? "" : cur.toString(), smoothAdbSerial));
     }
 
     private static boolean blankSerial(String s) {
@@ -2341,6 +2400,8 @@ public class MainActivity extends Activity {
         in = Ui.fold(this, in, t("출처와 라이선스", "Credits and licenses"));
         Ui.gap(in, 10);
         Ui.note(this, in, Lang.s("s_credit_text"), 0);
+        // v0.1.9 (self discovery, qoqoqi Releases): upstream v0.25 files were swapped to engine 3 without a version bump.
+        Ui.note(this, in, Lang.s("s_upstream_engine_note"), 4);
         Ui.note(this, in, t("프레임 보간: qoqoqi\n소스가 공개된 앱입니다. 라이선스는 GPL-3.0-or-later이고, 출처를 밝히면 소스를 공개하지 않고도 쓸 수 있는 예외가 있습니다. 보증은 없습니다.", "Frame interpolation by qoqoqi\nThe source is open. The license is GPL-3.0-or-later, with an exception for use without publishing the source if you name where it comes from. There is no warranty."), 0);
         Ui.note(this, in, t("보간 코드와 셰이더는 직접 만들었습니다. 엔진의 큰 구조는 MAKO FG의 공개 문서와, 소스가 공개되지 않은 프로그램을 디컴파일해 본 함수와 단계의 이름, 호출 순서를 참고했습니다. 엔진 DLL의 번호와 연결 방식은 lsfg-vk Android(MIT)를 바탕으로 맞췄습니다. 두 프로젝트와 LSFG의 셰이더는 들어 있지 않습니다.", "The interpolation code and shaders are our own. The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The numbers and bindings in the engine DLL follow lsfg-vk for Android (MIT). No shaders of either project, or of LSFG, are included."), 8);
         Ui.button(this, in, t("전문 보기", "Read the full texts"), false).setOnClickListener(v -> Ui.list(this, t("출처와 라이선스", "Credits and licenses"),
@@ -2353,7 +2414,7 @@ public class MainActivity extends Activity {
     private void legal(String name) {
         String s;
         try (java.io.InputStream f = getAssets().open("legal/" + name)) {
-            s = new String(f.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            s = new String(Pack.read(f, 1 << 20), java.nio.charset.StandardCharsets.UTF_8);  // v0.1.9: InputStream.readAllBytes is API 33 (minSdk 31)
         } catch (java.io.IOException e) {
             s = t("읽지 못했습니다: ", "Could not read it: ") + e.getMessage();
         }
