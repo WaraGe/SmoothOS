@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.2.6 (2026-12-28)
+
+`v0.2.5` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 26). 이번 버전은 **화질과 지연 카드에 GPU 상태 1줄을 캐시 전용으로 연결**해 보고서를 복사하기 전에도 기기가 상류 검증 범위(스냅드래곤/Adreno 4종) 계열인지·비검증 GPU인지·미확인인지 한눈에 보고 **GPU 90% 부하 시 Reduced size 권장 팁**으로 이어지게 했고(새 권한 없음, `ColorOs.gpuSnapshot()` 캐시만 읽기 — 메인 스레드 EGL 호출 없음, 6개 언어 `s_gpu_line_in`·`s_gpu_line_out`·`s_gpu_line_unknown`), **해외 ColorOS 17 실사용 보도에서 최고 주사율 유지 시 배터리 약 5~10% 추가 소모 주의를 자체 발굴로 반영**했으며, **GPU 범위 판정(QTI/qcom·Unknown SoC)과 보고서 GPU 줄 96→112자 제한을 고친 심층 감사**를 담았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한 유지.
+
+### 화질과 지연 카드 GPU 상태 1줄 (v0.2.6, 새 권한 없음·캐시 전용)
+
+- **어디에:** `MainActivity.picture()`의 **화질과 지연 카드 맨 위**(접이식 설정 밖)에 `gpuLine` 표시를 추가했습니다. 앱을 열면 `refreshSmooth()`가 매초 `ColorOs.gpuSnapshot()`의 캐시만 읽어(`Vrr.gpuLine`, 6개 언어) 갱신합니다. **메인 스레드에서 EGL을 호출하지 않습니다** — EGL 조회는 이전과 같이 진단 워커(`ColorOs.gpuInfo`→`probeGpuRenderer`)에서만 프로세스당 한 번 실행됩니다.
+- **문구(6개 언어):** `s_gpu_line_in`(상류 검증 범위와 같은 제조사 계열 — 같은 기기라는 뜻은 아님), `s_gpu_line_out`(범위 밖이라 미검증), `s_gpu_line_unknown`(계열인지 미확인)에 모두 **“GPU 부하가 90% 부근이면 해상도 줄여 처리(Reduced size)나 게임 그래픽 설정 낮추기를 권장”**(문자열은 `Lang.f` 형식용으로 `90%%`) 팁을 붙였습니다. 표시가 비면 `미확인`(`s_doc_state_unknown`)으로 채우고, 제어문자 정리·112자 축약 뒤 `Vrr.mask` 안전한 한 줄입니다.
+- **데이터:** 앱 시작 직후에는 `Build.SOC_MANUFACTURER`/`SOC_MODEL`(API 31)만으로 SoC 계열을 판단하고, 진단 워커가 채운 EGL `GL_RENDERER` 캐시와 엔진 Vulkan GPU 줄(`Broker` STATUS `gpu`)이 있으면 GPU 이름까지 표시합니다. 보고서(`reportInputs`)와 같은 캐시입니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** 해외 실사용 기사 [一加15T的165Hz日常只跑120：一行ADB命令解锁，重启自动还原](https://post.smzdm.com/p/ak8orrwr/) (什么值得买, 2026-12-20, ColorOS 17.0.1.200 OnePlus 15T 실측) — `service call oplusscreenmode 4 i32 1 i32 7` 전역 165Hz 투표를 유지하면 **“亮屏续航通常多消耗约5%～10%”**(화면 켠 상태 배터리 소모 약 5~10% 증가), “手离开屏幕约2.5秒会降回60Hz省电，碰一下立刻回到165”, “切换App的过渡动画会短暂闪回120Hz”, “别用140级强锁指令(发热·烧屏 위험)”. 같은 검색에서 qoqoqi 최신 공개판은 여전히 0.25(0.19 릴리스 2026-12-22 포함, 0.25 이후 새 커밋·이슈는 확인되지 않음)임을 다시 확인했습니다.
+- **반영:** 새 주의점은 배터리 소모입니다. 120Hz 투표 안내(`s_vote_note`, 6개 언어) 끝에 “최고 주사율을 계속 유지하면 화면 켠 상태 배터리가 약 5~10% 더 빨리 줄 수 있습니다(해외 OnePlus 15T·ColorOS 17 실측 보도, OPD2515 미측정).”를 추가했습니다. 나머지(TouchIdle ~2.5초 강하·전환 애니메이션 90 우선순위·140레벨 강제 잠금 경고)는 이미 `docs/COLOROS.md`·앱 안내에 있어 문서에 다시 기록만 했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README·릴리스 노트에 기록했습니다. 코드는 복사하지 않았고 상류 고지(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다.
+
+### 심층 감사 — GPU 범위 판정(QTI/qcom·Unknown SoC)·보고서 112자 (버그 수정)
+
+- **`Vrr.gpuScope`가 QTI/qcom 스냅드래곤을 “범위 밖”으로 잘못 분류:** v0.2.5는 GPU를 못 읽었을 때 SoC 문자열에 `qualcomm`/`snapdragon`이 있어야만 같은 계열로 봤는데, Qualcomm 기기의 `ro.soc.manufacturer`는 `QTI`(또는 `qcom`)인 경우가 많아 스냅드래곤 기기가 **비검증 GPU로 표시**될 수 있었습니다(재현: `Vrr.gpuInfo(null,null,"QTI","SM8650")` → scope 0). 이제 `qti`/`qcom`과 Snapdragon 모델 번호(`SM8650`·`SDM845`·`MSM8998`·`APQ8084`·`QCS6490` 같은 `sm|sdm|msm|apq|qcs`+3~4자리)를 같은 계열(1)로 인식합니다.
+- **`Unknown` 제조사·모델 조각 처리:** `Build.SOC_MANUFACTURER`/`SOC_MODEL`의 기본값 `Unknown`을 합친 문자열 전체에서만 걸러내서 `SoC Unknown SM8750`·`SoC Qualcomm Unknown`처럼 표시되고 판정이 흔들렸습니다. 이제 제조사·모델을 따로 정리해 `Unknown` 조각을 각각 버립니다.
+- **알 수 없는 모델만 남으면 미확인(-1):** 모델 문자열이 `Mystery X1`처럼 어느 제조사인지 알 수 없을 때 v0.2.5는 “범위 밖(0)”이라고 단정했습니다. 이제 Qualcomm이 아님이 확인되는 제조사·모델(MediaTek/MTK/Dimensity/`mt`+숫자, Samsung/Exynos, Google/Tensor, Kirin/HiSilicon, Unisoc, Spreadtrum, Apple, Intel, NVIDIA, Rockchip, Amlogic, Broadcom)만 0으로, 나머지는 미확인(-1)으로 답합니다. GPU 이름이 문자 그대로 `unknown`인 경우도 읽지 못한 것으로 보고 EGL 폴백을 씁니다.
+- **보고서 GPU 줄 96→112자:** `Vrr.stateReport`가 `GpuInfo.display`(최대 112자)를 96자에서 잘라 SoC 부분이 잘려 나가던 것을 112자로 맞췄습니다(`Vrr.gpuLine`·보고서 동일).
+- **회귀 테스트:** `VrrTest` `v026()`(163검사 추가, 총 16,261검사) — QTI/qcom/SM/SDM/MSM/APQ QTI 판정, Unknown 조각 제거, 미확인(-1) 처리, `gpuLine` 6개 언어·`%` 포맷·112자 축약·줄바꿈 없음, 보고서 112자 유지.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했고 위 GPU 판정·보고서 절단 외 새 결함은 없었습니다. `Vrr.clip`/`clipCodePoints`/`clean` 외톨이 서로게이트 퍼징 300,000건 0실패, `Vrr.mask` 멱등성·ReDoS 133종 유지. **권한 9개 그대로.**
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 26`, `Update.VERSION = "0.2.6"`(`USER_AGENT = SmoothOS/0.2.6`), `AndroidManifest.xml` versionCode 26 / versionName 0.2.6, `tools/test.sh` 기대값 26.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`s_vote_note`·`s_gpu_line_in`·`s_gpu_line_out`·`s_gpu_line_unknown`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.6 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,261 checks**(v0.2.6 회귀 163건 추가 포함), `api check ok (minSdk 31)`(API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 443+개 다국어 문장 쌍, `FeedbackTest` OK, frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. 화질과 지연 카드 GPU 1줄의 실제 표시(앱 시작 시 SoC만 보이다가 진단 워커의 EGL 조회·엔진 Vulkan 줄로 갱신되는 흐름)와 360dp/태블릿 가로 줄바꿈·TalkBack·6개 언어 문구, `s_vote_note` 배터리 주의 문구는 PC JVM 테스트·컴파일·정적 API 31 검사 기준입니다.
+- 최고 주사율 유지 시 배터리 +5~10%는 해외 기사(OnePlus 15T, ColorOS 17) 보도이며 OPD2515에서 측정하지 않았습니다. 일반판 SmoothEngine 3의 화질·GPU 시간(+0.3~0.5ms/프레임)은 상류 PC 측정치이고 상류 검증 기기는 스냅드래곤(Adreno) 4종뿐입니다.
+
 ## 0.2.5 (2026-12-28)
 
 `v0.2.4` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 25). 이번 버전은 **진단 요약·통합 120Hz 상태 보고서에 GPU/렌더러 1줄을 추가**해 상류 검증 범위(스냅드래곤/Adreno 4종)와 비교하기 쉽게 했고(새 권한 없음, 실패 시 조용히 `미확인`), **상류 v0.25 README의 'GPU를 거의 다 쓸 때(약 90%)는 오히려 느려질 수 있음' 주의를 자체 발굴로 반영**했으며, **`Feedback.address` 한 줄 긴 꼬리 7,500자 초과와 `Lang.told(null)` 경로를 고친 심층 감사**를 담았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한 유지.

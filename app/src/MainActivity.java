@@ -93,6 +93,8 @@ public class MainActivity extends Activity {
     private Button leave, pick, back;
     private Switch trials, custom;
     private TextView engineNow, tryNow;
+    // v0.2.6: one-line GPU status at the top of the Picture and latency card (cache only, refreshed every second)
+    private TextView gpuLine;
     // connection
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
@@ -1870,6 +1872,12 @@ public class MainActivity extends Activity {
         Toast.makeText(this, Lang.s("s_whats_new_closed"), Toast.LENGTH_SHORT).show();
     }
 
+    /** v0.2.6: the GPU status line text from the cache only (no EGL probe, no permission). */
+    private static String gpuText() {
+        final Vrr.GpuInfo g = ColorOs.gpuSnapshot();
+        return Vrr.gpuLine(g.display, g.scope);
+    }
+
     /** Updates the SmoothOS page from cached state and the live broker status. Main thread, cheap. */
     private void refreshSmooth() {
         if (smoothBadge == null) return;
@@ -2045,6 +2053,7 @@ public class MainActivity extends Activity {
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         final Bundle bs = Link.statusCached(this::refresh);
+        if (gpuLine != null) Ui.say(gpuLine, gpuText());  // v0.2.6: Picture card GPU line from the cache (after the status call above)
         // v0.1.6: record automatic re-votes, thermal pause entry/resume and active-mode changes in the event timeline.
         try {
             ColorOs.observeEvents(this, bs);
@@ -2095,6 +2104,10 @@ public class MainActivity extends Activity {
     private void picture(LinearLayout in) {
         Ui.heading(this, in, t("화질과 지연", "Picture and latency"));
         Ui.note(this, in, t("처음 값 그대로 써도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 바꿔 보세요.", "The defaults are fine. Change these when the picture stutters or the controls feel slow."), 4);
+        // v0.2.6: the GPU status one line, shown before any report is copied: in upstream's tested family / unverified /
+        // unconfirmed, with the Reduced size tip at about 90 % GPU load. Reads ColorOs.gpuSnapshot() only (the EGL
+        // probe runs on the diagnostics worker, never here); refreshSmooth() keeps it current once per second.
+        gpuLine = Ui.note(this, in, gpuText(), 8);
         final LinearLayout fold = Ui.fold(this, in, t("화질과 지연 설정", "Picture and latency settings"));
         Ui.gap(fold, 10);
         list(0, fold);

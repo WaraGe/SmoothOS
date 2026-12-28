@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 25;
+    static final int VERSION_CODE = 26;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2564,12 +2564,20 @@ final class Vrr {
                 final int at = rest.indexOf(", Vulkan ");
                 if (at >= 0) rest = rest.substring(0, at);
                 name = clip(clean(rest), 64);
+                if (name.equalsIgnoreCase("unknown")) name = "";  // v0.2.6 audit: a literal "unknown" is no reading (EGL may still answer)
             }
         }
-        if (name.isEmpty() && eglRenderer != null) name = clip(clean(eglRenderer), 64);
-        String soc = clean((socManufacturer == null ? "" : socManufacturer) + " " + (socModel == null ? "" : socModel)).trim();
-        if (soc.equalsIgnoreCase("unknown") || soc.equalsIgnoreCase("unknown unknown")) soc = "";
-        soc = clip(soc, 48);
+        if (name.isEmpty() && eglRenderer != null) {
+            name = clip(clean(eglRenderer), 64);
+            if (name.equalsIgnoreCase("unknown")) name = "";
+        }
+        // v0.2.6 audit: "Unknown" is Build.SOC_MANUFACTURER / SOC_MODEL's own default. They are dropped part by part,
+        // so a missing maker no longer shows "SoC Unknown SM8750" (nor a missing model "SoC Qualcomm Unknown").
+        String maker = clean(socManufacturer == null ? "" : socManufacturer);
+        String model = clean(socModel == null ? "" : socModel);
+        if (maker.equalsIgnoreCase("unknown")) maker = "";
+        if (model.equalsIgnoreCase("unknown")) model = "";
+        String soc = clip((maker + " " + model).trim(), 48);
         if (!name.isEmpty() && !soc.isEmpty()) g.display = clip(name + " · SoC " + soc, 112);
         else if (!name.isEmpty()) g.display = name;
         else if (!soc.isEmpty()) g.display = "SoC " + soc;
@@ -2582,11 +2590,33 @@ final class Vrr {
      * Snapdragon/Adreno devices of v0.25). 1 = that family (not the same device), 0 = outside it, -1 = unknown.
      */
     static int gpuScope(String gpu, String soc) {
-        final String g = (gpu == null ? "" : gpu).toLowerCase(java.util.Locale.ROOT);
-        final String s = (soc == null ? "" : soc).toLowerCase(java.util.Locale.ROOT);
-        if (!g.isEmpty()) return g.contains("adreno") ? 1 : 0;
-        if (!s.isEmpty()) return s.contains("qualcomm") || s.contains("snapdragon") ? 1 : 0;
+        final String g = (gpu == null ? "" : gpu).trim().toLowerCase(java.util.Locale.ROOT);
+        final String s = (soc == null ? "" : soc).trim().toLowerCase(java.util.Locale.ROOT);
+        if (!g.isEmpty() && !g.equals("unknown")) return g.contains("adreno") ? 1 : 0;
+        if (s.isEmpty() || s.equals("unknown") || s.equals("unknown unknown")) return -1;
+        // v0.2.6 audit: Qualcomm's own ro.soc.manufacturer often reads QTI (or qcom), and a bare Snapdragon model
+        // number (SM8650, SDM845, MSM8998, APQ..., QCS...) is Qualcomm too. v0.2.5 only knew qualcomm/snapdragon, so
+        // such a device was told it was "outside the tested range".
+        if (s.contains("qualcomm") || s.contains("snapdragon") || s.contains("qti") || s.contains("qcom")
+                || s.matches(".*\\b(?:sm|sdm|msm|apq|qcs)[0-9]{3,4}.*")) return 1;
+        // v0.2.6 audit: only a maker or model we can place outside Qualcomm may be called "outside the range"; a bare
+        // unrecognised model is not proof of another maker, so it stays unconfirmed (-1).
+        if (s.contains("mediatek") || s.contains("mtk") || s.contains("dimensity") || s.matches(".*\\bmt[0-9]{3,4}\\b.*")
+                || s.contains("samsung") || s.contains("exynos") || s.contains("google") || s.contains("tensor")
+                || s.contains("kirin") || s.contains("hisilicon") || s.contains("unisoc") || s.contains("spreadtrum")
+                || s.contains("apple") || s.contains("intel") || s.contains("nvidia") || s.contains("rockchip")
+                || s.contains("amlogic") || s.contains("broadcom")) return 0;
         return -1;
+    }
+
+    /**
+     * v0.2.6: the one-line GPU status for the Picture and latency card (six languages): the cached GPU / SoC text and
+     * how it compares with upstream's tested range, ending with the tip to use Reduced size at about 90 % GPU load.
+     * Pure text: it only reads what {@link ColorOs#gpuSnapshot()} cached (never probes EGL on the main thread).
+     */
+    static String gpuLine(String display, int scope) {
+        final String shown = display == null || display.trim().isEmpty() ? Lang.s("s_doc_state_unknown") : clip(clean(display), 112);
+        return Lang.f(scope > 0 ? "s_gpu_line_in" : scope == 0 ? "s_gpu_line_out" : "s_gpu_line_unknown", shown);
     }
 
     /**
@@ -2604,7 +2634,8 @@ final class Vrr {
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
         // v0.2.5: GPU / renderer and how it compares with upstream's verified range (Snapdragon/Adreno, four devices).
         // Any read failure stays quietly unconfirmed; no new permission and nothing here is a device identifier.
-        final String gpuShown = in.gpu == null || in.gpu.trim().isEmpty() ? Lang.s("s_doc_state_unknown") : clip(clean(in.gpu), 96);
+        // v0.2.6 audit: 96 cut the SoC part off a name+SoC display (GpuInfo caps it at 112); the same 112 is used here now.
+        final String gpuShown = in.gpu == null || in.gpu.trim().isEmpty() ? Lang.s("s_doc_state_unknown") : clip(clean(in.gpu), 112);
         b.append(Lang.f(in.gpuScope > 0 ? "s_report_gpu_in" : in.gpuScope == 0 ? "s_report_gpu_out" : "s_report_gpu_unknown", gpuShown)).append('\n');
         // v0.2.4: the honest protected-window limit by Android version (the same principle as s_guard_note in the
         // picture settings): Android 12/13 (API 31-33) cannot detect capture-blocked windows; Android 14+ pauses.
