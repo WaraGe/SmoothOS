@@ -1370,6 +1370,8 @@ final class ColorOs {
         b.append(Lang.ko("SmoothOS 진단 요약")).append(" v").append(version).append("\n");
         // v0.2.0: say which engine is built into the app and which one is in use (SmoothEngine N).
         b.append(Lang.ko("- SmoothEngine: ")).append(Packs.label()).append(Lang.ko(" · 내장 엔진: SmoothEngine ")).append(Packs.builtinNumber()).append("\n");
+        // v0.3.1: engine.dll missing / damaged / rollback failed is stated honestly here too, never hidden as success.
+        if (Packs.state() != Vrr.ENGINE_OK) b.append(Lang.ko("- 엔진 상태: ")).append(Vrr.engineStateKo(Packs.state(), Packs.stateDetail())).append("\n");
         // v0.2.2 (self discovery, upstream CHANGELOG 0.25: a failed update now leaves its reason in the diagnostics): the
         // reason an engine change was refused or failed belongs in the diagnostics summary too (the whole text is masked below).
         if (!Packs.problem.isEmpty()) b.append(Lang.ko("- 엔진 문제: ")).append(Packs.problem).append("\n");

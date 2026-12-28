@@ -111,7 +111,7 @@ final class Pack {
         }
         if (!m.getOrDefault("for", "").equals(Which.EDITION)) throw new IOException(t("다른 판의 엔진이라 쓸 수 없습니다.", "This engine is for another edition of the app."));
         if (api > API) throw new IOException(t("이 엔진은 더 새로운 앱이 필요합니다. 앱을 먼저 업데이트하세요.", "This engine needs a newer app. Update the app first."));
-        if (api < API) throw new IOException(t("예전 앱에 맞춘 엔진이라 쓸 수 없습니다.", "This engine was made for an older app and cannot be used."));
+        if (api < API) throw new Overtaken(t("예전 앱에 맞춘 엔진이라 쓸 수 없습니다.", "This engine was made for an older app and cannot be used."));
     }
 
     private static IOException bad(String what) {
@@ -176,6 +176,17 @@ final class Pack {
                 throw e;
             }
             return open(file, other, h.toString(), c);
+        }
+    }
+
+    /**
+     * v0.3.1 audit: an engine file the app itself has overtaken (the built-in engine is newer, or the file was made
+     * for an older app API). Its quiet retirement at startup is expected; any other IOException is a damaged or
+     * refused file that Packs reports honestly instead of deleting it silently.
+     */
+    static final class Overtaken extends IOException {
+        Overtaken(String m) {
+            super(m);
         }
     }
 

@@ -72,6 +72,15 @@ final class Vrr {
      */
     static final int BATTERY_AGE_OK = 0, BATTERY_AGE_OLD = 1, BATTERY_AGE_CLOCK = 2;
 
+    /**
+     * v0.3.1: the honest state of the engine file on disk (Packs), so a missing, damaged or failed-rollback
+     * engine.dll is never quietly reported as a success. 0 = the built-in engine or a sound engine.dll is in use,
+     * 1 = engine.dll is missing while engine-before.dll was left behind (interrupted / failed restore),
+     * 2 = engine.dll could not be used (damaged, wrong signature or edition) and the built-in engine is back,
+     * 3 = restoring the previous engine failed, so the built-in engine is back.
+     */
+    static final int ENGINE_OK = 0, ENGINE_ABSENT = 1, ENGINE_CORRUPT = 2, ENGINE_ROLLBACK_FAILED = 3;
+
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
     static final String K_MIN = "min_refresh_rate";
@@ -100,7 +109,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 30;
+    static final int VERSION_CODE = 31;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2617,6 +2626,33 @@ final class Vrr {
         }
     }
 
+    /**
+     * v0.3.1: the six-language sentence of an engine-on-disk state (missing, damaged, failed rollback). "" for
+     * ENGINE_OK or an unknown kind. `detail` is cleaned and clipped to 120 characters and appended after " · "
+     * only when it holds something.
+     */
+    static String engineStateText(int kind, String detail) {
+        final String key = kind == ENGINE_ABSENT ? "s_engine_state_missing"
+                : kind == ENGINE_CORRUPT ? "s_engine_state_corrupt"
+                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback" : "";
+        if (key.isEmpty()) return "";
+        final String base = Lang.s(key);
+        final String d = clip(clean(detail == null ? "" : detail), 120);
+        return d.isEmpty() ? base : base + " · " + d;
+    }
+
+    /** v0.3.1: the same state in Korean for the Korean diagnostics summary, whatever the UI language is. */
+    static String engineStateKo(int kind, String detail) {
+        final String key = kind == ENGINE_ABSENT ? "s_engine_state_missing"
+                : kind == ENGINE_CORRUPT ? "s_engine_state_corrupt"
+                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback" : "";
+        if (key.isEmpty()) return "";
+        final String base = Lang.raw(key, 1);
+        if (base == null) return "";
+        final String d = clip(clean(detail == null ? "" : detail), 120);
+        return d.isEmpty() ? base : base + " (" + d + ")";
+    }
+
     /** Everything the one-tap 120Hz status report prints, gathered by the app from its cached reads. */
     static final class StatusIn {
         String version = "";
@@ -2649,6 +2685,9 @@ final class Vrr {
         List<Event> events;
         /** v0.2.0: the SmoothEngine number in use and the one built into the app (0 = not given, line omitted). */
         int engine, engineBuiltin;
+        /** v0.3.1: honest engine-file state (ENGINE_*), its short detail and the last engine problem message. */
+        int engineState;
+        String engineDetail = "", engineProblem = "";
         /** v0.2.4: the device's Build.VERSION.SDK_INT (0 = not given, the protected-window line is omitted). */
         int sdk;
         /** v0.2.5: the GPU / SoC text (empty = nothing could be read, shown as unconfirmed) and 1/0/-1 for the upstream family check. */
@@ -2746,6 +2785,13 @@ final class Vrr {
         b.append(Lang.f("s_report_title", clip(clean(in.version), 24))).append('\n');
         if (in.engineBuiltin > 0)
             b.append(Lang.f("s_report_engine", in.engine > 0 ? in.engine : in.engineBuiltin, in.engineBuiltin)).append('\n');
+        // v0.3.1: engine.dll missing / damaged / rollback failed is never hidden as a quiet success in the report.
+        if (in.engineState != ENGINE_OK) {
+            final String es = engineStateText(in.engineState, in.engineDetail);
+            if (!es.isEmpty()) b.append(Lang.f("s_report_engine_state", es)).append('\n');
+        }
+        if (in.engineProblem != null && !in.engineProblem.isEmpty())
+            b.append(Lang.f("s_report_engine_problem", clip(clean(in.engineProblem), 200))).append('\n');
         if (in.device != null && !in.device.isEmpty())
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
         // v0.2.5: GPU / renderer and how it compares with upstream's verified range (Snapdragon/Adreno, four devices).

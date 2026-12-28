@@ -371,8 +371,15 @@ public class Live {
                         continue;
                     }
                     fails = 0;
-                    final boolean now = (Boolean) shot.getClass().getMethod("containsSecureLayers").invoke(shot);
-                    ((android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot)).close();
+                    // v0.3.1 audit: take the buffer first and close it in finally, so containsSecureLayers throwing
+                    // (or a changed method) can no longer leak the HardwareBuffer.
+                    final android.hardware.HardwareBuffer shotBuffer = (android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
+                    final boolean now;
+                    try {
+                        now = (Boolean) shot.getClass().getMethod("containsSecureLayers").invoke(shot);
+                    } finally {
+                        if (shotBuffer != null) shotBuffer.close();
+                    }
                     if (now != guarded) {
                         synchronized (Live.class) {
                             guarded = now;

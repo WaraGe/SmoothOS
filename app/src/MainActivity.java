@@ -1540,6 +1540,10 @@ public class MainActivity extends Activity {
         in.sdk = Build.VERSION.SDK_INT;  // v0.2.4: protected-window support line in the unified report
         in.engine = Packs.number();
         in.engineBuiltin = Packs.builtinNumber();
+        // v0.3.1: engine.dll missing / damaged / rollback failed and the last engine problem go into the report.
+        in.engineState = Packs.state();
+        in.engineDetail = Packs.stateDetail();
+        in.engineProblem = Packs.problem;
         in.doctor = ColorOs.doctor;
         in.lastCheckAt = ColorOs.lastCheckAt(this);
         in.history = ColorOs.historyEntries(this);
@@ -2365,8 +2369,8 @@ public class MainActivity extends Activity {
         Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
                 + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
                 + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
-        engineNow.setTextColor(Packs.problem.isEmpty() ? Ui.DIM : Ui.WARN);
-        Ui.show(tryNow, p != null || !Packs.problem.isEmpty());
+        engineNow.setTextColor(Packs.problem.isEmpty() && Packs.state() == Vrr.ENGINE_OK ? Ui.DIM : Ui.WARN);
+        Ui.show(tryNow, p != null || !Packs.problem.isEmpty() || Packs.state() != Vrr.ENGINE_OK);
         Ui.say(tryNow, engineNow.getText());
         tryNow.setTextColor(engineNow.getCurrentTextColor());
         pick.setEnabled(!Packs.busy);

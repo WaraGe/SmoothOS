@@ -1,5 +1,46 @@
 # 변경 내역
 
+## 0.3.1 (2026-12-28)
+
+`v0.3.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 31). 이번 버전은 **엔진 파일의 부재·손상·롤백(복원 실패) 상태를 앱 정보 엔진 카드·진단 요약·통합 보고서·피드백 진단에 정직하게 표시**하고(`Vrr.ENGINE_ABSENT`·`ENGINE_CORRUPT`·`ENGINE_ROLLBACK_FAILED`, `Vrr.engineStateText`·`engineStateKo`, `Packs`의 `engineState`·`engineDetail` 영속 저장, `StatusIn.engineState`·`engineDetail`·`engineProblem`), 자체 발굴로 **상류 AYN·레트로이드 전용판 0.3·0.4용 엔진 5(engine-ayn-5, 커밋 d31957e, 2026-12-28 Pre-release)는 전용판 앱 전용이라 다른 기기는 정식 앱(엔진 3)을 쓰라는 안내**를 Glossary SmoothEngine 3 주의문(`g_smoothengine_caveat`, 6개 언어)에 더했으며, 심층 감사로 **`Packs.take` 복원 성공 후 사라진 백업을 가리키던 `before`**, **복원 실패 시 `pack = was` 잔존**, **`Packs.load`의 조용한 손상 파일 삭제·`foreign` 플래그 잔존**, **`Packs.drop`의 조용한 복원 실패**, **`Packs.custom(false)`의 고아 백업·문제 메시지 삭제**, **`Live.guard`의 `HardwareBuffer` 누수**를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
+
+### 엔진 파일 정직 표시 (v0.3.1)
+
+- **문제:** `engine.dll`이 없거나 손상되었거나 직전 엔진 복원에 실패한 상태가 조용히 "앱에 든 엔진" 성공처럼 보이거나, 재시작 후 그 이유가 사라졌습니다. `Packs.load`는 손상된 `engine.dll`을 이유 없이 지우고 `foreign` 플래그가 켜져 있을 때만 메시지를 남겼고, `Packs.drop`은 사용자가 "되돌리기"를 눌렀을 때 복원이 실패해도 백업을 지우고 조용히 내장 엔진으로 내려갔으며, `Packs.take`는 복원까지 실패하면 `engine.dll`이 없는데도 메모리의 `pack`이 옛 엔진을 계속 쓰는 것처럼 남았습니다. 통합 보고서(`Vrr.stateReport`)에는 엔진 문제 줄 자체가 없었습니다.
+- **상태:** `Vrr.ENGINE_OK(0)`·`ENGINE_ABSENT(1)`·`ENGINE_CORRUPT(2)`·`ENGINE_ROLLBACK_FAILED(3)`을 추가하고 `Packs`가 상태와 짧은 이유(`engineState`·`engineDetail` SharedPreferences)를 기기에 저장합니다. `Vrr.engineStateText(kind, detail)`(6개 언어, 사유가 있으면 ` · 사유`로 붙임)와 `Vrr.engineStateKo(kind, detail)`(한국어 진단, 사유는 `(사유)`)를 추가했습니다. 6개 언어 문구 `s_engine_state_missing`·`s_engine_state_corrupt`·`s_engine_state_rollback`과 보고서 줄 `s_report_engine_state`·`s_report_engine_problem`을 추가했습니다.
+- **표시 경로:** `ColorOs.diagnoseLocked`의 진단 요약(`- 엔진 상태:`), `Starter.report`의 피드백 진단(`엔진 상태:`), `Vrr.stateReport`의 통합 120Hz 상태 보고서(`StatusIn.engineState`·`engineDetail`·`engineProblem` → 엔진 줄 바로 아래), `MainActivity` 엔진 카드(경고색)에 반영됩니다. 새 엔진을 넣으면(`take` 성공) 상태가 지워집니다.
+- **Packs 동작:** `load()`는 ① `engine.dll`이 없는데 `engine-before.dll`이 남아 있으면 `ENGINE_ABSENT`, ② `engine.dll`이 손상·서명 불일치·판 불일치 등으로 열리지 않으면 `ENGINE_CORRUPT`(기대된 앱 추월인 `Pack.Overtaken`만 조용히 처리, `foreign` 플래그를 정리), ③ 실행 중 `engine.dll`이 사라지면 `pack`을 비우고 `ENGINE_ABSENT`로 표시합니다. `take()`는 복원 실패 시 `pack=null`·`before=null`로 내리고 `ENGINE_ROLLBACK_FAILED`를 저장하며 브로커도 내장 엔진으로 다시 동기화합니다. `drop()`은 복원 실패를 `ENGINE_ROLLBACK_FAILED`와 정직한 메시지로 남깁니다. `custom(false)`는 `before`가 비어 있을 때 남아 있던 백업 파일을 지우고 방금 기록한 문제 메시지를 지우지 않습니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** 상류 [qoqoqi/android-frame-interpolation Releases](https://github.com/qoqoqi/android-frame-interpolation/releases)의 **engine-ayn-5 Pre-release**(2026-12-28 07:21, 커밋 `d31957e`) “AYN·레트로이드 전용판 엔진 5 · 움직이는 물체 주변의 조각과 가는 선 줄임”.
+- **내용:** 이 엔진은 **AYN·레트로이드 전용판 0.3과 0.4용** 업데이트이며 “다른 기기는 정식 앱을 쓰세요”라고 안내합니다. 정식 앱 0.24/0.25의 일반판은 engine 3(`6f69420`)으로 따로 배포되며, Retroid Pocket Duo(Android 16)에서 60→120·30→60 보간을 확인한 것은 같은 셰이더의 전용판 엔진 5이고 일반판 engine 3 파일은 PC 시험만 거쳤다고 기록합니다.
+- **반영:** Glossary SmoothEngine 3 주의문 `g_smoothengine_caveat`(6개 언어)에 “상류의 AYN·레트로이드 전용판 0.3·0.4용 엔진 5(engine-ayn-5, 커밋 d31957e, 2026-12-28 Pre-release)는 전용판 앱 전용이라 다른 기기는 정식 앱(엔진 3)을 쓰라고 안내합니다”를 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다. 상류 고지·라이선스(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다.
+
+### 심층 감사 — 버그 수정 6건 + `VrrTest` v031 회귀
+
+- **① `Packs.take` 복원 성공 후 사라진 백업을 가리키던 `before`:** 실패한 교체를 되돌릴 때 `move(old → file)`이 성공해도 `before = wasBefore`로 되돌려, 방금 `move(file → old)`가 덮어써서 사라진 이전 백업 파일을 계속 가리켰습니다. 다음 "되돌리기"가 존재하지 않는 파일을 옮기려다 조용히 내장 엔진으로 떨어지는 원인이었습니다. 이제 복원 성공 후 `before = null`로 실제 디스크 상태와 맞춥니다.
+- **② `Packs.take` 복원까지 실패하면 `pack = was` 잔존:** v0.3.0은 복원 실패 시 `before = was`만 남겼는데, `engine.dll`은 없고 메모리의 `pack`은 옛 엔진을 사용 중이라고 말해 엔진 카드·진단·보고서가 거짓이 되고 재시작 후에는 `engine-before.dll`이 고아가 되었습니다. 이제 `pack = null`·`before = null`로 내리고 `ENGINE_ROLLBACK_FAILED` 상태를 저장하며, `Link.engine()`으로 브로커도 내장 엔진으로 맞춥니다.
+- **③ `Packs.load`의 조용한 손상 파일 삭제와 `foreign` 플래그 잔존:** `engine.dll`이 손상·서명 불일치 등으로 열리지 않으면 이유를 남기지 않고 파일을 지우고 내장 엔진으로 돌아갔습니다(`foreign` 플래그가 켜져 있을 때만 메시지). 이제 기대된 앱 추월(`Pack.Overtaken`: 앱 내장 엔진이 더 새것이거나 예전 API용 엔진)만 조용히 처리하고, 그 밖에는 `ENGINE_CORRUPT`와 사유를 저장해 표시하며 `foreign` 플래그도 정리합니다. 용도가 끝난 `foreign` 플래그가 나중 공식 엔진의 손상 메시지에 "직접 만든 엔진을 뺐습니다"를 붙이던 문제도 고쳤습니다.
+- **④ `Packs.drop`의 조용한 복원 실패:** 사용자가 "직전 엔진으로 되돌리기"를 눌렀거나 직접 만든 엔진을 끌 때 `engine-before.dll → engine.dll` 이동이 실패하면, 백업을 지우고 `problem = ""`인 채 조용히 내장 엔진으로 내려갔습니다. 이제 `ENGINE_ROLLBACK_FAILED`와 "직전 엔진을 되돌리지 못해 앱에 든 엔진으로 돌아왔습니다" 메시지를 남깁니다. 엔진이 계속 멈춰 되돌아갈 때(`why` 있음)도 복원 실패를 함께 말합니다.
+- **⑤ `Packs.custom(false)`의 고아 백업·문제 메시지:** `before`가 비어 있는데 `engine-before.dll`이 남아 있으면 직접 만든 엔진을 꺼도 지워지지 않았고, `drop()`이 방금 기록한 롤백 실패 문제를 뒤따르는 `problem = ""`가 지웠습니다. 이제 고아 백업을 지우고 상태가 OK일 때만 문제 메시지를 비웁니다.
+- **⑥ `Live.guard`의 `HardwareBuffer` 누수:** 보호 창 확인용 캡처 결과에서 `containsSecureLayers`가 예외를 던지면 `getHardwareBuffer`로 얻은 버퍼가 닫히지 않았습니다. 버퍼를 먼저 얻어 `finally`에서 닫도록 고쳤습니다.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검하고 파서·보고서·이력/이벤트/마스킹 왕복 퍼징(20만+5만+3만 케이스)을 돌렸으며, 위 항목 외 새 결함은 발견되지 않았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 31`, `Update.VERSION = "0.3.1"`(`USER_AGENT = SmoothOS/0.3.1`), `AndroidManifest.xml` versionCode 31 / versionName 0.3.1, `tools/test.sh` 기대값 31.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`·`s_engine_state_*`·`s_report_engine_*`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.3.1 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,877 checks**(v0.3.1 회귀 205건 추가), `api check ok (minSdk 31)`, `api_check_test.py`·`devices_test.py`·다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. engine.dll 부재·손상·롤백 실패 상태 표시(`Vrr.ENGINE_*`·`engineStateText`·`engineStateKo`·`StatusIn.engineState`·`engineDetail`·`engineProblem`), `Packs` 상태 저장·복구 수정, `Live.guard` `HardwareBuffer` 누수 수정은 JVM 테스트·코드 점검·컴파일 기준입니다.
+- 상류 engine-ayn-5(`d31957e`)는 AYN·레트로이드 전용판 0.3·0.4용 Pre-release 기록이며 OPD2515에서 확인하지 않았습니다.
+
 ## 0.3.0 (2026-12-28)
 
 `v0.2.9` 위에 업데이트할 수 있는 마이너 버전입니다(versionCode 30). 이번 버전은 **120Hz Doctor의 발열·온도 판정 행(4번 행)과 행 상세 다이얼로그에 배터리 온도 만료 사유를 통합**해 만료된 온도를 단순 `미확인`이 아니라 **`갱신 오래됨(5분 초과 · 마지막 성공 N분 전)`** 또는 **`갱신 시각 역행으로 만료(기기 시계가 뒤로 감)`**으로 정직하게 구분해 보여 주고(`Vrr.Doctor`·`DoctorIn`의 `batteryStaleKind`·`batteryStaleAgeMs`, 5인자 `Vrr.thermalPauseLine`, `ColorOs.refreshDoctor`), 자체 발굴로 **상류 PR #54(2026-12-24)의 ‘30fps 게임을 120fps로’ 최근 24장 평균 판단·간격 고르게 연동**을 Glossary SmoothEngine 3 주의문(`g_smoothengine_caveat`, 6개 언어)에 더했으며, 심층 감사로 **`Vrr.batteryStaleKind`·`batteryStale`의 `now - goodAt` 오버플로**, **`Packs.take` 실패 시 직전 엔진 파일 유실**, **`Packs.custom(false)`의 대기 중 `asking` 잔존**을 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
