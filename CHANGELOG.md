@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.2.9 (2026-12-28)
+
+`v0.2.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 29). 이번 버전은 배터리 온도가 5분 넘게 갱신되지 않아 만료됐을 때 단순 `미확인` 대신 **`갱신 오래됨(5분 초과 · 마지막 성공 N분 전)`**처럼 원인을 함께 보여 주도록 진단·통합 보고서·120Hz 페이지의 배터리 줄을 보강했고(`Broker.status`의 `batteryTempStaleKind`·`batteryTempAgeMs`, `Vrr.batteryStaleKind`·`batteryStaleText`·`batteryStaleKo`·`batteryLine`), 자체 발굴로 **해외 ColorOS 17 대응 모듈 OShin v17.1.3955**의 “동영상 재생 중 30/60Hz 잠금·고온 제한(高温限速), 최고 주사율을 잠글 때 최저 주사율도 함께 조정하면 자동 하락이 줄어듦”을 120Hz 투표 안내(`s_vote_note`, 6개 언어)에 더했으며, 심층 감사로 **비동기 dumpsys 폴백 예약이 거부될 때 5분이 안 지난 정상 온도까지 즉시 지우던 `Broker.readBatteryTempC`**와 **연결이 끊긴 브로커의 캐시된 마지막 상태 번들을 읽던 `MainActivity`(`refreshSmooth`·`reportInputs`·`refresh`)**를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
+
+### 배터리 온도 만료 사유 정직 표시 (v0.2.9)
+
+- **문제:** `v0.2.8`은 배터리 온도가 5분 넘게 갱신되지 않으면 직전 온도를 `NaN`/`미확인`으로 만료시켰지만, 화면과 보고서에는 “미확인”만 보여 왜 확인할 수 없는지(센서를 아예 못 읽었는지, 읽었던 값이 오래돼 만료됐는지) 알 수 없었습니다.
+- **만료 사유 판정:** `Vrr.BATTERY_AGE_OK(0)`·`BATTERY_AGE_OLD(1)`·`BATTERY_AGE_CLOCK(2)` 상수와 순수 헬퍼 `Vrr.batteryStaleKind(now, goodAt, maxAgeMs)`·`Vrr.batteryAgeMs(now, goodAt)`를 추가했습니다. 성공 기록이 없는(한 번도 못 읽은) 경우는 사유 없는 0, 마지막 성공이 5분 이상 전이면 1(`갱신 오래됨`), 단조 시계가 뒤로 가면 2(`갱신 시각 역행`)입니다.
+- **문구:** 6개 언어 `s_battery_stale_reason`(“갱신 오래됨(5분 초과 · 마지막 성공 %1$d분 전)”)·`s_battery_stale_clock`(“갱신 시각 역행으로 만료(기기 시계가 뒤로 감)”)과 `Vrr.batteryStaleText(kind, ageMs)`(6개 언어)·`Vrr.batteryStaleKo(kind, ageMs)`(진단용 한국어 고정)를 추가했습니다. 분은 내림이고 최소 1분으로 표시합니다.
+- **Broker:** `Broker.readBatteryTempC()`가 만료 시 `batteryGoodAt`(마지막 성공 시각)을 0으로 지우지 않고 남겨, `Broker.status()`가 `batteryTempStaleKind`·`batteryTempAgeMs`를 함께 보고합니다. 온도가 신선하면 기존과 같이 `batteryTempC`·`batteryTempSource`만 깔끔하게 보입니다.
+- **표시:** `Vrr.batteryLine(tempC, source, staleKind, staleAgeMs)`는 **신선한 값이면 기존 `batteryLine(tempC, source)`과 완전히 같은 한 줄**(“배터리 31.5°C · 읽기 출처: sysfs”)을, 만료된 값이면 “배터리 미확인 · 갱신 오래됨(5분 초과 · 마지막 성공 7분 전)”을 돌려줍니다. `ColorOs.readBatteryTempC`가 브로커의 만료 사유를(자체 broadcast 읽기도 실패했을 때) `batteryStaleKind`/`batteryStaleAgeMs`에 기억하고, `ColorOs.diagnoseLocked`의 “- 배터리:”·“- 보간 프로그램 배터리 온도:”·발열 일시 중단 줄, `Vrr.stateReport`의 통합 보고서 배터리 줄, `MainActivity` 120Hz 페이지의 배터리 줄에 반영됩니다. `reportInputs()`가 `StatusIn.batteryStaleKind`/`batteryStaleAgeMs`를 채웁니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** [newreleases.io의 suqi8/OShin v17.1.3955(3955) 릴리스](https://newreleases.io/project/github/suqi8/OShin/release/v17.1.3955%283955%29) (2026-12-27) — “本版适配 ColorOS 17”. 변경 내역 중 ‘后台与刷新率’ 항목에 “锁定最高刷新率时同步调整最低帧率，减少自动降刷”(최고 주사율을 잠글 때 최저 프레임도 함께 조정해 자동 하락 감소), “支持最高刷新率和高温限速相关设置，165 Hz 仍需设备支持”, “可调整高温降亮度和视频播放时的 30/60 Hz 锁帧行为”(동영상 재생 중 30/60Hz 잠금·고온 제한).
+- **반영:** 120Hz 투표 안내 `s_vote_note`(6개 언어)에 “ColorOS 17은 동영상 재생 중 30/60Hz 잠금과 고온 제한으로 주사율을 더 내릴 수 있고, 최고 주사율을 잠글 때는 최저 주사율도 함께 맞춰야 자동 하락이 줄어듭니다(해외 ColorOS 17 대응 모듈 OShin v17.1.3955 변경 내역, OPD2515 미측정)”를 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다. 165Hz는 기기 지원이 필요하다는 점과 OPD2515 미측정도 정직하게 적었습니다.
+
+### 심층 감사 — 버그 수정 2건 + `VrrTest` v029 회귀
+
+- **① 폴백 예약 거부 시 직전 정상 온도 즉시 삭제 (`Broker.readBatteryTempC`):** 비동기 `dumpsys battery` 폴백 예약(`asks.execute`)이 거부(`RuntimeException`/`Error`)되면 `catch`가 `batteryTempC = NaN`·`batteryTempSource = ""`·`batteryGoodAt = 0`으로 덮어써, **몇 초 전에 성공한 정상 온도까지 즉시 미확인**이 되고 발열 자동 일시 중단이 조기에 풀릴 수 있었습니다(v0.2.7의 “폴백 실패는 직전 정상 온도 유지”와 모순). 이제 예약 거부 시 `batteryDumpPending`만 풀고 직전 정상 온도·출처·성공 시각을 그대로 두어, v0.2.8의 5분 만료 규칙을 정상적으로 따릅니다.
+- **② 연결이 끊긴 브로커의 캐시된 마지막 STATUS 번들 읽기 (`MainActivity.refreshSmooth`·`reportInputs`·`refresh`):** `Link.statusCached()`는 브로커가 죽은 뒤에도 최대 700 ms(또는 다음 조회 전까지) 마지막 번들을 돌려줍니다. `MainActivity` 세 곳이 이를 연결 여부와 무관하게 읽어, **끊긴 직후 낡은 재투표 통계·백오프·엔진 안내·상태 전환 이벤트(`observeEvents`)·통합 보고서 백오프**가 보이거나 기록될 수 있었습니다(v0.2.8의 `ColorOs.thermalPausedNow` 수정과 같은 계열). 이제 `Link.alive()`일 때만 읽습니다.
+- **③ 배터리 만료 사유 회귀:** `VrrTest` `v029()`에 `batteryStaleKind` 경계(성공 기록 없음·음수/Long.MIN_VALUE·299,999ms 신선·정확히 300,000ms 만료·300,001ms 만료·시계 역행·Long.MAX_VALUE 오버플로 없음·maxAge 0/1ms), `batteryAgeMs`(-1·0·음수 클램프·경계), `batteryStaleText`/`batteryStaleKo`(6개 언어 문구·분 내림·최소 1분·시계 역행 구분·영어 UI에서도 한국어 진단), `batteryLine` 4-인자(신선하면 기존 문구와 동일·만료·시계 역행·범위 밖·사유 없는 미확인), `stateReport`(StatusIn의 만료 사유 표시·신선한 값은 깔끔·사유 없는 미확인·시계 역행) 검사를 추가했습니다.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했고 위 항목 외 새 결함은 발견되지 않았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 29`, `Update.VERSION = "0.2.9"`(`USER_AGENT = SmoothOS/0.2.9`), `AndroidManifest.xml` versionCode 29 / versionName 0.2.9, `tools/test.sh` 기대값 29.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_vote_note`·`s_credit_text` 이력·`s_battery_stale_reason`·`s_battery_stale_clock`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.9 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,556 checks**(v0.2.9 회귀 146건 추가), `api check ok (minSdk 31)`(10,336개 참조/104클래스, API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. 배터리 만료 사유 표시(`batteryTempStaleKind`·`batteryTempAgeMs`·`Vrr.batteryStaleKind`·`batteryStaleKo`), `Broker.readBatteryTempC` 폴백 예약 거부 수정, `MainActivity`의 `Link.alive()` 상태 번들 확인은 JVM 테스트·코드 점검 기준입니다.
+- ColorOS 17의 동영상 재생 30/60Hz 잠금·고온 제한·최고/최저 주사율 동시 조정은 해외 OShin v17.1.3955 변경 내역의 기록이며 OPD2515에서 측정하지 않았습니다.
+
 ## 0.2.8 (2026-12-28)
 
 `v0.2.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 28). 이번 버전은 **배터리 온도 캐시 수명(stale) 안전 가드와 정직 표시**를 넣었고(`Broker.batteryGoodAt`·`Vrr.BATTERY_STALE_MS`·`Vrr.batteryStale`·`Vrr.freshBatteryTemp`, 5분 넘게 갱신 실패 시 NaN/미확인으로 만료), 자체 발굴로 **상류 engine-3 릴리스(커밋 `6f69420`)의 움직이는 물체 주변 조각·가는 선 감소와 빠른 화면 회전 시 난간 같은 밝고 가는 것 유지**를 Glossary SmoothEngine 3 핵심(`g_smoothengine_core`, 6개 언어)에 더했으며, 심층 감사로 **테마 전환·시스템 라이트/다크 변경 시 창 배경·시스템 막대 아이콘 갱신 누락(`MainActivity.applyWindowTheme`·`onConfigurationChanged`)**과 **보간 프로그램 연결이 끊긴 뒤에도 캐시된 `thermalPaused`를 믿던 `ColorOs.thermalPausedNow`**를 고쳤습니다. 새 권한은 없습니다.

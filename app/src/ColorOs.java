@@ -68,6 +68,10 @@ final class ColorOs {
     static volatile float batteryTempC = Float.NaN;
     /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" (the helper's reading) or "broadcast" (the app's). */
     static volatile String batterySource = "";
+    /** v0.2.9: why batteryTempC is unconfirmed after expiring (Vrr.BATTERY_AGE_*; 0 fresh or never read). */
+    static volatile int batteryStaleKind;
+    /** v0.2.9: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
+    static volatile long batteryStaleAgeMs = -1L;
     private static volatile long batteryTempAt;
 
     // v0.0.9: Doctor check history (at most 16 snapshots, local SharedPreferences only, no new permission).
@@ -433,6 +437,10 @@ final class ColorOs {
      * v0.1.5: when the helper is connected and has a reading (sysfs, or its `dumpsys battery` fallback), that is the
      * value that actually drives thermal auto-pause, so it is the one shown — together with its source. Otherwise the
      * broadcast reading is used and the source is "broadcast". An unreadable reading has no source.
+     * v0.2.9: when the helper's reading expired (its STATUS carries batteryTempStaleKind/batteryTempAgeMs) and the app's
+     * own broadcast read fails too, that reason is kept in batteryStaleKind/batteryStaleAgeMs so the diagnostics, the
+     * 120Hz page and the unified report can say "갱신 오래됨(5분 초과)" instead of a bare 미확인. A fresh value (helper or
+     * broadcast) clears the reason: a fresh reading is shown exactly as cleanly as before.
      */
     static float readBatteryTempC(Context c) {
         try {
@@ -443,13 +451,23 @@ final class ColorOs {
             if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L)
                 return batteryTempC;
             final Bundle st = Link.alive() ? Link.statusCached(null) : null;
+            int expireKind = Vrr.BATTERY_AGE_OK;
+            long expireAge = -1L;
             if (st != null && st.containsKey("batteryTempC")) {
                 final float bt = st.getFloat("batteryTempC", Float.NaN);
                 if (!Float.isNaN(bt) && bt >= -40f && bt <= 100f) {
                     batteryTempC = bt;
                     batterySource = Vrr.batterySource(st.getString("batteryTempSource", ""));
                     batteryTempAt = now;
+                    batteryStaleKind = Vrr.BATTERY_AGE_OK;
+                    batteryStaleAgeMs = -1L;
                     return bt;
+                }
+                // v0.2.9: remember why the helper's reading is unconfirmed (expired over 5 min, or the clock went back).
+                final int k = st.getInt("batteryTempStaleKind", Vrr.BATTERY_AGE_OK);
+                if (k == Vrr.BATTERY_AGE_OLD || k == Vrr.BATTERY_AGE_CLOCK) {
+                    expireKind = k;
+                    expireAge = Math.max(0L, st.getLong("batteryTempAgeMs", -1L));
                 }
             }
             final Intent i = c.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -464,6 +482,13 @@ final class ColorOs {
             batteryTempC = v;
             batterySource = Float.isNaN(v) ? "" : Vrr.SRC_BROADCAST;
             batteryTempAt = now;
+            if (Float.isNaN(v)) {
+                batteryStaleKind = expireKind;
+                batteryStaleAgeMs = expireKind == Vrr.BATTERY_AGE_OK ? -1L : expireAge;
+            } else {
+                batteryStaleKind = Vrr.BATTERY_AGE_OK;
+                batteryStaleAgeMs = -1L;
+            }
             return v;
         } catch (RuntimeException e) {
             return Float.NaN;
@@ -1367,8 +1392,11 @@ final class ColorOs {
         final float batteryC = readBatteryTempC(c);
         final boolean batterySane = !Float.isNaN(batteryC) && batteryC >= -40f && batteryC <= 100f;
         final String batterySrc = Vrr.batterySource(batterySource);
+        // v0.2.9: an expired reading says why ("갱신 오래됨(5분 초과 · 마지막 성공 N분 전)") next to 미확인.
+        final String batteryWhy = batterySane ? "" : Vrr.batteryStaleKo(batteryStaleKind, batteryStaleAgeMs);
         b.append(Lang.ko("- 배터리: ")).append(batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인"));
         if (batterySane && !batterySrc.isEmpty()) b.append(Lang.ko(" · 읽기 출처: ")).append(batterySrc);
+        else if (!batteryWhy.isEmpty()) b.append(Lang.ko(" · ")).append(batteryWhy);
         b.append("\n");
         if (Vrr.thermalCaution(batteryC)) {
             b.append(Lang.ko("  발열 보호 주의: 배터리 40°C 이상 — 시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄거나 [과열 시 자동 재투표 일시 중단]을 켜 두세요.\n"));
@@ -1459,8 +1487,15 @@ final class ColorOs {
             // v0.1.5: the helper's own battery reading and where it came from (sysfs, or the dumpsys battery fallback).
             if (s.containsKey("batteryTempSource")) {
                 final String bsrc = Vrr.batterySource(s.getString("batteryTempSource", ""));
-                b.append(Lang.ko("- 보간 프로그램 배터리 온도: ")).append(Vrr.batteryTempText(s.getFloat("batteryTempC", Float.NaN)))
-                        .append(Lang.ko(" · 읽기 출처: ")).append(bsrc.isEmpty() ? Lang.ko("미확인") : bsrc).append("\n");
+                final float helperC = s.getFloat("batteryTempC", Float.NaN);
+                b.append(Lang.ko("- 보간 프로그램 배터리 온도: ")).append(Vrr.batteryTempText(helperC))
+                        .append(Lang.ko(" · 읽기 출처: ")).append(bsrc.isEmpty() ? Lang.ko("미확인") : bsrc);
+                // v0.2.9: an expired helper reading says why instead of a bare 미확인 (kind + age from Broker.status).
+                if (Float.isNaN(helperC)) {
+                    final String helperWhy = Vrr.batteryStaleKo(s.getInt("batteryTempStaleKind", Vrr.BATTERY_AGE_OK), s.getLong("batteryTempAgeMs", -1L));
+                    if (!helperWhy.isEmpty()) b.append(Lang.ko(" · ")).append(helperWhy);
+                }
+                b.append("\n");
             }
             if (s.containsKey("revotes")) {
                 b.append(Lang.ko("- 보간 프로그램 자동 재투표: ")).append(s.getInt("revotes", 0)).append(Lang.ko("회"));
@@ -1505,7 +1540,7 @@ final class ColorOs {
         if (!thermalOn) b.append(Lang.ko("꺼짐"));
         else if (thermalPaused) b.append(Lang.ko("작동 중 — 현재 일시 중단 (배터리 ")).append(batteryText).append(Lang.ko(", 38.0°C 이하에서 자동 재개)"));
         else if (batterySane) b.append(Lang.ko("켜짐 — 감시 중 (배터리 ")).append(batteryText).append(Lang.ko(", 40.0°C 이상에서 멈춤)"));
-        else b.append(Lang.ko("켜짐 — 배터리 온도 미확인(멈추지 않음)"));
+        else b.append(Lang.ko("켜짐 — 배터리 온도 미확인(멈추지 않음)")).append(batteryWhy.isEmpty() ? "" : Lang.ko(" · ") + batteryWhy);
         b.append("\n");
         b.append(Lang.ko("- 연결: ")).append(Link.alive() ? Lang.ko("보간 프로그램 연결됨") : Lang.ko("연결 안 됨"))
                 .append(Lang.ko(", 등록: ")).append(Starter.enrolled() ? Lang.ko("함") : Lang.ko("안 함")).append("\n");

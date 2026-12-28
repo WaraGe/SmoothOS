@@ -1553,7 +1553,7 @@ public class MainActivity extends Activity {
         in.timestatsParsed = ts != null && ts.parsed;
         in.fps = ts != null ? ts.displayRate : -1f;
         in.fpsNote = ColorOs.timestatsNote == null ? "" : ColorOs.timestatsNote;
-        final Bundle bs = Link.statusCached(null);
+        final Bundle bs = Link.alive() ? Link.statusCached(null) : null;  // v0.2.9 audit: never read the last bundle of a broker that is gone
         if (bs != null && bs.containsKey("backoffStage")) {
             in.backoffKnown = true;
             in.backoffStage = bs.getInt("backoffStage", 0);
@@ -1571,6 +1571,8 @@ public class MainActivity extends Activity {
         in.gpuScope = gpu.scope;
         in.batteryTempC = ColorOs.readBatteryTempC(this);
         in.batterySource = ColorOs.batterySource;  // v0.1.5
+        in.batteryStaleKind = ColorOs.batteryStaleKind;  // v0.2.9: the expiry reason shown next to 미확인
+        in.batteryStaleAgeMs = ColorOs.batteryStaleAgeMs;
         // v0.1.4: the thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = Link.prefs.getBoolean("thermalPause", false);
         in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
@@ -1921,7 +1923,8 @@ public class MainActivity extends Activity {
         Ui.say(smoothRate, Lang.s("s_status_rate") + ": " + String.format(Locale.ROOT, "%.0f Hz / %.0f Hz", ColorOs.hz, ColorOs.maxHz));
         if (smoothBattery != null) {
             final float batteryC = ColorOs.readBatteryTempC(this);
-            Ui.say(smoothBattery, Vrr.batteryLine(batteryC, ColorOs.batterySource));  // v0.1.5: short reading source (sysfs/dumpsys/broadcast)
+            // v0.1.5: short reading source (sysfs/dumpsys/broadcast); v0.2.9: an expired reading also says why.
+            Ui.say(smoothBattery, Vrr.batteryLine(batteryC, ColorOs.batterySource, ColorOs.batteryStaleKind, ColorOs.batteryStaleAgeMs));
             final String batteryHeat = Vrr.batteryHeatCaption(batteryC);
             if (smoothBatteryCaption != null) {
                 Ui.show(smoothBatteryCaption, !batteryHeat.isEmpty());
@@ -2073,7 +2076,9 @@ public class MainActivity extends Activity {
         Ui.say(smoothUpd, up);
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
-        final Bundle bs = Link.statusCached(this::refresh);
+        // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that
+        // has gone away for up to 700 ms, and it used to feed the re-vote stats, the back-off line and observeEvents.
+        final Bundle bs = Link.alive() ? Link.statusCached(this::refresh) : null;
         if (gpuLine != null) {  // v0.2.6: Picture card GPU line from the cache (after the status call above)
             final String gt = gpuText();
             if (!gt.contentEquals(gpuLine.getText())) {  // v0.2.7: keep the tappable line's TalkBack description in step
@@ -2709,7 +2714,7 @@ public class MainActivity extends Activity {
         final boolean known = Starter.enrolled(), again = Starter.forgotten() || known && !Starter.allowed(this);
         final RecoveryStep recovery = Recovery.step(this);
         final boolean live = recovery == RecoveryStep.LIVE;
-        final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
+        final Bundle s = Link.alive() ? Link.statusCached(this::refresh) : null;  // fetched off the main thread; refresh again when it lands (v0.2.9: only a live broker's status)
         final Bundle told = s == null ? null : s.getBundle("said"), said = told == null ? new Bundle() : told;
         filling = true;  // the tile may have changed it
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);

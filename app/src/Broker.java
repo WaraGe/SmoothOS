@@ -344,10 +344,16 @@ public class Broker extends Binder {
             b.putBoolean("thermalPause", thermalPause);
             // v0.2.8: STATUS is honest about the reading's age too: a reading whose last success is over 5 minutes old
             // (or the clock went back) is reported as NaN/미확인 and never as paused, even before the next tick clears it.
-            final float batteryShown = Vrr.freshBatteryTemp(batteryTempC, SystemClock.elapsedRealtime(), batteryGoodAt, Vrr.BATTERY_STALE_MS);
+            // v0.2.9: and it carries the reason — batteryTempStaleKind (Vrr.BATTERY_AGE_*: 0 fresh or never read, 1 older
+            // than 5 minutes, 2 monotonic clock went backwards) and batteryTempAgeMs (age of the last good read, -1 when
+            // none) — so the diagnostics and the unified report can say "갱신 오래됨(5분 초과)" instead of a bare 미확인.
+            final long batteryNow = SystemClock.elapsedRealtime();
+            final float batteryShown = Vrr.freshBatteryTemp(batteryTempC, batteryNow, batteryGoodAt, Vrr.BATTERY_STALE_MS);
             b.putBoolean("thermalPaused", thermalPaused && !Float.isNaN(batteryShown));
             b.putFloat("batteryTempC", batteryShown);
             b.putString("batteryTempSource", Float.isNaN(batteryShown) ? "" : batteryTempSource);
+            b.putInt("batteryTempStaleKind", Vrr.batteryStaleKind(batteryNow, batteryGoodAt, Vrr.BATTERY_STALE_MS));
+            b.putLong("batteryTempAgeMs", Vrr.batteryAgeMs(batteryNow, batteryGoodAt));
             b.putInt("revotes", revotesTotal);
             b.putInt("revotesWindow", revotesInWindow);
             b.putLong("lastRevoteAt", lastRevoteAt);
@@ -829,6 +835,9 @@ public class Broker extends Binder {
      * (Vrr.BATTERY_STALE_MS) or more old, the kept value is expired honestly to NaN/unconfirmed — a stale temperature
      * must neither hold a thermal auto-pause for ever nor look like a current reading. The 20 s cache and the async
      * dumpsys fallback stay as they were.
+     * v0.2.9: the expiry keeps batteryGoodAt (the last good time) instead of zeroing it, so STATUS can say why the
+     * reading is unconfirmed — how old the last good one is ("갱신 오래됨(5분 초과)") — and a plain unknown (never read)
+     * still looks different from an expired one.
      */
     private float readBatteryTempC() {
         final long now = SystemClock.elapsedRealtime();
@@ -836,7 +845,7 @@ public class Broker extends Binder {
         if (Vrr.batteryStale(now, batteryGoodAt, Vrr.BATTERY_STALE_MS)) {
             batteryTempC = Float.NaN;
             batteryTempSource = "";
-            batteryGoodAt = 0;
+            // v0.2.9: keep batteryGoodAt as the last good time so the expiry reason (age) stays visible in STATUS.
         }
         if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L) return batteryTempC;
         float v = Float.NaN;
@@ -875,10 +884,11 @@ public class Broker extends Binder {
                     }
                 });
             } catch (RuntimeException | Error e) {  // executor rejected: never stay pending for good
+                // v0.2.9 audit: only the pending flag is cleared here. Until v0.2.8 this also wiped batteryTempC,
+                // batteryTempSource and batteryGoodAt, so a refused fallback schedule threw away a perfectly good
+                // last reading (even one taken a second ago) and showed unconfirmed at once instead of keeping the
+                // last known value for its 5 minutes like a failed fallback read does (v0.2.7).
                 batteryDumpPending.set(false);
-                batteryTempC = Float.NaN;
-                batteryTempSource = "";
-                batteryGoodAt = 0;
             }
         }
         return batteryTempC;  // last known reading (NaN until a first fallback answer lands, or once it expires)

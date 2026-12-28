@@ -65,6 +65,12 @@ final class Vrr {
      * After that the Broker expires it honestly to NaN/미확인 (Vrr.batteryStale) instead of keeping a stale value for ever.
      */
     static final long BATTERY_STALE_MS = 5L * 60L * 1000L;
+    /**
+     * v0.2.9: why a battery reading that did arrive is no longer current: 0 = not expired, 1 = the last good reading
+     * is at least maxAgeMs old, 2 = the monotonic clock went backwards. A plain unknown (never read) is 0: only an
+     * expired reading gets a reason ("갱신 오래됨(5분 초과)" and the like) next to 미확인.
+     */
+    static final int BATTERY_AGE_OK = 0, BATTERY_AGE_OLD = 1, BATTERY_AGE_CLOCK = 2;
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -94,7 +100,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 28;
+    static final int VERSION_CODE = 29;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2349,6 +2355,48 @@ final class Vrr {
     }
 
     /**
+     * v0.2.9: why a kept battery temperature reading was expired (see BATTERY_AGE_*). Unlike batteryStale(), which also
+     * calls "no reading at all" stale, a plain unknown is not an expiry (0): only a reading that did arrive and then
+     * aged out (1) or whose monotonic clock went backwards (2) gets a reason to show next to 미확인.
+     */
+    static int batteryStaleKind(long now, long goodAt, long maxAgeMs) {
+        if (goodAt <= 0) return BATTERY_AGE_OK;
+        final long age = now - goodAt;
+        if (age < 0) return BATTERY_AGE_CLOCK;
+        return age >= maxAgeMs ? BATTERY_AGE_OLD : BATTERY_AGE_OK;
+    }
+
+    /** v0.2.9: age in ms of the last good battery reading (0 when the clock went backwards), -1 when none is on record. */
+    static long batteryAgeMs(long now, long goodAt) {
+        if (goodAt <= 0) return -1L;
+        return now <= goodAt ? 0L : now - goodAt;
+    }
+
+    /**
+     * v0.2.9: the localized reason an expired battery reading is unconfirmed, six languages ("" while fresh or when no
+     * reading was ever on record). kind is a BATTERY_AGE_* value; ageMs is batteryAgeMs() (minutes are rounded down, at
+     * least 1 so an expiry at exactly 5 minutes reads "5분 전" rather than "0").
+     */
+    static String batteryStaleText(int kind, long ageMs) {
+        if (kind == BATTERY_AGE_OLD) return Lang.f("s_battery_stale_reason", Math.max(1L, ageMs / 60_000L));
+        if (kind == BATTERY_AGE_CLOCK) return Lang.s("s_battery_stale_clock");
+        return "";
+    }
+
+    /** v0.2.9: the same reason in Korean for the diagnostics summary, whatever the UI language is. */
+    static String batteryStaleKo(int kind, long ageMs) {
+        if (kind == BATTERY_AGE_OLD) {
+            final String row = Lang.raw("s_battery_stale_reason", 1);
+            return row == null ? "" : String.format(java.util.Locale.ROOT, row, Math.max(1L, ageMs / 60_000L));
+        }
+        if (kind == BATTERY_AGE_CLOCK) {
+            final String row = Lang.raw("s_battery_stale_clock", 1);
+            return row == null ? "" : row;
+        }
+        return "";
+    }
+
+    /**
      * v0.1.5: the battery line with a short reading source when one is known ("배터리 31.5°C · 읽기 출처: sysfs").
      * An unreadable reading never shows a source, and an unknown source keeps the plain line of v0.1.3.
      */
@@ -2356,6 +2404,19 @@ final class Vrr {
         final String s = batterySource(source);
         if (s.isEmpty() || Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return batteryLine(tempC);
         return Lang.f("s_status_battery_src", batteryTempText(tempC), s);
+    }
+
+    /**
+     * v0.2.9: the battery line that also says why an expired reading is unconfirmed. A fresh reading is exactly the
+     * clean v0.1.5 line (no reason added); an expired one keeps "배터리 미확인" and appends the localized reason, e.g.
+     * " · 갱신 오래됨(5분 초과 · 마지막 성공 7분 전)" or the clock-backwards wording.
+     */
+    static String batteryLine(float tempC, String source, int staleKind, long staleAgeMs) {
+        final String base = batteryLine(tempC, source);
+        final boolean sane = !Float.isNaN(tempC) && tempC >= -40f && tempC <= 100f;
+        if (sane) return base;  // a fresh value stays clean even if a caller passes a leftover reason
+        final String why = batteryStaleText(staleKind, staleAgeMs);
+        return why.isEmpty() ? base : base + " · " + why;
     }
 
     /** v0.1.3: the thermal-protection caption at 40 °C or hotter; empty string otherwise. */
@@ -2558,6 +2619,10 @@ final class Vrr {
         boolean thermalPause, thermalPaused;
         /** v0.1.5: where batteryTempC came from (sysfs, dumpsys, broadcast or ""). */
         String batterySource = "";
+        /** v0.2.9: why batteryTempC is unconfirmed after expiring (BATTERY_AGE_*; 0 fresh or never read). */
+        int batteryStaleKind;
+        /** v0.2.9: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
+        long batteryStaleAgeMs = -1L;
         /** v0.1.6: recent state-transition events (oldest first, at most EVENT_MAX). */
         List<Event> events;
         /** v0.2.0: the SmoothEngine number in use and the one built into the app (0 = not given, line omitted). */
@@ -2695,7 +2760,8 @@ final class Vrr {
         b.append('\n').append(Lang.s("s_report_status")).append('\n');
         b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
         b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
-        b.append(batteryLine(in.batteryTempC, in.batterySource)).append('\n');
+        // v0.2.9: an expired reading also says why ("갱신 오래됨(5분 초과 …)"); a fresh value stays the clean line.
+        b.append(batteryLine(in.batteryTempC, in.batterySource, in.batteryStaleKind, in.batteryStaleAgeMs)).append('\n');
         final String batteryHeat = batteryHeatCaption(in.batteryTempC);
         if (!batteryHeat.isEmpty()) b.append(batteryHeat).append('\n');
         // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), always present for consistency.
