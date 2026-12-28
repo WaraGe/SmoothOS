@@ -77,6 +77,14 @@ final class ColorOs {
     private static volatile boolean histLoaded;
     private static volatile java.util.List<Vrr.Snapshot> histEntries = java.util.Collections.emptyList();
 
+    // v0.1.6: recent state-transition event timeline (at most 12 events, local SharedPreferences only, no new permission).
+    private static final Object EV_LOCK = new Object();
+    private static final String PREF_EVENTS = "eventTimeline";
+    private static final String PREF_EV_SEEN = "evSeen", PREF_EV_REVOTES = "evRevotes", PREF_EV_PAUSED = "evThermalPaused", PREF_EV_ACTIVE = "evActive";
+    private static java.util.List<Vrr.Event> evList = new java.util.ArrayList<>();  // guarded by EV_LOCK
+    private static volatile boolean evLoaded;
+    private static volatile java.util.List<Vrr.Event> evEntries = java.util.Collections.emptyList();
+
     /** One busy flag for every ColorOS action; compareAndSet closes the check-then-set race between taps/threads. */
     private static final java.util.concurrent.atomic.AtomicBoolean LOCK = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -532,6 +540,9 @@ final class ColorOs {
         final long curStamp = nowWall - nowElapsed;
         final String validCur = Vrr.validBootId(curBootId) ? curBootId : "";
         final boolean did = Vrr.rebooted(prevId, validCur, prevStamp, curStamp);
+        // v0.1.6: a detected reboot is a state transition of its own in the recent event timeline.
+        // Only when there was a previous boot to compare with (prevId/prevStamp present), not on the very first launch.
+        if (did && (!prevId.isEmpty() || prevStamp > 0)) addEvent(c, Vrr.EV_REBOOT, "");
         final int presets = appRates(c).size();
         final boolean optIn = p.getBoolean("rebootNotice", false);
         final String curKey = validCur.isEmpty() ? String.valueOf(curStamp) : validCur;
@@ -721,6 +732,7 @@ final class ColorOs {
         final Result r = voteResult(on, accepted);
         if (r.ok) {
             prefs(c).edit().putBoolean("voteOn", on).apply();
+            addEvent(c, on ? Vrr.EV_VOTE_ON : Vrr.EV_VOTE_OFF, "");  // v0.1.6 event timeline
             requestTile(c);
         }
         return r;
@@ -1213,6 +1225,7 @@ final class ColorOs {
         final String dump = dumpsysVrr();
         vrr = Vrr.parseDumpsys(dump);
         final Vrr.ActiveMode active = readActiveMode();
+        if (active.parsed) noteActiveEvent(c, active.hz);  // v0.1.6: active-mode transition in the timeline
         final String displayOut = dumpsysDisplay();
         final Vrr.DisplayDump dd = Vrr.parseDisplayDumpsys(displayOut);
         displayDump = dd;
@@ -1386,6 +1399,11 @@ final class ColorOs {
         if (!p.getString("vrrLastProblem", "").isEmpty()) b.append(Lang.ko("- 마지막 문제: ")).append(p.getString("vrrLastProblem", "")).append("\n");
         final Vrr.Doctor doc = refreshDoctor(c);
         b.append(Lang.ko("- 120Hz Doctor: 주의 ")).append(doc.warnings).append(Lang.ko(" · 미확인 ")).append(doc.unknowns).append("\n");
+        // v0.1.6: recent state-transition events (max 12), newest first; the whole diagnostics text is masked below.
+        final String evText = Vrr.eventsText(eventEntries(c), Vrr.EVENT_MAX);
+        b.append(Lang.ko("- 최근 상태 전환 이벤트 (최대 ")).append(Vrr.EVENT_MAX).append(Lang.ko("건): "));
+        if (evText.isEmpty()) b.append(Lang.ko("없음")).append("\n");
+        else b.append("\n").append(evText).append("\n");
         // v0.0.9: keep a snapshot of this completed check (max 16, local only) so changes can be shown next time.
         recordHistoryLocked(c);
 
@@ -1462,6 +1480,113 @@ final class ColorOs {
             prefs(c).edit().putString(PREF_HISTORY, Vrr.exportHistory(hist.entries)).apply();
             publishHistory();
         }
+    }
+
+    // ------------------------------------------------------------------ recent state-transition event timeline (v0.1.6)
+
+    private static void publishEvents() {
+        evEntries = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(evList));
+    }
+
+    private static void loadEventsLocked(Context c) {
+        if (evLoaded) return;
+        evList = new java.util.ArrayList<>(Vrr.parseEvents(prefs(c).getString(PREF_EVENTS, "")));
+        publishEvents();
+        evLoaded = true;
+    }
+
+    /** The saved recent events, oldest first. Main thread ok: reads an immutable list loaded once. */
+    static java.util.List<Vrr.Event> eventEntries(Context c) {
+        if (!evLoaded) {
+            synchronized (EV_LOCK) {
+                loadEventsLocked(c);
+            }
+        }
+        return evEntries;
+    }
+
+    /** v0.1.6: appends one event to the local timeline (max 12; an identical last state only refreshes its time). */
+    static void addEvent(Context c, int kind, String detail) {
+        if (c == null) return;
+        addEventAt(c, new Vrr.Event(System.currentTimeMillis(), kind, detail));
+    }
+
+    private static void addEventAt(Context c, Vrr.Event e) {
+        synchronized (EV_LOCK) {
+            loadEventsLocked(c);
+            Vrr.appendEvent(evList, e);
+            prefs(c).edit().putString(PREF_EVENTS, Vrr.exportEvents(evList)).apply();
+            publishEvents();
+        }
+    }
+
+    /**
+     * v0.1.6: watches the live state (broker STATUS bundle) for the transitions that matter: automatic re-votes,
+     * thermal pause entry / auto-resume and active-mode changes. The first look only sets the baseline; an unchanged
+     * state adds nothing (Vrr.eventDiff). Cheap enough for the once-a-second UI refresh (main thread).
+     */
+    static void observeEvents(Context c, Bundle st) {
+        if (c == null) return;
+        final long now = System.currentTimeMillis();
+        final SharedPreferences p = prefs(c);
+        final boolean seen = p.getBoolean(PREF_EV_SEEN, false);
+        final int prevRev = p.getInt(PREF_EV_REVOTES, -1);
+        final int rev = st != null && st.containsKey("revotes") ? st.getInt("revotes", 0) : prevRev;
+        final boolean thermalOn = p.getBoolean("thermalPause", false);
+        final boolean haveThermal = st != null && st.containsKey("thermalPaused");
+        final boolean paused = haveThermal ? thermalOn && st.getBoolean("thermalPaused", false) : p.getBoolean(PREF_EV_PAUSED, false);
+        final boolean prevPaused = p.getBoolean(PREF_EV_PAUSED, false);
+        final float tempC = st != null && st.containsKey("batteryTempC") ? st.getFloat("batteryTempC", Float.NaN) : readBatteryTempC(c);
+        final String prevActive = p.getString(PREF_EV_ACTIVE, "");
+        String curActive = "";
+        if (st != null) curActive = Vrr.activeDetail(st.getFloat("curHz", -1f));
+        if (curActive.isEmpty()) {
+            final Vrr.ActiveMode am = activeMode;
+            if (am != null && am.parsed) curActive = Vrr.activeDetail(am.hz);
+        }
+        final java.util.List<Vrr.Event> evs = Vrr.eventDiff(seen, prevRev, rev, prevPaused, paused, thermalOn, tempC, prevActive, curActive, now);
+        final SharedPreferences.Editor ed = p.edit();
+        boolean dirty = false;
+        if (st != null && rev >= 0 && rev != prevRev) {
+            ed.putInt(PREF_EV_REVOTES, rev);
+            dirty = true;
+        }
+        if (haveThermal && paused != prevPaused) {
+            ed.putBoolean(PREF_EV_PAUSED, paused);
+            dirty = true;
+        }
+        if (!curActive.isEmpty() && !curActive.equals(prevActive)) {
+            ed.putString(PREF_EV_ACTIVE, curActive);
+            dirty = true;
+        }
+        if (st != null && !seen) {
+            ed.putBoolean(PREF_EV_SEEN, true);
+            dirty = true;
+        }
+        if (dirty) ed.apply();
+        if (!evs.isEmpty()) {
+            synchronized (EV_LOCK) {
+                loadEventsLocked(c);
+                for (Vrr.Event e : evs) Vrr.appendEvent(evList, e);
+                prefs(c).edit().putString(PREF_EVENTS, Vrr.exportEvents(evList)).apply();
+                publishEvents();
+            }
+        }
+    }
+
+    /** v0.1.6: records an active-mode transition seen outside the broker STATUS (e.g. a diagnostics read). */
+    static void noteActiveEvent(Context c, float hz) {
+        if (c == null) return;
+        final String cur = Vrr.activeDetail(hz);
+        if (cur.isEmpty()) return;
+        final SharedPreferences p = prefs(c);
+        final String prev = p.getString(PREF_EV_ACTIVE, "");
+        if (cur.equals(prev)) return;
+        p.edit().putString(PREF_EV_ACTIVE, cur).apply();
+        // v0.1.6: a non-empty previous reading is the baseline; every later change is a real transition and is
+        // recorded even when the broker has never connected (PREF_EV_SEEN is only the broker-status baseline flag).
+        if (!prev.isEmpty())
+            addEventAt(c, new Vrr.Event(System.currentTimeMillis(), Vrr.EV_ACTIVE, prev + ">" + cur));
     }
 
     /** Forgets the saved Doctor snapshots only (settings, presets and the vote stay). Returns how many were removed. */

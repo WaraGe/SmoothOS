@@ -47,6 +47,8 @@ final class Vrr {
     static final int APP_PRESET_MAX = 128;
     /** v0.1.2: app-list filter chips — 전체 / 지정됨 / 미지정. */
     static final int APP_FILTER_ALL = 0, APP_FILTER_ASSIGNED = 1, APP_FILTER_UNASSIGNED = 2;
+    /** v0.1.6: app-list sort chips — 이름순 / 주사율순 / 미설치 아래로. */
+    static final int SORT_NAME = 0, SORT_RATE = 1, SORT_UNINSTALLED = 2;
     /** v0.1.3: the confirmation dialog lists at most this many packages to prune, then "… and N more". */
     static final int PRUNE_LIST_MAX = 20;
     /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C) at or above which the system may thermal-throttle. */
@@ -87,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 15;
+    static final int VERSION_CODE = 16;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -269,6 +271,67 @@ final class Vrr {
         final int rest = total - shown;
         if (rest > 0) b.append('\n').append(Lang.f("s_preset_prune_more", rest));
         return b.toString();
+    }
+
+    /**
+     * v0.1.6: orders the app list for the sort chips. Every package given is returned exactly once (duplicates and
+     * nulls dropped), so the check boxes, the search, the filter chips, the (not installed) label and the uninstalled
+     * preset prune all keep working on the same set.
+     * <ul>
+     *   <li>SORT_NAME (이름순): app label, case-insensitive and space-folded, then package name.</li>
+     *   <li>SORT_RATE (주사율순): assigned presets first by refresh rate (high → low), unassigned last, then name.</li>
+     *   <li>SORT_UNINSTALLED (미설치 아래로): installed apps first, uninstalled last, each by name.</li>
+     * </ul>
+     * A null or empty label falls back to the package name; null maps/predicates never throw. The sort is stable
+     * (label, then package) so equal keys keep a deterministic order.
+     */
+    static List<String> sortApps(java.util.Collection<String> pkgs, Map<String, Integer> rates,
+                                 java.util.function.Function<String, String> label,
+                                 java.util.function.Predicate<String> installed, int sort) {
+        final List<String> out = new ArrayList<>();
+        if (pkgs == null) return out;
+        final java.util.LinkedHashSet<String> uniq = new java.util.LinkedHashSet<>();
+        for (String p : pkgs) if (p != null) uniq.add(p);
+        out.addAll(uniq);
+        final Map<String, Integer> r = rates == null ? java.util.Collections.<String, Integer>emptyMap() : rates;
+        final java.util.Comparator<String> byName = (a, b) -> {
+            final String la = label == null ? null : label.apply(a);
+            final String lb = label == null ? null : label.apply(b);
+            final String na = foldSpaces(la == null || la.isEmpty() ? a : la).toLowerCase(java.util.Locale.ROOT);
+            final String nb = foldSpaces(lb == null || lb.isEmpty() ? b : lb).toLowerCase(java.util.Locale.ROOT);
+            final int c = na.compareTo(nb);
+            return c != 0 ? c : a.compareTo(b);
+        };
+        if (sort == SORT_RATE) {
+            out.sort((a, b) -> {
+                final int ha = rateOf(r.get(a)), hb = rateOf(r.get(b));
+                if (ha != hb) return hb - ha;  // high Hz first, unassigned (0) last
+                return byName.compare(a, b);
+            });
+        } else if (sort == SORT_UNINSTALLED) {
+            out.sort((a, b) -> {
+                boolean ia = true, ib = true;
+                try {
+                    ia = installed == null || installed.test(a);
+                } catch (RuntimeException ignored) {
+                }
+                try {
+                    ib = installed == null || installed.test(b);
+                } catch (RuntimeException ignored) {
+                }
+                if (ia != ib) return ia ? -1 : 1;
+                return byName.compare(a, b);
+            });
+        } else {
+            out.sort(byName);
+        }
+        return out;
+    }
+
+    /** v0.1.6: the Hz of a saved preset for sorting; unassigned, released or invalid presets count as 0 (last). */
+    private static int rateOf(Integer id) {
+        if (id == null || id == RATE_OFF || !validRateId(id)) return 0;
+        return rateHz(id);
     }
 
     // ------------------------------------------------------------------ JSON
@@ -1371,8 +1434,10 @@ final class Vrr {
         if (c == null) c = new Config();
         // v0.1.5 audit: a hand-built Config with null/out-of-range fields used to export a backup its own parser refused.
         // Every field is now clamped to what parseBackup accepts, so an export always round-trips.
-        final String theme = c.theme == null ? "system" : c.theme;
-        final String language = c.language == null ? "system" : c.language;
+        // v0.1.6 audit: an unknown theme/language name in a hand-built Config was exported as is and then refused by
+        // parseBackup; the same allowlist as parseBackup falls back to "system" so an export always round-trips.
+        final String theme = c.theme != null && java.util.Arrays.asList(THEMES).contains(c.theme) ? c.theme : "system";
+        final String language = c.language != null && java.util.Arrays.asList(LANGUAGES).contains(c.language) ? c.language : "system";
         final int cooldown = Math.max(5, Math.min(600, c.revoteCooldownSec));
         final int floor = normalizeFloor(c.forcePadFloorFps);
         final int peak = Math.max(0, Math.min(165, c.peakRefreshRate));
@@ -1742,24 +1807,26 @@ final class Vrr {
         final History h = new History();
         if (json == null || json.isEmpty()) return h;
         final String text = json.length() > HISTORY_BYTES ? json.substring(0, HISTORY_BYTES) : json;
+        final Node root;
         try {
-            final Node root = parse(text);
-            if (root.kind == 'o') {
-                final long schema = histLong(root.obj.get("schema"), 1000);
-                final Node arr = root.obj.get("entries");
-                if (schema == HISTORY_SCHEMA && arr != null && arr.kind == 'a') {
-                    for (Node e : arr.arr) {
-                        final Snapshot s = historyFrom(e);
-                        if (s != null) h.entries.add(s);
-                    }
-                    normalizeHistory(h);
-                    return h;
-                }
-            }
+            root = parse(text);
         } catch (Bad ignored) {
-            // a cut or damaged file may still hold complete entries: salvage below
+            // v0.1.6 audit: only a cut or damaged text is salvaged. A complete JSON document of another schema or shape
+            // is refused whole instead of pulling its entries out anyway.
+            salvageHistory(text, h);
+            return h;
         }
-        salvageHistory(text, h);
+        if (root.kind == 'o') {
+            final long schema = histLong(root.obj.get("schema"), 1000);
+            final Node arr = root.obj.get("entries");
+            if (schema == HISTORY_SCHEMA && arr != null && arr.kind == 'a') {
+                for (Node e : arr.arr) {
+                    final Snapshot s = historyFrom(e);
+                    if (s != null) h.entries.add(s);
+                }
+                normalizeHistory(h);
+            }
+        }
         return h;
     }
 
@@ -1804,6 +1871,262 @@ final class Vrr {
         normalizeHistory(h);
     }
 
+
+    // ------------------------------------------------------------------ v0.1.6: recent state-transition event timeline
+
+    /** v0.1.6: how many recent state-transition events are kept in local memory on this device (no permission). */
+    static final int EVENT_MAX = 12;
+    /** The timeline JSON stays within 4 KiB; older entries fall off first, and a cut text is salvaged safely. */
+    static final int EVENT_BYTES = 4 * 1024;
+    static final int EVENT_SCHEMA = 1;
+    /** Event kinds: vote on/off, automatic re-vote, thermal pause entered/resumed, active mode change, reboot. */
+    static final int EV_VOTE_ON = 1, EV_VOTE_OFF = 2, EV_AUTO_REVOTE = 3, EV_THERMAL_PAUSE = 4, EV_THERMAL_RESUME = 5,
+            EV_ACTIVE = 6, EV_REBOOT = 7;
+
+    /** One event: when it happened, what kind, and a short language-neutral detail (Hz, °C or before>after). */
+    static final class Event {
+        long at;
+        int kind;
+        String detail = "";
+
+        Event() {
+        }
+
+        Event(long at, int kind, String detail) {
+            this.at = Math.max(0L, at);
+            this.kind = kind;
+            this.detail = eventDetail(detail);
+        }
+
+        boolean sameAs(Event o) {
+            return o != null && kind == o.kind && detail.equals(o.detail);
+        }
+    }
+
+    /**
+     * A short numeric detail kept in the timeline: "40.2", "120.00" or "60.00>120.00" (at most 24 chars). Anything
+     * else (letters, control characters, injections) becomes "", so a stored or shown timeline can never carry text.
+     */
+    static String eventDetail(String v) {
+        if (v == null) return "";
+        final String t = clean(v);
+        if (t.length() > 24) return "";
+        return t.matches("[0-9]{1,4}(\\.[0-9]{1,4})?(>[0-9]{1,4}(\\.[0-9]{1,4})?)?") ? t : "";
+    }
+
+    private static boolean eventKind(int k) {
+        return k >= EV_VOTE_ON && k <= EV_REBOOT;
+    }
+
+    /**
+     * Adds one event to the ring buffer. A repeat of the last event's exact state (same kind and detail) is not a
+     * second row — its time is refreshed instead, so repeated automatic re-votes or a steady active mode never fill
+     * the timeline with duplicate spam. Beyond EVENT_MAX the oldest entry falls off. Unknown kinds are ignored.
+     */
+    static void appendEvent(List<Event> log, Event e) {
+        if (log == null || e == null || !eventKind(e.kind)) return;
+        final Event n = new Event(Math.max(0L, e.at), e.kind, e.detail);
+        if (!log.isEmpty()) {
+            final Event last = log.get(log.size() - 1);
+            if (last.sameAs(n)) {
+                last.at = n.at;
+                return;
+            }
+        }
+        log.add(n);
+        while (log.size() > EVENT_MAX) log.remove(0);
+    }
+
+    /** Localized sentence of one event (no time), six languages. */
+    static String eventText(Event e) {
+        if (e == null) return "";
+        switch (e.kind) {
+            case EV_VOTE_ON: return Lang.s("s_ev_vote_on");
+            case EV_VOTE_OFF: return Lang.s("s_ev_vote_off");
+            case EV_AUTO_REVOTE: return Lang.s("s_ev_auto_revote");
+            case EV_THERMAL_PAUSE: return Lang.f("s_ev_thermal_pause", detailTemp(e.detail));
+            case EV_THERMAL_RESUME: return Lang.f("s_ev_thermal_resume", detailTemp(e.detail));
+            case EV_ACTIVE: {
+                final String d = eventDetail(e.detail);
+                final int a = d.indexOf('>');
+                if (a <= 0) return d.isEmpty() ? Lang.s("s_ev_active_unknown") : Lang.f("s_ev_active", d + " Hz");
+                return Lang.f("s_ev_active_change", d.substring(0, a) + " Hz", d.substring(a + 1) + " Hz");
+            }
+            case EV_REBOOT: return Lang.s("s_ev_reboot");
+            default: return "";
+        }
+    }
+
+    private static String detailTemp(String d) {
+        final String t = eventDetail(d);
+        return t.isEmpty() ? Lang.s("s_unknown") : t + "°C";
+    }
+
+    /** One timeline line: "MM-dd HH:mm:ss · text". */
+    static String eventLine(Event e) {
+        if (e == null) return "";
+        return time(e.at) + " · " + eventText(e);
+    }
+
+    /** The newest up-to-`max` events as plain lines (newest first); "" when none. `max` is capped at EVENT_MAX. */
+    static String eventsText(List<Event> entries, int max) {
+        if (entries == null || entries.isEmpty() || max <= 0) return "";
+        final int lim = Math.min(max, EVENT_MAX);
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (int i = entries.size() - 1; i >= 0 && n < lim; --i) {
+            final Event e = entries.get(i);
+            if (e == null || !eventKind(e.kind)) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(eventLine(e));
+            ++n;
+        }
+        return b.toString();
+    }
+
+    private static String eventJson(Event e) {
+        return "{\"at\":" + Math.max(0L, e.at) + ",\"kind\":" + e.kind + ",\"detail\":" + q(eventDetail(e.detail)) + "}";
+    }
+
+    /** Writes the timeline as compact ASCII JSON no larger than EVENT_BYTES, dropping the oldest entries first. */
+    static String exportEvents(List<Event> entries) {
+        final List<Event> keep = new ArrayList<>();
+        if (entries != null) for (Event e : entries) if (e != null && eventKind(e.kind)) keep.add(e);
+        while (keep.size() > EVENT_MAX) keep.remove(0);
+        for (; ; ) {
+            final StringBuilder b = new StringBuilder("{\"schema\":").append(EVENT_SCHEMA).append(",\"entries\":[");
+            for (int i = 0; i < keep.size(); ++i) {
+                if (i > 0) b.append(',');
+                b.append(eventJson(keep.get(i)));
+            }
+            final String json = b.append("]}").toString();
+            if (json.length() <= EVENT_BYTES || keep.isEmpty()) return json;
+            keep.remove(0);
+        }
+    }
+
+    private static Event eventFrom(Node n) {
+        if (n == null || n.kind != 'o') return null;
+        final long at = histLong(n.obj.get("at"), RevoteBackoff.MAX_TIME_MS);
+        final Node k = n.obj.get("kind"), d = n.obj.get("detail");
+        if (at < 0 || k == null || k.kind != 'n' || (d != null && d.kind != 's')) return null;
+        if (!k.num.matches("[0-9]{1,2}")) return null;
+        final int kind = Integer.parseInt(k.num);
+        if (!eventKind(kind)) return null;
+        return new Event(at, kind, d == null ? "" : eventDetail(d.str));
+    }
+
+    /**
+     * Reads the saved timeline. Never throws: a damaged, truncated or oversized text falls back to salvaging whatever
+     * complete entry objects it still holds (within EVENT_BYTES and EVENT_MAX), or to an empty list.
+     */
+    static List<Event> parseEvents(String json) {
+        final List<Event> out = new ArrayList<>();
+        if (json == null || json.isEmpty()) return out;
+        final String text = json.length() > EVENT_BYTES ? json.substring(0, EVENT_BYTES) : json;
+        final Node root;
+        try {
+            root = parse(text);
+        } catch (Bad ignored) {
+            // only a cut or damaged text is salvaged; a complete JSON document of another schema or shape is refused whole
+            salvageEvents(text, out);
+            return out;
+        }
+        if (root.kind == 'o') {
+            final long schema = histLong(root.obj.get("schema"), 1000);
+            final Node arr = root.obj.get("entries");
+            if (schema == EVENT_SCHEMA && arr != null && arr.kind == 'a') {
+                for (Node e : arr.arr) {
+                    final Event ev = eventFrom(e);
+                    if (ev != null) out.add(ev);
+                }
+                while (out.size() > EVENT_MAX) out.remove(0);
+            }
+        }
+        return out;
+    }
+
+    /** Pulls every complete entry object out of the entries array of a damaged or 4 KiB-cut timeline text. */
+    private static void salvageEvents(String text, List<Event> out) {
+        final int key = text.indexOf("\"entries\"");
+        final int open = key < 0 ? -1 : text.indexOf('[', key);
+        if (open < 0) return;
+        int i = open + 1, tries = 0;
+        while (i < text.length() && out.size() < EVENT_MAX && tries < SALVAGE_TRIES) {
+            if (text.charAt(i) != '{') {
+                ++i;
+                continue;
+            }
+            ++tries;
+            final int from = i;
+            int depth = 0, end = -1;
+            boolean inStr = false, esc = false;
+            for (; i < text.length(); ++i) {
+                final char ch = text.charAt(i);
+                if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '"') inStr = false;
+                    continue;
+                }
+                if (ch == '"') inStr = true;
+                else if (ch == '{') ++depth;
+                else if (ch == '}' && --depth == 0) {
+                    end = i + 1;
+                    ++i;
+                    break;
+                }
+            }
+            if (end < 0) break;  // the last object was cut off
+            try {
+                final Event ev = eventFrom(parse(text.substring(from, end)));
+                if (ev != null) out.add(ev);
+            } catch (Bad | RuntimeException ignored) {
+            }
+        }
+        while (out.size() > EVENT_MAX) out.remove(0);
+    }
+
+    /**
+     * v0.1.6: the events one observation of the live state produces. `seen` false (the first look after install) only
+     * sets the baseline and yields nothing. prevRevotes < 0 or an empty prevActive means unknown (no event).
+     * Returned oldest first, ready for appendEvent. A thermal resume is only recorded while the toggle is on, the
+     * reading is sane and at or below 38.0 °C — an unreadable reading or turning the toggle off is not a resume.
+     */
+    static List<Event> eventDiff(boolean seen, int prevRevotes, int revotes, boolean prevPaused, boolean paused,
+                                 boolean thermalEnabled, float tempC, String prevActive, String active, long now) {
+        final List<Event> out = new ArrayList<>();
+        if (!seen) return out;
+        if (prevRevotes >= 0 && revotes > prevRevotes) out.add(new Event(now, EV_AUTO_REVOTE, ""));
+        final String tp = tempDetail(tempC);
+        if (!prevPaused && paused) out.add(new Event(now, EV_THERMAL_PAUSE, tp));
+        else if (prevPaused && !paused && thermalEnabled && !tp.isEmpty() && tempC <= THERMAL_RESUME_C)
+            out.add(new Event(now, EV_THERMAL_RESUME, tp));
+        final String pa = activeDetail(prevActive), ca = activeDetail(active);
+        if (!pa.isEmpty() && !ca.isEmpty() && !pa.equals(ca)) out.add(new Event(now, EV_ACTIVE, pa + ">" + ca));
+        return out;
+    }
+
+    /** "40.2" for a sane battery reading, else "" (never a NaN or absurd value in the timeline). */
+    static String tempDetail(float tempC) {
+        if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return "";
+        return String.format(java.util.Locale.ROOT, "%.1f", tempC);
+    }
+
+    /** "120.00" for a sane active rate string, else "" (canonical two decimals). */
+    static String activeDetail(String hz) {
+        if (hz == null) return "";
+        final String t = hz.trim();
+        if (!t.matches("[0-9]{1,4}(\\.[0-9]{1,4})?")) return "";
+        final float f = Float.parseFloat(t);
+        return activeDetail(f);
+    }
+
+    /** "120.00" for a sane active rate in Hz, else "". */
+    static String activeDetail(float hz) {
+        if (Float.isNaN(hz) || hz <= 0f || hz > 1000f) return "";
+        return String.format(java.util.Locale.ROOT, "%.2f", hz);
+    }
 
     // ------------------------------------------------------------------ v0.1.0: backoff wording, unified status report, shared Doctor text
 
@@ -2161,6 +2484,8 @@ final class Vrr {
         boolean thermalPause, thermalPaused;
         /** v0.1.5: where batteryTempC came from (sysfs, dumpsys, broadcast or ""). */
         String batterySource = "";
+        /** v0.1.6: recent state-transition events (oldest first, at most EVENT_MAX). */
+        List<Event> events;
     }
 
     /**
@@ -2190,6 +2515,13 @@ final class Vrr {
         final List<Change> changes = recentChanges(in.history, REPORT_CHANGES_MAX);
         if (changes.isEmpty()) b.append(Lang.s("s_report_changes_none")).append('\n');
         else for (Change c : changes) b.append("- ").append(changeText(c)).append('\n');
+        // v0.1.6: recent state-transition event timeline (vote / auto re-vote / thermal pause-resume / active mode / reboot).
+        // The caller masks the whole report with Vrr.mask before copying or sharing, and the lines themselves only
+        // carry a whitelisted kind, a numeric detail and the time.
+        b.append('\n').append(Lang.f("s_report_events", EVENT_MAX)).append('\n');
+        final String evText = eventsText(in.events, EVENT_MAX);
+        if (evText.isEmpty()) b.append(Lang.s("s_events_none")).append('\n');
+        else b.append(evText).append('\n');
         b.append('\n').append(Lang.s("s_report_status")).append('\n');
         b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
         b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
@@ -2661,110 +2993,104 @@ final class Vrr {
     static String mask(String s) {
         if (s == null) return "";
         String t = s;
-        // PEM private keys: a complete block (stopping at the next BEGIN keeps this linear on hostile input), or
-        // from an unterminated BEGIN to the end of the text (over-masking is safer than leaving a key).
-        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
-        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
-        // v0.0.7 audit: PGP private key blocks ("PRIVATE KEY BLOCK") were missed by the PEM pattern.
-        t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN ).)*?-----END PGP PRIVATE KEY BLOCK-----", "[private-key]");
-        t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*", "[private-key]");
-        t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
-        // v0.0.6 audit: dash-separated MACs too.
-        t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
-        // v0.1.3 audit: Cisco-style dotted MACs (aabb.ccdd.eeff) were not covered.
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{4}\\.){2}[0-9a-f]{4}\\b", "[mac]");
-        t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
-        // v0.0.8 audit: IPv6 addresses (full and :: compressed) and Korean mobile numbers were left in the clear.
-        // v0.1.0 audit: IPv6 zone ids (fe80::1%wlan0) are part of the address and masked with it.
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
-        t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
-        // v0.1.2 audit: an IPv6 address that ends in `::` (fe80::) had no trailing hextet for the patterns above.
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
-        // v0.1.2 audit: phone numbers written with dots (010.1234.5678 / 02.1234.5678) were missed.
-        t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
-        // v0.1.3 audit: international Korean mobile numbers (+82 10-1234-5678) were missed.
-        t = t.replaceAll("(?<!\\d)\\+82[-. ]?10[-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)", "[phone]");
-        // v0.0.9 audit: landline numbers, mobile numbers without dashes, grouped card-like numbers and Korean RRNs.
-        t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
-        t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
-        // v0.1.0 audit: dashless Korean landlines (02-1234-5678 written as 0212345678) and Amex 4-6-5 cards.
-        t = t.replaceAll("(?<!\\d)0[2-9]\\d?\\d{7,8}(?!\\d)", "[phone]");
-        t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
-        t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
-        t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
-        // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
-        // v0.1.1 audit: a userinfo longer than 256 characters used to slip past completely.
-        t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,1024}@", "$1[masked]@");
-        // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
-        t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
-        t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bxox[abprscde]-[A-Za-z0-9-]{10,}\\b", "[token]");
-        // v0.0.9 audit: Slack app-level xapp tokens, Discord bot tokens, Telegram bot tokens, SendGrid, Hugging Face,
-        // Twilio keys and bcrypt hashes were left in the clear.
-        t = t.replaceAll("(?i)\\bxapp-[A-Za-z0-9-]{10,}\\b", "[token]");
-        t = t.replaceAll("(?<![A-Za-z0-9])[MN][A-Za-z\\d]{23,27}\\.[A-Za-z\\d_-]{6,10}\\.[A-Za-z\\d_-]{27,40}(?![A-Za-z0-9])", "[token]");
-        t = t.replaceAll("(?<!\\d)\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "[token]");
-        t = t.replaceAll("\\bSG\\.[A-Za-z0-9_-]{16,64}\\.[A-Za-z0-9_-]{16,64}\\b", "[token]");
-        t = t.replaceAll("\\bhf_[A-Za-z0-9]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bSK[0-9a-fA-F]{32}\\b", "[token]");
-        t = t.replaceAll("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}", "[hash]");
-        // v0.0.8 audit: npm tokens and Google OAuth access tokens were not covered.
-        t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
-        // v0.1.2 audit: Notion integration tokens (current ntn_ and legacy secret_) and Google OAuth refresh tokens.
-        t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
-        t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
-        // v0.1.3 audit: xAI, Groq, Perplexity, Linear, Replicate, Neon, Supabase, Vercel, Docker and DigitalOcean OAuth
-        // tokens, Mailgun keys and Twilio account SIDs were not covered.
-        t = t.replaceAll("\\b(?:gsk|lin_api|r8|npg|sbp|vercel|dckr_pat|dckr_oat|doo_v1)_[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
-        t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
-        // v0.1.4 audit: Slack incoming webhook URLs (the path is the secret) and GitLab runner/agent tokens.
-        t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
-        t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas)-[A-Za-z0-9_-]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
-        t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
-        t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
-        // v0.1.0 audit: Stripe webhook secrets, PyPI upload tokens and DigitalOcean tokens.
-        t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
-        t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
-        t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
-        // v0.1.1 audit: Discord webhook URLs (id + secret token) and Korean business registration numbers.
-        t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
-        // v0.1.4 audit: X API bearer keys start with 22 A's and a long base64 tail; after the webhook rules so a
-        // Discord token made of A's is already masked as [webhook] (and pure A runs would be caught as [hex] anyway).
-        t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
-        // v0.1.5 audit: Google OAuth client secrets, Shopify admin/private-app tokens, Figma PATs, Postman API keys,
-        // HashiCorp Vault tokens and age secret keys were left in the clear.
-        t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
-        t = t.replaceAll("\\bfigd_[A-Za-z0-9_-]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
-        t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
-        t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
-        // Whole header lines first, so a credential after a space is not left behind.
-        t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
-        // v0.1.0 audit: tokens in URL query strings (?token=..., &access_token=..., &sig=...).
-        t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
-        t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
-        // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
-        // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
-        // v0.1.0 audit: an optional closing quote after the key covers JSON style "password": "..." too.
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
-        t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
-        t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
+        // v0.1.6: every rule below runs only when the text holds something it could possibly match. The guards are
+        // necessary conditions taken from the ORIGINAL text (a missing literal means no match is possible), so the
+        // result is byte-for-byte the same as running all rules in order while hostile 200 KB inputs skip almost
+        // every scan instead of paying for ~90 unanchored passes (ReDoS timing: ~310 ms -> a few tens of ms).
+        final String low = t.toLowerCase(java.util.Locale.ROOT);
+        final int colons = countChar(t, ':'), dashes = countChar(t, '-'), dots = countChar(t, '.'), spaces = countChar(t, ' ');
+        final boolean digit = hasDigit(t), under = t.indexOf('_') >= 0, at = t.indexOf('@') >= 0,
+                eq = t.indexOf('=') >= 0, slash2 = t.contains("://"), qmark = t.indexOf('?') >= 0 || t.indexOf('&') >= 0;
+        final boolean pem = t.contains("-----BEGIN ");
+        if (pem) t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
+        if (pem) t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
+        if (t.contains("-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN ).)*?-----END PGP PRIVATE KEY BLOCK-----", "[private-key]");
+        if (t.contains("-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*", "[private-key]");
+        if (colons >= 5) t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
+        if (dashes >= 5) t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
+        if (dots >= 2) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{4}\\.){2}[0-9a-f]{4}\\b", "[mac]");
+        if (digit && dots >= 3) t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
+        if (colons >= 7) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
+        if (colons >= 2) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
+        if (t.contains("::")) t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
+        if (t.contains("::")) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
+        if (digit && (dashes > 0 || dots > 0)) t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
+        if (t.contains("+82")) t = t.replaceAll("(?<!\\d)\\+82[-. ]?10[-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)", "[phone]");
+        if (digit && (dashes > 0 || dots > 0)) t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
+        if (digit && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
+        if (digit && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)0[2-9]\\d?\\d{7,8}(?!\\d)", "[phone]");
+        if (digit && (dashes > 0 || spaces > 0)) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
+        if (digit && (dashes > 0 || spaces > 0)) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
+        if (digit && dashes > 0) t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
+        if (slash2 && at) t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,1024}@", "$1[masked]@");
+        if (at) t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
+        if (under && low.contains("gh")) t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
+        if (low.contains("github_pat_")) t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
+        if (low.contains("glpat-")) t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (low.contains("xox") && dashes > 0) t = t.replaceAll("(?i)\\bxox[abprscde]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        if (low.contains("xapp-")) t = t.replaceAll("(?i)\\bxapp-[A-Za-z0-9-]{10,}\\b", "[token]");
+        if (dots > 0 && (t.indexOf('M') >= 0 || t.indexOf('N') >= 0)) t = t.replaceAll("(?<![A-Za-z0-9])[MN][A-Za-z\\d]{23,27}\\.[A-Za-z\\d_-]{6,10}\\.[A-Za-z\\d_-]{27,40}(?![A-Za-z0-9])", "[token]");
+        if (digit && colons > 0) t = t.replaceAll("(?<!\\d)\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "[token]");
+        if (t.contains("SG.") && dots > 0) t = t.replaceAll("\\bSG\\.[A-Za-z0-9_-]{16,64}\\.[A-Za-z0-9_-]{16,64}\\b", "[token]");
+        if (t.contains("hf_")) t = t.replaceAll("\\bhf_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (t.contains("SK")) t = t.replaceAll("\\bSK[0-9a-fA-F]{32}\\b", "[token]");
+        if (t.contains("$2")) t = t.replaceAll("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}", "[hash]");
+        if (t.contains("npm_")) t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (t.contains("ya29.")) t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (t.contains("ntn_")) t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (t.contains("secret_")) t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
+        if (t.contains("1//0")) t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
+        if (hasAny(low, "gsk_", "lin_api_", "r8_", "npg_", "sbp_", "vercel_", "dckr_pat_", "dckr_oat_", "doo_v1_")) t = t.replaceAll("\\b(?:gsk|lin_api|r8|npg|sbp|vercel|dckr_pat|dckr_oat|doo_v1)_[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (hasAny(low, "xai-", "pplx-")) t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (t.contains("key-")) t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
+        if (t.contains("AC")) t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
+        if (low.contains("hooks.slack.com/services/")) t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
+        if (hasAny(low, "glrt-", "glcbt-", "glimt-", "gloas-")) t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas)-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (low.contains("aiza")) t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
+        if (hasAny(t, "AKIA", "ASIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA")) t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
+        if (hasAny(low, "sk-", "sk_", "pk-", "pk_", "rk-", "rk_")) t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
+        if (t.contains("whsec_")) t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
+        if (t.contains("pypi-")) t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (t.contains("dop_v1_")) t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
+        if (t.contains("eyJ")) t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
+        if (low.contains("discord") && low.contains("/api/webhooks/")) t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
+        if (t.contains("AAAAAAAAAA")) t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
+        if (t.contains("GOCSPX-")) t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (low.contains("shp") && under) t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
+        if (t.contains("figd_")) t = t.replaceAll("\\bfigd_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (t.contains("PMAK-")) t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (t.contains("hvs.")) t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (t.contains("AGE-SECRET-KEY-1")) t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
+        if (digit && dashes > 0) t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
+        if (colons > 0 && low.contains("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
+        if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
+        if (colons > 0 && low.contains("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
+        if ((colons > 0 || eq) && hasAny(low, "token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
+        if (low.contains("bearer") || low.contains("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
+        if (digit) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
-        t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
+        if (dashes > 0 && t.length() >= 36) t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
         return t;
     }
 
+    private static int countChar(String s, char c) {
+        int n = 0;
+        for (int i = 0, k; (k = s.indexOf(c, i)) >= 0; i = k + 1) ++n;
+        return n;
+    }
+
+    private static boolean hasDigit(String s) {
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c >= '0' && c <= '9') return true;
+        }
+        return false;
+    }
+
+    private static boolean hasAny(String s, String... needles) {
+        for (String n : needles) if (s.contains(n)) return true;
+        return false;
+    }
     // ------------------------------------------------------------------ commands and quoting
 
     /** POSIX single-quote quoting; NUL is never allowed. Used by tests to prove injection is defused. */

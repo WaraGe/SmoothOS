@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
-    private RadioGroup smoothDocFilter, smoothAppFilter;
+    private RadioGroup smoothDocFilter, smoothAppFilter, smoothAppSort;
     // v0.1.2: Doctor summary badges (확인됨 / 주의 / 미확인) and the app-list filter chips (전체 / 지정됨 / 미지정)
     private final TextView[] docBadge = new TextView[3];
     private final LinearLayout[] docRow = new LinearLayout[Vrr.DOC_ROWS];
@@ -125,6 +125,9 @@ public class MainActivity extends Activity {
     private final TextView[] docDetail = new TextView[Vrr.DOC_ROWS];
     private int docFilterSel = 0;
     private int appFilterSel = 0;
+    private int appSortSel = 0;  // v0.1.6: 이름순 / 주사율순 / 미설치 아래로
+    private String appOrderKey = "";
+    private TextView smoothDiagEvents;
     private final Map<String, Boolean> appInstalled = new HashMap<>();
     private String appQuery = "";
     // v0.0.9: honest change warning badge, recent check history card and no-root checklist
@@ -572,6 +575,8 @@ public class MainActivity extends Activity {
         smoothRebootBanner = Ui.panel(this, in);
         smoothRebootText = Ui.bold(this, "", 15, Ui.TEXT);
         smoothRebootBanner.addView(smoothRebootText);
+        // v0.1.6 (self discovery, Macyear): right after a reboot the system service may not be ready yet.
+        Ui.note(this, smoothRebootBanner, Lang.s("s_reboot_wait_note"), 6);
         final LinearLayout rbLine = Ui.actions(this, smoothRebootBanner);
         smoothRebootApply = Ui.button(this, rbLine, Lang.s("s_reboot_apply"), true);
         smoothRebootApply.setOnClickListener(v -> {
@@ -782,6 +787,17 @@ public class MainActivity extends Activity {
             appFilterSel = id - APP_FILTER;
             applyAppFilter();
         });
+        // v0.1.6: compact sort chips (이름순 / 주사율순 / 미설치 아래로) used together with the filter chips and search.
+        appSortSel = 0;
+        appOrderKey = "";
+        smoothAppSort = Ui.choice(this, f2b, APP_SORT, 12f,
+                Lang.s("s_app_sort_name"), Lang.s("s_app_sort_rate"), Lang.s("s_app_sort_uninstalled"));
+        smoothAppSort.setOnCheckedChangeListener((g, id) -> {
+            if (id < APP_SORT || id > APP_SORT + 2) return;
+            appSortSel = id - APP_SORT;
+            orderAppList();
+            applyAppFilter();
+        });
         smoothAppSearchNone = Ui.note(this, f2b, "", 6);
         smoothAppSearchNone.setVisibility(View.GONE);
         smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
@@ -799,6 +815,7 @@ public class MainActivity extends Activity {
         // v0.1.3 audit: select the filter only after the list and notes exist, so the first listener call never
         // touches views left over from the previous build.
         smoothAppFilter.check(APP_FILTER + appFilterSel);
+        if (smoothAppSort != null) smoothAppSort.check(APP_SORT + appSortSel);
         final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
         f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
         smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
@@ -900,6 +917,13 @@ public class MainActivity extends Activity {
         smoothDiag.setTypeface(Typeface.MONOSPACE);
         smoothDiag.setTextIsSelectable(true);
         f4.addView(smoothDiag); Ui.gap(smoothDiag, 12);
+        // v0.1.6: recent state-transition event timeline (max 12 events, local memory), shown masked under the log.
+        final TextView diagEventsTitle = Ui.bold(this, Lang.f("s_events_title", Vrr.EVENT_MAX), 13, Ui.TEXT);
+        f4.addView(diagEventsTitle); Ui.gap(diagEventsTitle, 6);
+        smoothDiagEvents = Ui.text(this, Lang.s("s_events_none"), 13, Ui.TEXT);
+        smoothDiagEvents.setLineSpacing(0, 1.2f);
+        smoothDiagEvents.setTextIsSelectable(true);
+        f4.addView(smoothDiagEvents); Ui.gap(smoothDiagEvents, 8);
 
         // 5) Commands: Windows CMD (findstr, quote-safe) / PowerShell / Shell
         final LinearLayout f5 = Ui.fold(this, in, Lang.s("s_cmd_fold"));
@@ -1135,6 +1159,7 @@ public class MainActivity extends Activity {
             appLabels.clear();
             appInstalled.clear();
             smoothAppList.removeAllViews();
+            appOrderKey = "";  // v0.1.6: the views are rebuilt in package order, so the sort is applied again below
             for (String pkg : now) {
                 final CheckBox c = new CheckBox(this);
                 Ui.size(c, 15, 1.2f);
@@ -1159,7 +1184,24 @@ public class MainActivity extends Activity {
             if (!want.toString().contentEquals(e.getValue().getText())) e.getValue().setText(want);
         }
         Ui.show(smoothAppNone, appChecks.isEmpty());
+        orderAppList();
         applyAppFilter();
+    }
+
+    /** v0.1.6: reorders the app check boxes by the sort chip (이름순 / 주사율순 / 미설치 아래로) without losing ticks. */
+    private void orderAppList() {
+        if (smoothAppList == null || appChecks.isEmpty()) return;
+        final Map<String, Integer> rates = ColorOs.appRates(this);
+        final java.util.List<String> ordered = Vrr.sortApps(appChecks.keySet(), rates,
+                p -> appLabels.get(p), this::isInstalledCached, appSortSel);
+        final String key = appSortSel + "|" + String.join("\n", ordered);
+        if (key.equals(appOrderKey)) return;
+        appOrderKey = key;
+        smoothAppList.removeAllViews();
+        for (String pkg : ordered) {
+            final CheckBox c = appChecks.get(pkg);
+            if (c != null) smoothAppList.addView(c);  // detached by removeAllViews; the tick state stays on the view
+        }
     }
 
     /** v0.1.2: whether a package is installed on this device. NameNotFoundException = missing; other errors stay cautious. */
@@ -1189,6 +1231,7 @@ public class MainActivity extends Activity {
      */
     private void applyAppFilter() {
         if (smoothAppList == null) return;
+        orderAppList();
         final Map<String, Integer> rates = ColorOs.appRates(this);
         final String q = appQuery == null ? "" : appQuery;
         int total = 0, assigned = 0, visible = 0;
@@ -1416,6 +1459,7 @@ public class MainActivity extends Activity {
         // v0.1.4: the thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = Link.prefs.getBoolean("thermalPause", false);
         in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
+        in.events = ColorOs.eventEntries(this);  // v0.1.6: recent state-transition event timeline
         return in;
     }
 
@@ -1766,6 +1810,11 @@ public class MainActivity extends Activity {
         renderDoctor();
         renderHistory();
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
+        // v0.1.6: recent state-transition events under the diagnostics text, always masked.
+        if (smoothDiagEvents != null) {
+            final String evText = Vrr.eventsText(ColorOs.eventEntries(this), Vrr.EVENT_MAX);
+            Ui.say(smoothDiagEvents, evText.isEmpty() ? Lang.s("s_events_none") : Vrr.mask(evText));
+        }
 
         smoothFilling = true;
         final String theme = Link.prefs.getString("theme", "system");
@@ -1806,6 +1855,12 @@ public class MainActivity extends Activity {
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         final Bundle bs = Link.statusCached(this::refresh);
+        // v0.1.6: record automatic re-votes, thermal pause entry/resume and active-mode changes in the event timeline.
+        try {
+            ColorOs.observeEvents(this, bs);
+        } catch (RuntimeException ignored) {
+            // the once-a-second UI refresh must never crash on a malformed status bundle
+        }
         final long nowMs = System.currentTimeMillis();
         if (bs != null && bs.containsKey("revotes")) {
             final int n = bs.getInt("revotesWindow", 0);

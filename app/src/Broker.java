@@ -65,6 +65,9 @@ public class Broker extends Binder {
     private volatile long batteryTempAt;
     // v0.1.5: at most one dumpsys battery fallback read in flight; it runs on the asks thread, never on the main one.
     private final java.util.concurrent.atomic.AtomicBoolean batteryDumpPending = new java.util.concurrent.atomic.AtomicBoolean();
+    // v0.1.6 audit: generation of the battery reading. An async dumpsys fallback that finishes after a newer sysfs
+    // reading has already landed must not overwrite it with the older value.
+    private final java.util.concurrent.atomic.AtomicLong batteryGen = new java.util.concurrent.atomic.AtomicLong();
     volatile int revoteCooldownSec = 20;
     volatile long lastRevoteAt, revoteWindowStart;
     volatile int revotesInWindow, revotesTotal;
@@ -814,21 +817,27 @@ public class Broker extends Binder {
             batteryTempC = v;
             batteryTempSource = Vrr.SRC_SYSFS;
             batteryTempAt = now;
+            batteryGen.incrementAndGet();  // a fallback still in flight is now stale and will not overwrite this
             return v;
         }
         batteryTempAt = now;  // schedule the fallback at most once per 20 s, not on every tick
         if (batteryDumpPending.compareAndSet(false, true)) {
             try {
+                final long gen = batteryGen.get();
                 asks.execute(() -> {
                     try {
                         final float dv = Vrr.parseDumpsysBatteryTemp(ask("/system/bin/dumpsys", "battery"));
-                        batteryTempC = dv;
-                        batteryTempSource = Float.isNaN(dv) ? "" : Vrr.SRC_DUMPSYS;
+                        if (batteryGen.get() == gen) {
+                            batteryTempC = dv;
+                            batteryTempSource = Float.isNaN(dv) ? "" : Vrr.SRC_DUMPSYS;
+                        }
                     } catch (Throwable e) {
-                        batteryTempC = Float.NaN;
-                        batteryTempSource = "";
+                        if (batteryGen.get() == gen) {
+                            batteryTempC = Float.NaN;
+                            batteryTempSource = "";
+                        }
                     } finally {
-                        batteryTempAt = SystemClock.elapsedRealtime();
+                        if (batteryGen.get() == gen) batteryTempAt = SystemClock.elapsedRealtime();
                         batteryDumpPending.set(false);
                     }
                 });
