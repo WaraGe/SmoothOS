@@ -65,6 +65,13 @@ final class ColorOs {
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
 
+    // v0.0.9: Doctor check history (at most 16 snapshots, local SharedPreferences only, no new permission).
+    private static final Object HIST_LOCK = new Object();
+    private static final String PREF_HISTORY = "doctorHistory";
+    private static Vrr.History hist = new Vrr.History();  // guarded by HIST_LOCK
+    private static volatile boolean histLoaded;
+    private static volatile java.util.List<Vrr.Snapshot> histEntries = java.util.Collections.emptyList();
+
     /** One busy flag for every ColorOS action; compareAndSet closes the check-then-set race between taps/threads. */
     private static final java.util.concurrent.atomic.AtomicBoolean LOCK = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -1012,8 +1019,10 @@ final class ColorOs {
     static Vrr.Doctor refreshDoctor(Context c) {
         final Vrr.DoctorIn in = new Vrr.DoctorIn();
         in.helperAlive = Link.alive();
-        in.rootChecked = rootChecked;
-        in.rootOk = rootOk;
+        // v0.0.9 audit: read the root flags once so the verdict cannot mix an old checked with a new granted state.
+        final boolean rc = rootChecked, ro = rootOk;
+        in.rootChecked = rc;
+        in.rootOk = ro;
         final Vrr.VrrState st = vrr;
         in.dumpOk = st != null && st.parsed;
         if (st != null) in.vrr = st;
@@ -1028,8 +1037,8 @@ final class ColorOs {
                 if ("non-boolean".equals(v)) in.keysNonBool.add(key);
             }
         }
-        in.mountKnown = rootChecked && rootOk;
-        in.mounted = mounted;
+        in.mountKnown = rc && ro;
+        in.mounted = ro && mounted;
         final Vrr.ActiveMode am = activeMode;  // v0.0.7 audit: snapshot volatile reads for one consistent verdict
         if (am != null) in.active = am;
         in.maxHz = maxHz;
@@ -1212,6 +1221,8 @@ final class ColorOs {
         if (!p.getString("vrrLastProblem", "").isEmpty()) b.append(Lang.ko("- 마지막 문제: ")).append(p.getString("vrrLastProblem", "")).append("\n");
         final Vrr.Doctor doc = refreshDoctor(c);
         b.append(Lang.ko("- 120Hz Doctor: 주의 ")).append(doc.warnings).append(Lang.ko(" · 미확인 ")).append(doc.unknowns).append("\n");
+        // v0.0.9: keep a snapshot of this completed check (max 16, local only) so changes can be shown next time.
+        recordHistoryLocked(c);
 
         final String masked = Vrr.mask(b.toString());
         diag = masked;
@@ -1231,6 +1242,73 @@ final class ColorOs {
         }
     }
 
+    // ------------------------------------------------------------------ Doctor check history (v0.0.9)
+
+    private static void publishHistory() {
+        histEntries = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(hist.entries));
+    }
+
+    private static void loadHistoryLocked(Context c) {
+        if (histLoaded) return;
+        hist = Vrr.parseHistory(prefs(c).getString(PREF_HISTORY, ""));
+        histLoaded = true;
+        publishHistory();
+    }
+
+    /** The saved Doctor snapshots, oldest first. Main thread ok: reads an immutable list loaded once. */
+    static java.util.List<Vrr.Snapshot> historyEntries(Context c) {
+        if (!histLoaded) {
+            synchronized (HIST_LOCK) {
+                loadHistoryLocked(c);
+            }
+        }
+        return histEntries;
+    }
+
+    /** A short settings value for the snapshot: valid number, "null", or "" when unreadable. */
+    private static String snapSetting(Context c, String key) {
+        final String v = readSetting(c, key);
+        if (v == null || v.isEmpty() || "?".equals(v)) return "";
+        final String t = v.trim();
+        if ("null".equals(t)) return "null";
+        return t.length() <= 12 && t.matches("(0|[1-9][0-9]{0,2})(\\.[0-9]{1,5})?") ? t : "";
+    }
+
+    /** Saves the snapshot of the diagnostics that just finished (diagnoseLocked only; the action lock is held). */
+    private static void recordHistoryLocked(Context c) {
+        final Vrr.Snapshot s = new Vrr.Snapshot();
+        s.at = System.currentTimeMillis();
+        s.bootId = bootId();
+        s.bootStamp = s.at - android.os.SystemClock.elapsedRealtime();
+        final Vrr.Doctor d = doctor;
+        s.touch = d != null && d.beanEnable != null ? String.valueOf(d.beanEnable) : "";
+        final boolean rc = rootChecked, ro = rootOk;
+        s.mount = rc && ro ? (mounted ? "on" : "off") : "";
+        s.floor = snapSetting(c, Vrr.K_FORCE_PAD);
+        s.peak = snapSetting(c, Vrr.K_PEAK);
+        s.min = snapSetting(c, Vrr.K_MIN);
+        final Vrr.ActiveMode am = activeMode;
+        s.active = am != null && am.parsed ? String.format(java.util.Locale.ROOT, "%.2f", am.hz) : "";
+        synchronized (HIST_LOCK) {
+            loadHistoryLocked(c);
+            Vrr.appendHistory(hist, s);
+            prefs(c).edit().putString(PREF_HISTORY, Vrr.exportHistory(hist.entries)).apply();
+            publishHistory();
+        }
+    }
+
+    /** Forgets the saved Doctor snapshots only (settings, presets and the vote stay). Returns how many were removed. */
+    static int clearHistory(Context c) {
+        synchronized (HIST_LOCK) {
+            loadHistoryLocked(c);
+            final int n = hist.entries.size();
+            hist = new Vrr.History();
+            prefs(c).edit().remove(PREF_HISTORY).apply();
+            publishHistory();
+            return n;
+        }
+    }
+
     /** Korean diagnostics wording of a Vrr.fpsVerdict value (diagnostics stay Korean, like the rest). */
     private static String verdictKo(int verdict) {
         switch (verdict) {
@@ -1244,8 +1322,13 @@ final class ColorOs {
     }
 
     static String time(long ms) {
-        if (ms <= 0) return Lang.s("s_unknown");
-        return DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms));
+        // v0.0.9 audit: Instant.ofEpochMilli throws DateTimeException for absurd values (overflow); never crash a refresh.
+        if (ms <= 0 || ms > 253_402_300_799_000L) return Lang.s("s_unknown");  // beyond year 9999
+        try {
+            return DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms));
+        } catch (RuntimeException e) {
+            return Lang.s("s_unknown");
+        }
     }
 
     // ------------------------------------------------------------------ settings backup
@@ -1276,7 +1359,7 @@ final class ColorOs {
     private static int intOr(String s, int def) {
         try {
             final double d = Double.parseDouble(s.trim());
-            if (d < 0 || d > 165) return def;
+            if (Double.isNaN(d) || Double.isInfinite(d) || d < 0 || d > 165) return def;  // v0.0.9: "NaN" used to round to 0
             return (int) Math.round(d);
         } catch (RuntimeException e) {
             return def;

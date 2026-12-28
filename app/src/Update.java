@@ -13,9 +13,6 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -40,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.8";
+    static final String VERSION = "0.0.9";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -158,25 +155,40 @@ public class Update extends JobService {
             checking = true;
         }
         final Context app = c.getApplicationContext();
-        new Thread(() -> {
-            why = "";
-            // Upstream v0.25: if there is no answer within 5 s, ask once more and keep the reason in diagnostics.
-            String got = fetch(app, 5000);
-            if (got == null) {
-                android.os.SystemClock.sleep(1000);
-                got = fetch(app, 10000);
-            }
-            final String body = got;
-            app.getMainExecutor().execute(() -> {
-                checking = false;
-                if (body == null) {
-                    checked = "offline";
-                } else {
-                    checked = newest(app) != null ? "newer" : "same";
+        try {
+            new Thread(() -> {
+                why = "";
+                // Upstream v0.25: if there is no answer within 5 s, ask once more and keep the reason in diagnostics.
+                try {
+                    String got = fetch(app, 5000);
+                    if (got == null) {
+                        android.os.SystemClock.sleep(1000);
+                        got = fetch(app, 10000);
+                    }
+                    final String body = got;
+                    app.getMainExecutor().execute(() -> {
+                        checking = false;
+                        if (body == null) {
+                            checked = "offline";
+                        } else {
+                            checked = newest(app) != null ? "newer" : "same";
+                        }
+                        done.run();
+                    });
+                } catch (Throwable e) {
+                    // v0.0.9 audit: checking must never stay true forever (the buttons would be dead until a restart).
+                    checking = false;
+                    why = String.valueOf(e);
+                    try {
+                        app.getMainExecutor().execute(done);
+                    } catch (Throwable ignored) {
+                    }
                 }
-                done.run();
-            });
-        }, "smoothos-update").start();
+            }, "smoothos-update").start();
+        } catch (RuntimeException | Error e) {
+            checking = false;
+            why = String.valueOf(e);
+        }
     }
 
     private static String fetch(Context c, int wait) {
@@ -193,23 +205,31 @@ public class Update extends JobService {
             try (InputStream in = h.getInputStream()) {
                 s = new String(Pack.read(in, 1 << 20), StandardCharsets.UTF_8);
             }
-            final JSONObject o = new JSONObject(s);
+            // v0.0.9 audit: the release JSON is read with Vrr's strict parser instead of org.json's lenient one.
+            // Raw control characters, non-finite numbers (1e999), trailing text, duplicate keys and lone surrogate
+            // escapes are refused whole rather than silently accepted.
+            final Vrr.Node root = Vrr.parse(s);
+            if (root.kind != 'o') {
+                why = "json";
+                return null;
+            }
             // Only a plain version string in a real string field: "v" alone, "vv1.0", numbers (1e999), null and booleans are refused.
-            final String tag = News.tagVersion(o.opt("tag_name"));
+            final Vrr.Node tagNode = root.obj.get("tag_name");
+            final String tag = tagNode != null && tagNode.kind == 's' ? News.tagVersion(tagNode.str) : null;
             if (tag == null) {
                 why = "tag";
                 return null;
             }
             String apk = "", sha = "";
             final String want = "SmoothOS-" + tag + ".apk";
-            final JSONArray assets = o.optJSONArray("assets");
-            if (assets != null) for (int i = 0; i < assets.length(); ++i) {
-                final JSONObject a = assets.optJSONObject(i);
-                if (a == null) continue;
-                final Object nm = a.opt("name");
-                if (!(nm instanceof String)) continue;
-                final String name = (String) nm;
-                final String url = downloadUrl(a.opt("browser_download_url"));
+            final Vrr.Node assets = root.obj.get("assets");
+            if (assets != null && assets.kind == 'a') for (Vrr.Node a : assets.arr) {
+                if (a == null || a.kind != 'o') continue;
+                final Vrr.Node nm = a.obj.get("name");
+                if (nm == null || nm.kind != 's') continue;
+                final String name = nm.str;
+                final Vrr.Node urlNode = a.obj.get("browser_download_url");
+                final String url = urlNode != null && urlNode.kind == 's' ? downloadUrl(urlNode.str) : null;
                 if (url == null) continue;
                 if (name.equals(want)) apk = url;
                 if (name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256")) sha = url;
@@ -218,10 +238,11 @@ public class Update extends JobService {
                 why = "no-apk-asset";
                 return null;
             }
-            // v0.0.5 audit: org.json's optString turns a JSON null into the literal "null"; treat that as absent.
-            String notes = o.optString("body", "");
-            if ("null".equals(notes)) notes = "";
-            final String page = o.optString("html_url", RELEASES + "tag/v" + tag);
+            // v0.0.5 audit: a JSON null in body is not text; with the strict parser anything but a string is absent.
+            final Vrr.Node bodyNode = root.obj.get("body");
+            final String notes = bodyNode != null && bodyNode.kind == 's' ? bodyNode.str : "";
+            final Vrr.Node pageNode = root.obj.get("html_url");
+            final String page = pageNode != null && pageNode.kind == 's' ? pageNode.str : "";
             prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
                     .putString("latestNotes", notes.length() > 4000 ? Vrr.clip(notes, 4000) : notes)
                     .putString("latestPage", page.startsWith("https://github.com/") ? page : RELEASES + "tag/v" + tag).apply();
@@ -262,7 +283,7 @@ public class Update extends JobService {
             final byte[] b = new byte[65536];
             for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n);
             final StringBuilder s = new StringBuilder();
-            for (byte x : md.digest()) s.append(String.format("%02x", x));
+            for (byte x : md.digest()) s.append(String.format(java.util.Locale.ROOT, "%02x", x));  // v0.0.9: locale digits would break the hash
             return s.toString();
         } catch (Exception e) {
             return "";

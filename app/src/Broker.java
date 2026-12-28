@@ -560,8 +560,13 @@ public class Broker extends Binder {
             handle = h;
             handleW = handleH = 0;
         }
-        games = b.getStringArrayList("games");
-        if (games == null) games = new ArrayList<>();
+        // v0.0.9 audit: keep only real package names (at most 256), never null or crafted strings, from the list.
+        final ArrayList<String> asked = b.getStringArrayList("games");
+        games = new ArrayList<>();
+        if (asked != null) for (String p : asked) {
+            if (games.size() >= 256) break;
+            if (p != null && Vrr.validPackage(p)) games.add(p);
+        }
         String touched = b.getString("touched", "");
         if (touched == null) touched = "";  // v0.0.7 audit: a null string extra must not reach the engine
         final boolean restart = settings(touched).getBoolean("restart", changed);

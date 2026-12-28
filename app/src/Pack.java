@@ -57,7 +57,7 @@ final class Pack {
         this.maker = maker;
         this.key = own;
         final StringBuilder h = new StringBuilder();
-        for (int i = 0; i < 8; ++i) h.append(String.format("%02x", digest[i]));
+        for (int i = 0; i < 8; ++i) h.append(String.format(java.util.Locale.ROOT, "%02x", digest[i]));  // v0.0.9: locale-independent hex
         id = h.toString();
         long total = 0;
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) {
@@ -137,7 +137,7 @@ final class Pack {
             final PublicKey other = key(c);
             final StringBuilder h = new StringBuilder();
             try {
-                for (byte b : MessageDigest.getInstance("SHA-256").digest(other.getEncoded())) h.append(String.format("%02x", b));
+                for (byte b : MessageDigest.getInstance("SHA-256").digest(other.getEncoded())) h.append(String.format(java.util.Locale.ROOT, "%02x", b));
             } catch (GeneralSecurityException x) {
                 throw e;
             }

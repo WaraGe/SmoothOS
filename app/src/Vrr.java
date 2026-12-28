@@ -74,7 +74,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 8;
+    static final int VERSION_CODE = 9;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -116,8 +116,8 @@ final class Vrr {
         if (max <= 0) return s.isEmpty() ? "" : "…";
         if (s.length() <= max) return s;
         int cut = max;
-        // v0.0.8 audit: at most one step back is needed, but guard both halves so a cut can never leave a lone surrogate.
-        if (cut > 0 && Character.isHighSurrogate(s.charAt(cut - 1)) && cut < s.length() && Character.isLowSurrogate(s.charAt(cut))) --cut;
+        // v0.0.9 audit: always step back over a high surrogate at the cut, paired or not, so no result can end in half a pair.
+        if (cut > 0 && Character.isHighSurrogate(s.charAt(cut - 1))) --cut;
         return s.substring(0, cut) + "…";
     }
 
@@ -237,7 +237,7 @@ final class Vrr {
                     if (i >= s.length() || s.charAt(i) != ':') throw err("colon");
                     ++i;
                     final Node v = value(depth + 1);
-                    if (n.obj.containsKey(k.str)) throw err("duplicate:" + k.str);
+                    if (n.obj.containsKey(k.str)) throw err("duplicate:" + clip(k.str, 24));  // v0.0.9 audit: never echo a huge key
                     n.obj.put(k.str, v);
                     ws();
                     if (i >= s.length()) throw err("eof_obj");
@@ -339,7 +339,15 @@ final class Vrr {
                 if (c == '"') break;
                 if (c < 0x20) throw err("control_char");
                 if (c != '\\') {
-                    b.append(c);
+                    // v0.0.9 audit: a raw surrogate pair is one character; a lone surrogate is not JSON text.
+                    if (Character.isHighSurrogate(c)) {
+                        if (i >= s.length() || !Character.isLowSurrogate(s.charAt(i))) throw err("surrogate");
+                        b.append(c).append(s.charAt(i++));
+                    } else if (Character.isLowSurrogate(c)) {
+                        throw err("surrogate");
+                    } else {
+                        b.append(c);
+                    }
                     continue;
                 }
                 if (i >= s.length()) throw err("eof_escape");
@@ -354,11 +362,20 @@ final class Vrr {
                     case 'r': b.append('\r'); break;
                     case 't': b.append('\t'); break;
                     case 'u': {
-                        if (i + 4 > s.length()) throw err("unicode");
-                        final String h = s.substring(i, i + 4);
-                        if (!h.matches("[0-9a-fA-F]{4}")) throw err("unicode");
-                        b.append((char) Integer.parseInt(h, 16));
-                        i += 4;
+                        // v0.0.9 audit: the four-hex unicode escape is decoded as ASCII hex only (no regex per escape); a high
+                        // surrogate must be followed by a matching low surrogate escape; lone halves are refused.
+                        final char hi = (char) hex4();
+                        if (Character.isHighSurrogate(hi)) {
+                            if (i + 1 >= s.length() || s.charAt(i) != '\\' || s.charAt(i + 1) != 'u') throw err("surrogate");
+                            i += 2;
+                            final char lo = (char) hex4();
+                            if (!Character.isLowSurrogate(lo)) throw err("surrogate");
+                            b.append(hi).append(lo);
+                        } else if (Character.isLowSurrogate(hi)) {
+                            throw err("surrogate");
+                        } else {
+                            b.append(hi);
+                        }
                         break;
                     }
                     default: throw err("escape");
@@ -367,6 +384,20 @@ final class Vrr {
             n.str = b.toString();
             n.end = i;
             return n;
+        }
+
+        /** Exactly four ASCII hex digits at i, advanced past them; anything else (full-width digits, letters, EOF) is an error. */
+        private int hex4() throws Bad {
+            if (i + 4 > s.length()) throw err("unicode");
+            int v = 0;
+            for (int k = 0; k < 4; ++k) {
+                final char h = s.charAt(i + k);
+                final int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                if (d < 0) throw err("unicode");
+                v = (v << 4) | d;
+            }
+            i += 4;
+            return v;
         }
     }
 
@@ -1350,6 +1381,298 @@ final class Vrr {
         return nowMs - lastCheckAt >= CHECK_STALE_MS;
     }
 
+    // ------------------------------------------------------------------ Doctor check history (v0.0.9)
+
+    /** How many Doctor / diagnostics snapshots are kept on the device. */
+    static final int HISTORY_MAX = 16;
+    /** The history JSON stays within 8 KiB; older entries fall off first, and a cut file is salvaged safely. */
+    static final int HISTORY_BYTES = 8 * 1024;
+    static final int HISTORY_SCHEMA = 1;
+    static final int SNAP_FIELD_MAX = 32;
+    /** How many objects salvageHistory() will even try to read from a damaged text. */
+    private static final int SALVAGE_TRIES = 64;
+
+    /** One Doctor / diagnostics snapshot: the few values whose change matters after the fact. */
+    static final class Snapshot {
+        long at;            // wall clock ms of the check
+        String bootId = ""; // /proc/sys/kernel/random/boot_id when readable
+        long bootStamp;     // wall - elapsedRealtime (boot time estimate, compared with one minute of jitter)
+        String touch = "";  // TouchIdleBean.mEnable: "true", "false" or "" unknown
+        String mount = "";  // bind-mount: "on", "off" or "" unknown (no root)
+        String floor = "";  // force_pad_floor_fps
+        String peak = "";   // peak_refresh_rate
+        String min = "";    // min_refresh_rate
+        String active = ""; // actual active rate in Hz, e.g. "120.00"; "" unknown
+
+        /** Same boot (boot id, or boot stamp within a minute) and the same values: nothing changed. */
+        boolean sameState(Snapshot o) {
+            if (o == null) return false;
+            if (rebooted(o.bootId, bootId, o.bootStamp, bootStamp)) return false;
+            return touch.equals(o.touch) && mount.equals(o.mount) && floor.equals(o.floor)
+                    && peak.equals(o.peak) && min.equals(o.min) && active.equals(o.active);
+        }
+    }
+
+    /** The saved snapshots, oldest first; the last entry is the newest check. At most HISTORY_MAX entries. */
+    static final class History {
+        final List<Snapshot> entries = new ArrayList<>();
+    }
+
+    /** One difference between the previous snapshot and the current one. */
+    static final class Change {
+        static final int REBOOT = 1, TOUCH = 2, MOUNT = 3, FLOOR = 4, PEAK = 5, MIN = 6, ACTIVE = 7;
+        final int code;
+        final String from, to;
+        /** True when the change loosens the 120Hz work: TouchIdle on again, mount released, a cap lowered, a reboot. */
+        final boolean loosened;
+
+        Change(int code, String from, String to, boolean loosened) {
+            this.code = code;
+            this.from = from == null ? "" : from;
+            this.to = to == null ? "" : to;
+            this.loosened = loosened;
+        }
+    }
+
+    /** A history string field: cleaned, printable ASCII only, at most SNAP_FIELD_MAX characters; anything else is "". */
+    private static String snapValue(String v) {
+        if (v == null) return "";
+        final String c = clean(v);
+        return c.length() <= SNAP_FIELD_MAX && c.matches("[\\x20-\\x7E]*") ? c : "";
+    }
+
+    /** A kernel boot id kept in the history: hex digits and dashes, 8..64 characters (a UUID is 36). */
+    private static String bootValue(String v) {
+        if (v == null) return "";
+        final String c = clean(v);
+        return validBootId(c) && c.length() <= 64 ? c : "";
+    }
+
+    /** A settings value kept in a snapshot: "null" stays "null", a short non-negative number stays, anything else is "". */
+    private static String snapSetting(String v) {
+        if (v == null) return "";
+        final String t = clean(v);
+        if (t.isEmpty() || "?".equals(t)) return "";
+        if ("null".equals(t)) return "null";
+        if (t.length() <= 12 && t.matches("(0|[1-9][0-9]{0,2})(\\.[0-9]{1,5})?")) return t;
+        return "";
+    }
+
+    /** An active rate string ("120.00") kept only when it is a short non-negative number. */
+    private static String activeValue(String v) {
+        final String t = snapSetting(v);
+        return t.isEmpty() || "null".equals(t) ? "" : t;
+    }
+
+    /** A comparable number for a snapshot value: "null" counts as 0, unknown ("", "?") is null. */
+    private static String histNum(String v) {
+        if (v == null || v.isEmpty() || "?".equals(v)) return null;
+        if ("null".equals(v)) return "0";
+        return v.matches("(0|[1-9][0-9]{0,2})(\\.[0-9]{1,5})?") ? v : null;
+    }
+
+    /**
+     * What changed between the previous snapshot and the current one. A value that could not be read in either check
+     * ("" — e.g. the mount without root, TouchIdle without dumpsys) never counts as a change.
+     */
+    static List<Change> historyChanges(Snapshot prev, Snapshot cur) {
+        final List<Change> out = new ArrayList<>();
+        if (prev == null || cur == null) return out;
+        if (rebooted(prev.bootId, cur.bootId, prev.bootStamp, cur.bootStamp))
+            out.add(new Change(Change.REBOOT, "", "", true));
+        if (!prev.touch.isEmpty() && !cur.touch.isEmpty() && !prev.touch.equals(cur.touch))
+            out.add(new Change(Change.TOUCH, prev.touch, cur.touch, "true".equals(cur.touch)));
+        if (!prev.mount.isEmpty() && !cur.mount.isEmpty() && !prev.mount.equals(cur.mount))
+            out.add(new Change(Change.MOUNT, prev.mount, cur.mount, "off".equals(cur.mount)));
+        addNum(out, Change.FLOOR, prev.floor, cur.floor, false);
+        addNum(out, Change.PEAK, prev.peak, cur.peak, false);
+        addNum(out, Change.MIN, prev.min, cur.min, true);
+        if (!prev.active.isEmpty() && !cur.active.isEmpty() && !prev.active.equals(cur.active)) {
+            try {
+                final int cmp = Double.compare(Double.parseDouble(prev.active), Double.parseDouble(cur.active));
+                if (cmp != 0) out.add(new Change(Change.ACTIVE, prev.active, cur.active, cmp > 0));
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Numeric change of a settings value. higherIsWorse: a larger value is the loosening (min raised); else a lower one (floor/peak lowered). */
+    private static void addNum(List<Change> out, int code, String a0, String b0, boolean higherIsWorse) {
+        final String a = histNum(a0), b = histNum(b0);
+        if (a == null || b == null) return;
+        try {
+            final int cmp = Double.compare(Double.parseDouble(a), Double.parseDouble(b));  // compare(prev, cur)
+            if (cmp == 0) return;
+            final boolean loosened = higherIsWorse ? cmp < 0 : cmp > 0;
+            out.add(new Change(code, a0, b0, loosened));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * Adds a snapshot. One whose state equals the last entry only refreshes that entry's time (a repeated check in
+     * the same state is not a second record); beyond HISTORY_MAX the oldest entry falls off.
+     */
+    static void appendHistory(History h, Snapshot s) {
+        if (h == null || s == null) return;
+        if (!h.entries.isEmpty()) {
+            final Snapshot last = h.entries.get(h.entries.size() - 1);
+            if (last.sameState(s)) {
+                last.at = s.at;
+                last.bootStamp = s.bootStamp;
+                return;
+            }
+        }
+        h.entries.add(s);
+        while (h.entries.size() > HISTORY_MAX) h.entries.remove(0);
+    }
+
+    private static String historyEntryJson(Snapshot s) {
+        return "{\"at\":" + Math.max(0L, s.at)
+                + ",\"boot\":" + q(bootValue(s.bootId))
+                + ",\"stamp\":" + Math.max(0L, s.bootStamp)
+                + ",\"touch\":" + q("true".equals(s.touch) || "false".equals(s.touch) ? s.touch : "")
+                + ",\"mount\":" + q("on".equals(s.mount) || "off".equals(s.mount) ? s.mount : "")
+                + ",\"floor\":" + q(snapSetting(s.floor))
+                + ",\"peak\":" + q(snapSetting(s.peak))
+                + ",\"min\":" + q(snapSetting(s.min))
+                + ",\"active\":" + q(activeValue(s.active))
+                + "}";
+    }
+
+    /** Writes the history as compact ASCII JSON no larger than HISTORY_BYTES, dropping the oldest entries first. */
+    static String exportHistory(List<Snapshot> entries) {
+        final List<Snapshot> keep = new ArrayList<>();
+        if (entries != null) for (Snapshot s : entries) if (s != null) keep.add(s);
+        while (keep.size() > HISTORY_MAX) keep.remove(0);
+        for (; ; ) {
+            final StringBuilder b = new StringBuilder("{\"schema\":").append(HISTORY_SCHEMA).append(",\"entries\":[");
+            for (int i = 0; i < keep.size(); ++i) {
+                if (i > 0) b.append(',');
+                b.append(historyEntryJson(keep.get(i)));
+            }
+            final String json = b.append("]}").toString();
+            if (json.length() <= HISTORY_BYTES || keep.isEmpty()) return json;
+            keep.remove(0);
+        }
+    }
+
+    private static void normalizeHistory(History h) {
+        while (h.entries.size() > HISTORY_MAX) h.entries.remove(0);
+    }
+
+    /** A non-negative JSON integer within 0..max, or -1 when missing, not a number, negative, fractional or overflowing. */
+    private static long histLong(Node n, long max) {
+        if (n == null || n.kind != 'n') return -1;
+        final String t = n.num;
+        if (!t.matches("[0-9]{1,19}")) return -1;
+        try {
+            final long v = Long.parseLong(t);
+            return v >= 0 && v <= max ? v : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** One snapshot from a parsed JSON object; null when a field has the wrong type. Unknown string values become "". */
+    private static Snapshot historyFrom(Node n) {
+        if (n == null || n.kind != 'o') return null;
+        final long at = histLong(n.obj.get("at"), Long.MAX_VALUE - 1);
+        if (at < 0) return null;
+        final Node boot = n.obj.get("boot"), stamp = n.obj.get("stamp"), touch = n.obj.get("touch"), mount = n.obj.get("mount"),
+                floor = n.obj.get("floor"), peak = n.obj.get("peak"), min = n.obj.get("min"), active = n.obj.get("active");
+        if (boot != null && boot.kind != 's') return null;
+        for (Node x : new Node[]{touch, mount, floor, peak, min, active}) if (x != null && x.kind != 's') return null;
+        final Snapshot s = new Snapshot();
+        s.at = at;
+        if (stamp != null) {
+            final long st = histLong(stamp, Long.MAX_VALUE - 1);
+            if (st < 0) return null;
+            s.bootStamp = st;
+        }
+        s.bootId = boot == null ? "" : bootValue(boot.str);
+        final String to = touch == null ? "" : snapValue(touch.str);
+        s.touch = "true".equals(to) || "false".equals(to) ? to : "";
+        final String mo = mount == null ? "" : snapValue(mount.str);
+        s.mount = "on".equals(mo) || "off".equals(mo) ? mo : "";
+        s.floor = floor == null ? "" : snapSetting(floor.str);
+        s.peak = peak == null ? "" : snapSetting(peak.str);
+        s.min = min == null ? "" : snapSetting(min.str);
+        s.active = active == null ? "" : activeValue(active.str);
+        return s;
+    }
+
+    /**
+     * Reads the saved history. Never throws: a damaged, truncated or oversized text falls back to salvaging whatever
+     * complete entry objects it still holds (within HISTORY_BYTES and HISTORY_MAX), or to an empty history.
+     */
+    static History parseHistory(String json) {
+        final History h = new History();
+        if (json == null || json.isEmpty()) return h;
+        final String text = json.length() > HISTORY_BYTES ? json.substring(0, HISTORY_BYTES) : json;
+        try {
+            final Node root = parse(text);
+            if (root.kind == 'o') {
+                final long schema = histLong(root.obj.get("schema"), 1000);
+                final Node arr = root.obj.get("entries");
+                if (schema == HISTORY_SCHEMA && arr != null && arr.kind == 'a') {
+                    for (Node e : arr.arr) {
+                        final Snapshot s = historyFrom(e);
+                        if (s != null) h.entries.add(s);
+                    }
+                    normalizeHistory(h);
+                    return h;
+                }
+            }
+        } catch (Bad ignored) {
+            // a cut or damaged file may still hold complete entries: salvage below
+        }
+        salvageHistory(text, h);
+        return h;
+    }
+
+    /** Pulls every complete entry object out of the entries array of a damaged or 8 KiB-cut history text. */
+    private static void salvageHistory(String text, History h) {
+        final int key = text.indexOf("\"entries\"");
+        final int open = key < 0 ? -1 : text.indexOf('[', key);
+        if (open < 0) return;
+        int i = open + 1, tries = 0;
+        while (i < text.length() && h.entries.size() < HISTORY_MAX && tries < SALVAGE_TRIES) {
+            if (text.charAt(i) != '{') {
+                ++i;
+                continue;
+            }
+            ++tries;
+            final int from = i;
+            int depth = 0, end = -1;
+            boolean inStr = false, esc = false;
+            for (; i < text.length(); ++i) {
+                final char ch = text.charAt(i);
+                if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '"') inStr = false;
+                    continue;
+                }
+                if (ch == '"') inStr = true;
+                else if (ch == '{') ++depth;
+                else if (ch == '}' && --depth == 0) {
+                    end = i + 1;
+                    ++i;
+                    break;
+                }
+            }
+            if (end < 0) break;  // the last object was cut off
+            try {
+                final Snapshot s = historyFrom(parse(text.substring(from, end)));
+                if (s != null) h.entries.add(s);
+            } catch (Bad | RuntimeException ignored) {
+            }
+        }
+        normalizeHistory(h);
+    }
+
     // ------------------------------------------------------------------ below-top rate hint (v0.0.8 self discovery)
 
     /** A settings Hz string as a whole number 0..165, or -1 when unreadable (e.g. "null", "?", decimals). */
@@ -1607,6 +1930,11 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}\\b", "[ip]");
         t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
         t = t.replaceAll("(?<!\\d)01[016789]-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
+        // v0.0.9 audit: landline numbers, mobile numbers without dashes, grouped card-like numbers and Korean RRNs.
+        t = t.replaceAll("(?<!\\d)0[2-9]\\d?-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
+        t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
+        t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
+        t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
         // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
         t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,256}@", "$1[masked]@");
         // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
@@ -1614,7 +1942,16 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
         t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
         t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bxox[abprscd]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\bxox[abprscde]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        // v0.0.9 audit: Slack app-level xapp tokens, Discord bot tokens, Telegram bot tokens, SendGrid, Hugging Face,
+        // Twilio keys and bcrypt hashes were left in the clear.
+        t = t.replaceAll("(?i)\\bxapp-[A-Za-z0-9-]{10,}\\b", "[token]");
+        t = t.replaceAll("(?<![A-Za-z0-9])[MN][A-Za-z\\d]{23,27}\\.[A-Za-z\\d_-]{6,10}\\.[A-Za-z\\d_-]{27,40}(?![A-Za-z0-9])", "[token]");
+        t = t.replaceAll("(?<!\\d)\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "[token]");
+        t = t.replaceAll("\\bSG\\.[A-Za-z0-9_-]{16,64}\\.[A-Za-z0-9_-]{16,64}\\b", "[token]");
+        t = t.replaceAll("\\bhf_[A-Za-z0-9]{20,}\\b", "[token]");
+        t = t.replaceAll("\\bSK[0-9a-fA-F]{32}\\b", "[token]");
+        t = t.replaceAll("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}", "[hash]");
         // v0.0.8 audit: npm tokens and Google OAuth access tokens were not covered.
         t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
         t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");

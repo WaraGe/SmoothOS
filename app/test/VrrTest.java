@@ -385,7 +385,7 @@ public class VrrTest {
         no(Vrr.parseBackup(json.replace("\"dark\"", "\"dark\\u0085\"")).ok, "C1 control in theme");
         final Vrr.Backup uf = Vrr.parseBackup(json.replace("\"theme\": \"dark\",", "\"them\\ud800e\": 1, \"theme\": \"dark\","));
         no(uf.ok, "surrogate in unknown field name");
-        is(uf.error, "unknown_field:?");
+        yes(uf.error.startsWith("json:surrogate"), "lone surrogate escape refused by the parser: " + uf.error);  // v0.0.9 strictness
         // exportBackup escapes control characters, so a bad value can never break the JSON it is written into.
         final Vrr.Config raw = new Vrr.Config();
         raw.theme = "a\nb\"c\\d\u0001";
@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 8"), "export writes versionCode 8: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 9"), "export writes versionCode 9: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 8,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 8", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 9,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 9", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 8", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 9", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 8", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 9", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1624,8 +1624,10 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 8);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 8"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 9);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 9"), "versionCode in export");
+        // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
+
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_doc_last_check", "s_doc_last_never", "s_doc_recheck", "s_doc_last_report",
@@ -1636,7 +1638,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.0.8"), "what's new title names 0.0.8 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.0.9"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1644,6 +1646,336 @@ public class VrrTest {
         }
         Lang.set("ko");
         yes(Lang.s("s_backup_diff_none").contains("변경될 항목이 없습니다"), "honest no-change sentence");
+        Lang.set("system");
+    }
+
+    /** A JSON string's backslash-u escape built at runtime (never written literally in this source). */
+    private static String u(String hex) {
+        return "\\" + "u" + hex;
+    }
+
+    private static void badJson(String json, String what) {
+        ++checks;
+        try {
+            final Vrr.Node n = Vrr.parse(json);
+            throw new AssertionError("accepted bad JSON (" + what + "): " + n.kind);
+        } catch (Vrr.Bad expected) {
+        }
+    }
+
+    private static Vrr.Snapshot snap(long at, String boot, long stamp, String touch, String mount, String floor, String peak, String min, String active) {
+        final Vrr.Snapshot s = new Vrr.Snapshot();
+        s.at = at; s.bootId = boot; s.bootStamp = stamp; s.touch = touch; s.mount = mount;
+        s.floor = floor; s.peak = peak; s.min = min; s.active = active;
+        return s;
+    }
+
+    private static void v009() throws Exception {
+        // --- strict JSON parser: escapes, surrogates, non-finite numbers, trailing text, duplicates
+        is(Vrr.parse("\"a" + "\\n" + "\\t" + "\\\"" + "\\\\" + "\\/" + "\\b" + "\\f" + "\\r" + u("0041") + u("00e9") + "\"").str, "a\n\t\"\\/\b\f\rAé");
+        is(Vrr.parse("\"" + u("D83D") + u("DE00") + "\"").str, "\uD83D\uDE00");  // emoji as an escape pair
+        is(Vrr.parse("\"" + u("AC00") + u("B098") + "\"").str, "\uAC00\uB098");   // non-ASCII Hangul escapes
+        badJson("\"" + u("D800") + "\"", "lone high surrogate escape");
+        badJson("\"" + u("DC00") + "\"", "lone low surrogate escape");
+        badJson("\"" + u("D83D") + u("0041") + "\"", "high escape followed by a non-low escape");
+        badJson("\"" + u("D83D") + "x\"", "high escape without a second escape");
+        badJson("\"" + u("12G4") + "\"", "non-hex unicode escape");
+        badJson("\"" + u("１２３４") + "\"", "full-width digits in a unicode escape");
+        badJson("\"" + u("12") + "\"", "short unicode escape");
+        badJson("\"a\uD800b\"", "raw lone surrogate in a string");
+        badJson("\"a\u0001b\"", "raw control character");
+        badJson("\"a\nb\"", "raw newline in a string");
+        badJson("1e999", "non-finite number");
+        badJson("-1e999", "negative non-finite number");
+        badJson("123456789012345678901234567890123456789012345", "overlong number");
+        badJson("{\"a\":1} x", "trailing garbage");
+        badJson("{\"a\":1}{", "second document");
+        badJson("{\"a\":1,\"a\":2}", "duplicate key");
+        badJson("{\"a\":{\"b\":1,\"b\":2}}", "nested duplicate key");
+        badJson("[1,]", "trailing comma in an array");
+        badJson("{\"a\":1,}", "trailing comma in an object");
+        badJson("01", "leading zero");
+        badJson("+1", "leading plus");
+        badJson(".5", "leading dot");
+        badJson("1.", "trailing dot");
+        badJson("NaN", "NaN literal");
+        badJson("Infinity", "Infinity literal");
+        badJson("tru", "truncated true");
+        badJson("\"unterminated", "unterminated string");
+        badJson("\"\\x\"", "unknown escape");
+        badJson("", "empty document");
+        badJson("[".repeat(60) + "]".repeat(60), "depth limit");
+        yes(Vrr.parse("[".repeat(20) + "]".repeat(20)) != null, "moderate nesting still parses");
+        yes(Vrr.parse("{\"a\":[1,2,{\"b\":null}],\"c\":true}") != null, "nested document parses");
+        // a huge duplicate key is refused without echoing the whole key in the error
+        final String bigKey = "k".repeat(5000);
+        final Vrr.Patch dup = Vrr.patch("{\"" + bigKey + "\":true,\"" + bigKey + "\":true}");
+        no(dup.ok, "huge duplicate key refused");
+        yes(dup.error.startsWith("json:duplicate:") && dup.error.length() < 80, "duplicate key error clipped: " + dup.error.length());
+
+        // --- clip: never leaves a lone high surrogate at the cut, paired or not
+        is(Vrr.clip("ab\uD83D\uDE00cd", 3), "ab\u2026");
+        is(Vrr.clip("abc\uD800def", 4), "abc\u2026");
+        yes(Vrr.clip("x\uD800y", 2).indexOf('\uD800') < 0, "lone high half never kept at the cut");
+        is(Vrr.clip("\uD83D\uDE00\uD83D\uDE00", 2), "\uD83D\uDE00\u2026");
+
+        // --- mask: v0.0.9 additions (Slack xapp, Discord, Telegram, SendGrid, Hugging Face, Twilio, bcrypt, RRN, phones, cards)
+        final String m = Vrr.mask("slack xapp-1-A0AB12-1234567890123-abcdef0123456789abcd\n"
+                + "discord M" + "a".repeat(23) + ".abcdef.xyz012345678901234567890123\n"
+                + "telegram 123456789:" + "A".repeat(35) + "\n"
+                + "sendgrid SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuv1234\n"
+                + "huggingface hf_abcdefghijklmnopqrstuvwx\n"
+                + "twilio " + "SK" + "0123456789abcdef" + "0123456789abcdef" + "\n"
+                + "bcrypt $2b$12$" + "a".repeat(53) + "\n"
+                + "rrn 900101-1234567\n"
+                + "land 02-1234-5678 alt 031-123-4567 mob 01012345678\n"
+                + "card 4111 1111 1111 1111\n");
+        no(m.contains("xapp-1"), "Slack xapp token masked: " + m);
+        no(m.contains("M" + "a".repeat(23)), "Discord bot token masked");
+        no(m.contains("123456789:" + "A".repeat(35)), "Telegram bot token masked");
+        no(m.contains("SG.abcdefghijklmnopqrstuv"), "SendGrid key masked");
+        no(m.contains("hf_abcdefghijklmnopqrstuvwx"), "Hugging Face token masked");
+        no(m.contains("SK" + "0123456789abcdef"), "Twilio key masked");
+        no(m.contains("$2b$12$"), "bcrypt hash masked");
+        no(m.contains("900101-1234567"), "Korean RRN masked");
+        no(m.contains("02-1234-5678"), "landline masked");
+        no(m.contains("031-123-4567"), "landline 031 masked");
+        no(m.contains("01012345678"), "mobile without dashes masked");
+        no(m.contains("4111 1111 1111 1111"), "grouped card-like number masked");
+        final String keep = "version 0.0.9 date 2026-12-28 time 13:40:22 ratio 16:9 pkg com.example.game 120.00 Hz (Mode ID 1)";
+        is(Vrr.mask(keep), keep);
+        yes(Vrr.mask("xoxe-1234567890-abcdef").contains("[token]"), "Slack xoxe token masked");
+
+        // --- Doctor check history: change detection
+        final Vrr.Snapshot a = snap(1000L, "00000000-0000-0000-0000-00000000000a", 500L, "false", "on", "60", "120", "null", "120.00");
+        final Vrr.Snapshot same = snap(2000L, "00000000-0000-0000-0000-00000000000a", 500L, "false", "on", "60", "120", "null", "120.00");
+        yes(a.sameState(same), "same state with another check time is sameState");
+        yes(Vrr.historyChanges(a, same).isEmpty(), "identical snapshots have no changes");
+        final String bootA = "00000000-0000-0000-0000-00000000000a", bootB = "00000000-0000-0000-0000-00000000000b";
+        java.util.List<Vrr.Change> c;
+        // TouchIdle mEnable false -> true is loosened; true -> false is not
+        final Vrr.Snapshot touched = snap(3000L, bootA, 500L, "true", "on", "60", "120", "null", "120.00");
+        c = Vrr.historyChanges(a, touched);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.TOUCH);
+        is(c.get(0).from, "false");
+        is(c.get(0).to, "true");
+        yes(c.get(0).loosened, "TouchIdle back on is a loosening");
+        c = Vrr.historyChanges(touched, a);
+        is(c.size(), 1);
+        no(c.get(0).loosened, "TouchIdle off is an improvement");
+        // mount on -> off is loosened; an unknown mount (no root) never counts
+        final Vrr.Snapshot unmounted = snap(4000L, bootA, 500L, "false", "off", "60", "120", "null", "120.00");
+        c = Vrr.historyChanges(a, unmounted);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.MOUNT);
+        yes(c.get(0).loosened, "mount released is a loosening");
+        no(Vrr.historyChanges(unmounted, a).get(0).loosened, "mount back is not a loosening");
+        final Vrr.Snapshot noRoot = snap(5000L, bootA, 500L, "false", "", "60", "120", "null", "120.00");
+        yes(Vrr.historyChanges(noRoot, a).isEmpty(), "unknown mount is not a change");
+        final Vrr.Snapshot unknownTouch = snap(6000L, bootA, 500L, "", "on", "60", "120", "null", "120.00");
+        yes(Vrr.historyChanges(unknownTouch, touched).isEmpty(), "unknown TouchIdle is not a change");
+        // floor 60 -> 0 is loosened; "null" equals 0; 0 -> 60 is not
+        final Vrr.Snapshot floor0 = snap(7000L, bootA, 500L, "false", "on", "0", "120", "null", "120.00");
+        c = Vrr.historyChanges(a, floor0);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.FLOOR);
+        is(c.get(0).from, "60");
+        is(c.get(0).to, "0");
+        yes(c.get(0).loosened, "floor lowered is a loosening");
+        no(Vrr.historyChanges(floor0, a).get(0).loosened, "floor raised is not a loosening");
+        final Vrr.Snapshot floorNull = snap(7100L, bootA, 500L, "false", "on", "null", "120", "null", "120.00");
+        yes(Vrr.historyChanges(floor0, floorNull).isEmpty(), "null floor equals 0");
+        // peak 120 -> 60 is loosened
+        final Vrr.Snapshot peak60 = snap(8000L, bootA, 500L, "false", "on", "60", "60", "null", "120.00");
+        c = Vrr.historyChanges(a, peak60);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.PEAK);
+        yes(c.get(0).loosened, "peak lowered is a loosening");
+        no(Vrr.historyChanges(peak60, a).get(0).loosened, "peak raised is not a loosening");
+        // min raised to 90 is flagged, lowered min is not
+        final Vrr.Snapshot min90 = snap(8500L, bootA, 500L, "false", "on", "60", "120", "90", "120.00");
+        c = Vrr.historyChanges(a, min90);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.MIN);
+        yes(c.get(0).loosened, "min raised is flagged");
+        no(Vrr.historyChanges(min90, a).get(0).loosened, "min lowered is not flagged");
+        // active 120 -> 60 is flagged
+        final Vrr.Snapshot act60 = snap(9000L, bootA, 500L, "false", "on", "60", "120", "null", "60.00");
+        c = Vrr.historyChanges(a, act60);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.ACTIVE);
+        yes(c.get(0).loosened, "active rate dropped is flagged");
+        // reboot by boot id, and by boot stamp when the boot id is unreadable (> 1 minute)
+        final Vrr.Snapshot rebooted = snap(10000L, bootB, 500L, "false", "on", "60", "120", "null", "120.00");
+        c = Vrr.historyChanges(a, rebooted);
+        is(c.size(), 1);
+        is(c.get(0).code, Vrr.Change.REBOOT);
+        yes(c.get(0).loosened, "reboot is flagged");
+        final Vrr.Snapshot stampA = snap(11000L, "", 100000L, "false", "on", "60", "120", "null", "120.00");
+        final Vrr.Snapshot stampB = snap(12000L, "", 161000L, "false", "on", "60", "120", "null", "120.00");
+        is(Vrr.historyChanges(stampA, stampB).get(0).code, Vrr.Change.REBOOT);
+        final Vrr.Snapshot stampJitter = snap(12001L, "", 100030L, "false", "on", "60", "120", "null", "120.00");
+        yes(Vrr.historyChanges(stampA, stampJitter).isEmpty(), "30 s boot-stamp jitter is not a reboot");
+        // everything at once, in a fixed order
+        final Vrr.Snapshot all = snap(13000L, bootB, 500L, "true", "off", "0", "60", "90", "60.00");
+        c = Vrr.historyChanges(a, all);
+        is(c.size(), 7);
+        is(c.get(0).code, Vrr.Change.REBOOT);
+        is(c.get(1).code, Vrr.Change.TOUCH);
+        is(c.get(2).code, Vrr.Change.MOUNT);
+        is(c.get(3).code, Vrr.Change.FLOOR);
+        is(c.get(4).code, Vrr.Change.PEAK);
+        is(c.get(5).code, Vrr.Change.MIN);
+        is(c.get(6).code, Vrr.Change.ACTIVE);
+        yes(Vrr.historyChanges(null, a).isEmpty() && Vrr.historyChanges(a, null).isEmpty(), "null snapshot is safe");
+
+        // --- append: 16-entry cap, unchanged state refreshes the last time instead of adding a record
+        final Vrr.History h = new Vrr.History();
+        for (int i = 0; i < 20; ++i) {
+            Vrr.appendHistory(h, snap(1000L + i, bootA, 500L, i % 2 == 0 ? "false" : "true", "on",
+                    i % 3 == 0 ? "60" : "0", "120", "null", "120.00"));
+        }
+        is(h.entries.size(), Vrr.HISTORY_MAX);
+        is(h.entries.get(0).at, 1004L);   // the oldest four fell off
+        is(h.entries.get(15).at, 1019L);
+        final Vrr.History d = new Vrr.History();
+        Vrr.appendHistory(d, snap(100L, bootA, 500L, "false", "on", "60", "120", "null", "120.00"));
+        Vrr.appendHistory(d, snap(200L, bootA, 500L, "false", "on", "60", "120", "null", "120.00"));
+        is(d.entries.size(), 1);
+        is(d.entries.get(0).at, 200L);    // unchanged state: only the time moved
+        Vrr.appendHistory(d, snap(300L, bootB, 500L, "false", "on", "60", "120", "null", "120.00"));
+        is(d.entries.size(), 2);
+        Vrr.appendHistory(null, a);
+        Vrr.appendHistory(d, null);
+        is(d.entries.size(), 2);
+
+        // --- export -> parse round trip, bounded by 8 KiB
+        final String json = Vrr.exportHistory(h.entries);
+        yes(json.length() <= Vrr.HISTORY_BYTES, "export fits in 8 KiB");
+        yes(json.startsWith("{\"schema\":1,\"entries\":["), "export shape");
+        final Vrr.History back = Vrr.parseHistory(json);
+        is(back.entries.size(), Vrr.HISTORY_MAX);
+        for (int i = 0; i < Vrr.HISTORY_MAX; ++i) {
+            final Vrr.Snapshot x = h.entries.get(i), y = back.entries.get(i);
+            is(y.at, x.at);
+            is(y.touch, x.touch);
+            is(y.mount, x.mount);
+            is(y.floor, x.floor);
+            is(y.peak, x.peak);
+            is(y.min, x.min);
+            is(y.active, x.active);
+            is(y.bootId, x.bootId);
+            is(y.bootStamp, x.bootStamp);
+        }
+        // repaired on export: out-of-range strings never reach the JSON
+        final Vrr.History dirty = new Vrr.History();
+        dirty.entries.add(snap(-5L, "not a boot id!", -7L, "weird", "maybe", "abc", "9999", "1e999", "NaN"));
+        final String dj = Vrr.exportHistory(dirty.entries);
+        final Vrr.Snapshot clean = Vrr.parseHistory(dj).entries.get(0);
+        is(clean.at, 0L);
+        is(clean.bootId, "");
+        is(clean.touch, "");
+        is(clean.mount, "");
+        is(clean.floor, "");
+        is(clean.peak, "");
+        is(clean.active, "");
+        yes(dj.indexOf("not a boot id") < 0 && dj.indexOf("weird") < 0, "bad values are not written");
+
+        // --- damaged / truncated history never throws and recovers past the 8 KiB boundary
+        final String[] junk = {
+                "", "null", "[]", "{}", "true", "not json", "{\"schema\":2,\"entries\":[]}",
+                "{\"schema\":1,\"entries\":{}}", "{\"schema\":1,\"entries\":[null,1,\"x\",[]]}",
+                "{\"schema\":1,\"entries\":[{\"at\":1}]}", "{\"schema\":1,\"entries\":[{\"at\":1e999}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":-5}]}", "{\"schema\":1,\"entries\":[{\"at\":1.5}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":99999999999999999999999}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":1,\"touch\":5}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":1,\"touch\":\"false\",\"mount\":\"on\",\"floor\":\"60\",\"peak\":\"120\",\"min\":\"null\",\"active\":\"120.00\"},{\"at\":2,\"touch\":1}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":1,\"at\":2}]}",
+                "{\"schema\":1,\"entries\":[{\"at\":1,\"touch\":\"false\",\"mount\":\"on\",\"floor\":\"60\",\"peak\":\"120\",\"min\":\"null\",\"active\":\"120.00\"}"};
+        for (String j : junk) {
+            final Vrr.History r = Vrr.parseHistory(j);  // must never throw
+            yes(r.entries.size() <= Vrr.HISTORY_MAX, "junk history stays within 16 entries");
+        }
+        final Vrr.History sparse = Vrr.parseHistory(junk[9]);  // only at: kept, everything else unknown
+        is(sparse.entries.size(), 1);
+        is(sparse.entries.get(0).at, 1L);
+        is(sparse.entries.get(0).touch, "");
+        is(sparse.entries.get(0).mount, "");
+        is(Vrr.parseHistory(junk[10]).entries.size(), 0);  // 1e999 refused by the parser
+        is(Vrr.parseHistory(junk[11]).entries.size(), 0);  // negative time skipped
+        is(Vrr.parseHistory(junk[12]).entries.size(), 0);  // fractional time skipped
+        is(Vrr.parseHistory(junk[13]).entries.size(), 0);  // overflowing time skipped
+        is(Vrr.parseHistory(junk[14]).entries.size(), 0);  // wrong type: entry skipped
+        is(Vrr.parseHistory(junk[15]).entries.size(), 1);  // one valid entry kept beside one bad
+        is(Vrr.parseHistory(junk[15]).entries.get(0).at, 1L);
+        is(Vrr.parseHistory(junk[16]).entries.size(), 0);  // duplicate key: not trusted
+        is(Vrr.parseHistory(junk[17]).entries.size(), 1);  // cut after the last complete entry: salvaged
+        // abnormal string values in an otherwise valid entry become unknown, never kept as-is
+        final Vrr.History norm = Vrr.parseHistory("{\"schema\":1,\"entries\":[{\"at\":5,\"boot\":\"zzz\",\"touch\":\"maybe\",\"mount\":\"weird\",\"floor\":\"abc\",\"peak\":\"9999\",\"min\":\"null\",\"active\":\"NaN\"}]}");
+        is(norm.entries.size(), 1);
+        final Vrr.Snapshot n0 = norm.entries.get(0);
+        is(n0.bootId, "");
+        is(n0.touch, "");
+        is(n0.mount, "");
+        is(n0.floor, "");
+        is(n0.peak, "");
+        is(n0.min, "null");
+        is(n0.active, "");
+        // every cut offset of a valid history: no exception, never more than 16 entries, and the full text round-trips
+        is(Vrr.parseHistory(json.substring(0, json.length())).entries.size(), Vrr.HISTORY_MAX);
+        for (int cut = 0; cut <= json.length(); cut += 13) {
+            final Vrr.History r = Vrr.parseHistory(json.substring(0, cut));
+            yes(r.entries.size() <= Vrr.HISTORY_MAX, "cut at " + cut + " stays bounded");
+        }
+        // an over-8 KiB text is cut to 8 KiB and the complete entries before the cut are salvaged
+        final StringBuilder padded = new StringBuilder("{\"schema\":1,\"entries\":[");
+        for (int i = 0; i < 16; ++i) {
+            if (i > 0) padded.append(',');
+            padded.append("{\"at\":").append(1000 + i).append(",\"boot\":\"").append(bootA)
+                    .append("\",\"stamp\":500,\"touch\":\"").append(i % 2 == 0 ? "false" : "true")
+                    .append("\",\"mount\":\"on\",\"floor\":\"60\",\"peak\":\"120\",\"min\":\"null\",\"active\":\"120.00\",\"pad\":\"")
+                    .append("p".repeat(400)).append("\"}");
+        }
+        padded.append("]}");
+        yes(padded.length() > Vrr.HISTORY_BYTES, "padded history is over 8 KiB");
+        final Vrr.History cutH = Vrr.parseHistory(padded.toString());
+        yes(cutH.entries.size() >= 8 && cutH.entries.size() <= Vrr.HISTORY_MAX, "salvaged entries before the 8 KiB cut: " + cutH.entries.size());
+        is(cutH.entries.get(0).at, 1000L);
+        for (Vrr.Snapshot x : cutH.entries) {
+            yes(x.touch.equals("false") || x.touch.equals("true"), "salvaged entry is intact");
+            is(x.mount, "on");
+            is(x.active, "120.00");
+        }
+        // 7000 chars of non-ASCII junk and repeated punctuation stay bounded and linear
+        yes(Vrr.parseHistory("{\"entries\":[" + "가".repeat(8000)).entries.isEmpty(), "cut non-ASCII junk is empty");
+        yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
+
+        // --- version 0.0.9 and the new six-language keys
+        is(Vrr.VERSION_CODE, 9);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 9"), "versionCode 9 in export");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
+                    "s_hist_clear_q", "s_hist_clear_msg", "s_hist_clear_btn", "s_hist_clear_ok", "s_hist_ch_reboot",
+                    "s_hist_ch_touch", "s_hist_ch_mount", "s_hist_ch_floor", "s_hist_ch_peak", "s_hist_ch_min", "s_hist_ch_active",
+                    "s_hist_ch_note", "s_hist_mount_on", "s_hist_mount_off", "s_hist_entry", "s_noroot_fold", "s_noroot_intro",
+                    "s_noroot_check_1", "s_noroot_check_2", "s_noroot_check_3", "s_autorevote_caution"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
+            }
+            yes(Lang.s("s_whats_new_title").contains("0.0.9"), "what's new title names 0.0.9 in " + code);
+            yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
+            yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
+            yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
+            yes(Lang.f("s_hist_ch_active", "120.00", "60.00").contains("60.00"), "active change format in " + code);
+            yes(Lang.f("s_hist_entry", "12-28 13:40:00", "false", "on", "60", "120", "null", "120.00 Hz").contains("120.00 Hz"), "history entry format in " + code);
+            yes(Lang.s("s_noroot_check_1").contains("1.") && Lang.s("s_noroot_check_2").contains("2.") && Lang.s("s_noroot_check_3").contains("3."), "checklist numbering in " + code);
+        }
+        Lang.set("ko");
+        yes(Lang.s("s_hist_badge_title").contains("달라졌습니다"), "honest change badge wording");
+        yes(Lang.s("s_noroot_fold").contains("3"), "no-root checklist title names three checks");
+        yes(Lang.s("s_autorevote_caution").contains("qoqoqi"), "auto re-vote caution names its source");
         Lang.set("system");
     }
 
@@ -1657,7 +1989,8 @@ public class VrrTest {
                 "parseBackup big", "parseBackup deep", "validPackage dotted", "validPackage long", "cmdSafe", "looksLikeInjection", "News app long",
                 "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
                 "Lang.s long key", "Lang.f long arg", "Lang.t long", "foldSpaces long", "appMatches long", "clip long", "clipCodePoints long",
-                "evaluateDoctor huge settings", "mask URL userinfo long", "mask PGP markers", "mask pass value long"};
+                "evaluateDoctor huge settings", "mask URL userinfo long", "mask PGP markers", "mask pass value long",
+                "mask SendGrid long", "mask xapp long", "mask RRN long", "mask bcrypt long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -1728,7 +2061,11 @@ public class VrrTest {
                 },
                 () -> Vrr.mask("https://" + a200),
                 () -> Vrr.mask("-----BEGIN PGP PRIVATE KEY BLOCK-----".repeat(5000)),
-                () -> Vrr.mask("pass=" + a200)};
+                () -> Vrr.mask("pass=" + a200),
+                () -> Vrr.mask("SG." + a200),
+                () -> Vrr.mask("xapp-" + a200),
+                () -> Vrr.mask("900101-" + "1".repeat(200000)),
+                () -> Vrr.mask("$2b$12$" + a200)};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -1756,7 +2093,7 @@ public class VrrTest {
         System.out.println("redos ok (" + works.length + " hostile inputs, max " + max + " ms: " + slow + ", total " + totalMs + " ms)");
     }
 
-    public static void main(String[] a) {
+    public static void main(String[] a) throws Exception {
         languages();
         patch();
         dumpsys();
@@ -1772,6 +2109,7 @@ public class VrrTest {
         v006();
         v007();
         v008();
+        v009();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

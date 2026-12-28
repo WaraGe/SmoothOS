@@ -120,6 +120,10 @@ public class MainActivity extends Activity {
     private final TextView[] docDetail = new TextView[Vrr.DOC_ROWS];
     private int docFilterSel = 0;
     private String appQuery = "";
+    // v0.0.9: honest change warning badge, recent check history card and no-root checklist
+    private LinearLayout smoothHistBadge;
+    private TextView smoothHistBadgeText, smoothHistList, smoothHistEmpty;
+    private Button smoothHistClear;
     private boolean acting, rereading, copyDiagAfterReread;
     private int cfgOrientation = -1, cfgWidthDp = -1;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
@@ -132,7 +136,7 @@ public class MainActivity extends Activity {
     private final Map<String, CheckBox> appChecks = new LinkedHashMap<>();  // interpolation target apps, by package
     private final Map<String, String> appLabels = new HashMap<>();
     private Set<String> appListShown;
-    private final String[] smoothCmds = {Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()};
+    private String[] smoothCmds = {Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()};  // v0.0.9: rebuilt in smooth() so a language change is reflected
     private int smoothCmdSel = 0;
     private boolean smoothFilling, smoothStarted;
     private volatile String smoothMessage = "";
@@ -445,11 +449,21 @@ public class MainActivity extends Activity {
     private void smooth(LinearLayout in) {
         smoothFilling = true;
         appQuery = "";
+        smoothCmds = new String[]{Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()};
         ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
         appListShown = null;  // the views are built again: the check boxes must be too
         appChecks.clear();
         appLabels.clear();
         Ui.heading(this, in, Lang.s("s_title"));
+        // v0.0.9: honest change warning badge at the very top when the latest check differs from the one before it.
+        smoothHistBadge = Ui.panel(this, in);
+        final TextView histBadgeTitle = Ui.bold(this, Lang.s("s_hist_badge_title"), 15, Ui.TEXT);
+        histBadgeTitle.setAccessibilityHeading(true);
+        smoothHistBadge.addView(histBadgeTitle);
+        smoothHistBadgeText = Ui.text(this, "", 14, Ui.TEXT);
+        smoothHistBadgeText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        smoothHistBadge.addView(smoothHistBadgeText);
+        smoothHistBadge.setVisibility(View.GONE);
         // v0.0.6: 120Hz Doctor - honest traffic-light checklist (confirmed / needs action / unconfirmed) at the top.
         final LinearLayout doc = Ui.panel(this, in);
         final TextView docHead = Ui.bold(this, Lang.s("s_doc_title"), 17, Ui.TEXT);
@@ -484,6 +498,23 @@ public class MainActivity extends Activity {
         }
         smoothDocEmpty = Ui.note(this, doc, Lang.s("s_doc_empty"), 8);
         smoothDocEmpty.setVisibility(View.GONE);
+        // v0.0.9: no-root (stock) practical checklist — the three places no-root users most often get stuck.
+        final LinearLayout nrFold = Ui.fold(this, in, Lang.s("s_noroot_fold"));
+        Ui.gap(nrFold, 10);
+        Ui.note(this, nrFold, Lang.s("s_noroot_intro"), 4);
+        Ui.note(this, nrFold, Lang.s("s_noroot_check_1"), 8);
+        Ui.note(this, nrFold, Lang.s("s_noroot_check_2"), 8);
+        Ui.note(this, nrFold, Lang.s("s_noroot_check_3"), 8);
+        // v0.0.9: recent check history (max 16 snapshots, local only) with a count-checked clear button.
+        final LinearLayout histFold = Ui.fold(this, in, Lang.s("s_hist_fold"));
+        Ui.gap(histFold, 10);
+        Ui.note(this, histFold, Lang.s("s_hist_about"), 4);
+        smoothHistList = Ui.text(this, "", 13, Ui.TEXT);
+        smoothHistList.setLineSpacing(0, 1.25f);
+        histFold.addView(smoothHistList); Ui.gap(smoothHistList, 8);
+        smoothHistEmpty = Ui.note(this, histFold, Lang.s("s_hist_empty"), 4);
+        smoothHistClear = Ui.button(this, histFold, Lang.f("s_hist_clear", 0), false);
+        smoothHistClear.setOnClickListener(v -> confirmClearHistory());
         // v0.0.7: collapsible plain-language glossary card (one-line core + one-line caveat, 6 languages).
         final LinearLayout gloss = Ui.fold(this, in, Lang.s("s_glossary_fold"));
         Ui.gap(gloss, 10);
@@ -572,6 +603,8 @@ public class MainActivity extends Activity {
             Link.send();
             refreshSmooth();
         });
+        // v0.0.9 self discovery (qoqoqi 0.23.5): repeated flapping to 120Hz can look worse than staying at 60Hz.
+        Ui.note(this, f2, Lang.s("s_autorevote_caution"), 4);
         smoothRevoteStats = Ui.note(this, f2, "", 4);
         final TextView coolLabel = Ui.bold(this, Lang.s("s_cooldown"), 14, Ui.TEXT);
         f2.addView(coolLabel); Ui.gap(coolLabel, 12);
@@ -1053,6 +1086,75 @@ public class MainActivity extends Activity {
         }, Lang.s("s_cancel"));
     }
 
+    /** A snapshot value for display: mount on/off in words, "null" as unset, unknown as the app's unknown word. */
+    private static String histValue(int code, String v) {
+        if (v == null || v.isEmpty() || "?".equals(v)) return Lang.s("s_unknown");
+        if (code == Vrr.Change.MOUNT) return "on".equals(v) ? Lang.s("s_hist_mount_on") : "off".equals(v) ? Lang.s("s_hist_mount_off") : v;
+        if ("null".equals(v)) return Lang.s("s_doc_r5_unset");
+        return v;
+    }
+
+    /** The honest change warning: one line per real difference between the previous check and the latest one. */
+    private static String historyChangesText(java.util.List<Vrr.Change> changes) {
+        final StringBuilder b = new StringBuilder();
+        for (Vrr.Change c : changes) {
+            if (b.length() > 0) b.append('\n');
+            final String from = histValue(c.code, c.from), to = histValue(c.code, c.to);
+            switch (c.code) {
+                case Vrr.Change.REBOOT: b.append(Lang.s("s_hist_ch_reboot")); break;
+                case Vrr.Change.TOUCH: b.append(Lang.f("s_hist_ch_touch", from, to)); break;
+                case Vrr.Change.MOUNT: b.append(Lang.f("s_hist_ch_mount", from, to)); break;
+                case Vrr.Change.FLOOR: b.append(Lang.f("s_hist_ch_floor", from, to)); break;
+                case Vrr.Change.PEAK: b.append(Lang.f("s_hist_ch_peak", from, to)); break;
+                case Vrr.Change.MIN: b.append(Lang.f("s_hist_ch_min", from, to)); break;
+                case Vrr.Change.ACTIVE: b.append(Lang.f("s_hist_ch_active", from, to)); break;
+                default: break;
+            }
+        }
+        if (b.length() > 0) b.append('\n').append(Lang.s("s_hist_ch_note"));
+        return b.toString();
+    }
+
+    /** Draws the change badge and the recent history card from the saved snapshots (main thread, no process). */
+    private void renderHistory() {
+        if (smoothHistBadge == null) return;
+        final java.util.List<Vrr.Snapshot> list = ColorOs.historyEntries(this);
+        final java.util.List<Vrr.Change> changes = list.size() >= 2
+                ? Vrr.historyChanges(list.get(list.size() - 2), list.get(list.size() - 1))
+                : java.util.Collections.<Vrr.Change>emptyList();
+        Ui.show(smoothHistBadge, !changes.isEmpty());
+        if (!changes.isEmpty()) Ui.say(smoothHistBadgeText, historyChangesText(changes));
+        final StringBuilder b = new StringBuilder();
+        for (int i = list.size() - 1; i >= 0; --i) {
+            final Vrr.Snapshot sn = list.get(i);
+            if (b.length() > 0) b.append("\n\n");
+            b.append(Lang.f("s_hist_entry", ColorOs.time(sn.at),
+                    histValue(Vrr.Change.TOUCH, sn.touch), histValue(Vrr.Change.MOUNT, sn.mount),
+                    histValue(Vrr.Change.FLOOR, sn.floor), histValue(Vrr.Change.PEAK, sn.peak),
+                    histValue(Vrr.Change.MIN, sn.min),
+                    sn.active.isEmpty() ? Lang.s("s_unknown") : sn.active + " Hz"));
+        }
+        Ui.say(smoothHistList, b.toString());
+        Ui.show(smoothHistList, b.length() > 0);
+        Ui.show(smoothHistEmpty, list.isEmpty());
+        Ui.say(smoothHistClear, Lang.f("s_hist_clear", list.size()));
+        Ui.show(smoothHistClear, !list.isEmpty());
+    }
+
+    /** v0.0.9: clears only the saved Doctor snapshots, after an opaque confirmation that states the count. */
+    private void confirmClearHistory() {
+        final int n = ColorOs.historyEntries(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_hist_empty"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_hist_clear_q"), Lang.f("s_hist_clear_msg", n), Lang.s("s_hist_clear_btn"), () -> {
+            final int removed = ColorOs.clearHistory(getApplicationContext());
+            Toast.makeText(this, Lang.f("s_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
     private static String docFirstText(Vrr.Doctor d) {
         if (d == null) return Lang.s("s_doc_f_unknown");
         final String f = d.first;
@@ -1442,11 +1544,13 @@ public class MainActivity extends Activity {
             Ui.say(smoothAppResult, smoothMessage);
             Ui.say(smoothFpsResult, smoothMessage);
         } else {
+            Ui.say(smoothResult, "");  // v0.0.9 audit: the stale last result no longer stays on screen after a reread
             Ui.say(smoothAppResult, "");
             Ui.say(smoothFpsResult, "");
         }
         fillAppList(Link.games());
         renderDoctor();
+        renderHistory();
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
 
         smoothFilling = true;
@@ -1862,7 +1966,7 @@ public class MainActivity extends Activity {
                             String said = "";
                             try {
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
-                                        versions(), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
+                                        versions(), r, afterLast(r)))));
                             } catch (ActivityNotFoundException e) {
                                 said = t("브라우저가 없습니다.", "No browser found.");
                             } catch (java.io.IOException e) {  // packing into memory: cannot happen
@@ -1903,8 +2007,14 @@ public class MainActivity extends Activity {
         return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + (Which.EDITION.equals("general") ? "" : Which.EDITION.toUpperCase(java.util.Locale.ROOT) + " ") + Update.installed(this) + ", " + Packs.label();
     }
 
+    /** Just past the Starter.LAST marker, or the end of the report when the marker is missing (never -1 + length). */
+    private static int afterLast(String report) {
+        final int at = report.indexOf(Starter.LAST);
+        return at < 0 ? report.length() : at + Starter.LAST.length();
+    }
+
     private Uri form(String report) {
-        final int log = report.indexOf(Starter.LAST) + Starter.LAST.length();
+        final int log = afterLast(report);
         final String head = report.substring(0, log);
         String tail = report.substring(log), cut = "";
         for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first

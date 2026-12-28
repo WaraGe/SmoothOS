@@ -1,5 +1,56 @@
 # 변경 내역
 
+## 0.0.9 (2026-12-28)
+
+`v0.0.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 9). **상태 변화 감지·최근 점검 변화 이력(최대 16건·8KB 안전 복구)**, **비루팅(순정) 실전 체크 3가지**, **자체 발굴 1건(자동 재투표 오르내림 주의 — qoqoqi 0.23.5)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **상태 변화 감지 & 최근 점검 변화 이력 (`DoctorHistory`, v0.0.9):**
+  - `120Hz Doctor`·진단(`ColorOs.diagnoseLocked`)이 완료될 때마다 주요 스냅샷(**`boot_id`와 부팅 시각**, **`TouchIdle mEnable`**, **`mount --bind`** 상태, **`force_pad_floor_fps`**, **`peak_refresh_rate`**, **`min_refresh_rate`**, **실제 활성 모드 Hz**)을 `SharedPreferences`(`doctorHistory`)에 **최대 16건** 저장합니다(권한 추가 없음). 같은 상태가 반복되면 새 줄을 만들지 않고 마지막 기록의 시각만 갱신합니다.
+  - **`Vrr.historyChanges(prev, cur)`**가 직전 기록과 비교해 **풀림/변경**을 판정합니다: `TouchIdle mEnable false → true`(풀림), `true → false`(개선), `mount on → off`(해제), `floor 60 → 0`(하한 하락), `peak 120 → 60`(상한 하락), `min` 상승, 실제 활성 모드 하락, **재부팅 감지**(`boot_id` 불일치 또는 부팅 시각 1분 이상 차이). 읽지 못한 값(`""`, 예: 비루팅의 mount·dumpsys 실패의 TouchIdle)은 변화로 세지 않습니다. `null`은 미설정(0)으로 비교합니다.
+  - 변화가 있으면 **120Hz 페이지 맨 위에 순수 단색 `Ui.panel` 변화 경고 배지**(제목 `지난 점검과 달라졌습니다`, 항목별 `A → B` 줄, 마지막에 `[진단 새로 읽기]`로 재확인 안내)를 표시하고, Doctor 카드 아래 **접이식 `최근 점검 변화 이력` 카드**(최신순 최대 16건, `MM-dd HH:mm:ss · TouchIdle mEnable=… · mount=… · floor=… · peak=… · min=… · 활성=… Hz`)에 **`[이력 비우기 (N건)]`** 버튼을 둡니다. 버튼은 개수가 0건이면 숨기고, 누르면 **순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog` 확인 창에 지울 개수**를 표시한 뒤에만 지웁니다(주사율 설정·앱 프리셋·120Hz 투표·등록은 유지).
+  - **손상·8KB 경계 안전 복구:** `Vrr.parseHistory`는 손상된 JSON·비정상 필드 타입·재정의/오염된 값(`NaN`, `1e999`, 음수/소수 시각, 오버플로, 잘못된 `touch`/`mount` 값)에도 예외를 던지지 않고, 완전한 항목만 골라 살립니다. 8KB(`HISTORY_BYTES`)를 넘으면 8KB에서 잘라 남은 완전한 항목을 복구(`salvageHistory`)하고, 값은 ASCII 허용 범위·길이(32자, `boot_id` 64자)로 정리해 기록합니다. `exportHistory`는 16건 상한과 8KB 상한을 지킵니다.
+  - `ColorOs.historyEntries()`는 잠금 안에서 만든 **읽기 전용 목록**을 게시해 매초 UI 갱신과 기록 스레드가 경합하지 않습니다. `ColorOs.clearHistory()`는 이 목록만 지우고 삭제 개수를 돌려줍니다.
+- **비루팅(순정) 실전 체크 3가지 (v0.0.9):**
+  - 120Hz Doctor 카드 아래 접이식 **`비루팅(순정) 실전 체크 3가지`** 안내(6개 언어)에 비루팅 사용자가 자주 막히는 지점을 정리했습니다: ① **시스템 디스플레이 설정**이 화면 주사율 ‘높음’/‘자동’인지(‘표준/60Hz’면 120Hz 투표도 무시) ② **게임 어시스턴트**에 게임을 등록했는지 ③ **전역 120Hz 투표 ↔ 앱별 지정**의 배타성(Doctor 6번 행의 충돌 안내와 연결).
+  - 도입 문구에 해외 기기·앱 보고를 바탕으로 한 정리이며 OPD2515 실기기에서 모두 확인하지는 못했다고 명시합니다.
+- **자체 발굴 (`web_search` 1회, 원리만 참고, 코드 미복사) — 자동 재투표 오르내림 주의 (v0.0.9):**
+  - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.23.5·0.24**는 **OPPO OPD2515(Android 17)**에서 앱의 낮은 주사율 요청을 막는 설정을 새로 넣자 화면이 120Hz로 돌아왔다고 기록합니다. 또한 화면이 떨어질 때 바로 120Hz로 되돌리되 **30초 안에 6번 떨어지면 1·2·4·8분으로 쉬는(back-off)** 전략을 쓰는데, 이유는 **“자주 오르내리면 가만히 60Hz로 있는 것보다 보기 나쁘다”**는 관찰 때문입니다.
+  - 반영: 주사율 방어 접기의 자동 재투표 스위치 아래에 6개 언어 주의문 `s_autorevote_caution`을 추가했습니다 — 잦은 되돌림은 오르내림이 더 눈에 띌 수 있고 SmoothOS는 10분에 최대 8회·쿨다운으로 제한하니, 계속 떨어지면 쿨다운을 늘리라는 안내와 출처(qoqoqi 0.23.5)입니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - JSON 파서 엄격화: `\uXXXX`를 정규식 없이 ASCII 16진 4자리로만 해석하고(전각 숫자·잘못된 16진 거부), **상위 서로게이트는 반드시 짝이 되는 `\uXXXX` 하위 서로게이트가 따라와야** 하며 외톨이 서로게이트(이스케이프·원문 모두)는 거부합니다. 이모지·한글 서로게이트 쌍은 정상 해석합니다. 중복 키 오류 문구는 키를 24자로 잘라 거대한 키가 오류/토스트를 부풀리지 않게 했습니다. 기존의 날것 제어문자·비유한 숫자(`1e999`)·뒤따르는 쓰레기·중복 키·깊이 40 제한은 회귀 테스트로 고정했습니다.
+  - `Vrr.clip`: 잘림 위치 앞이 상위 서로게이트면 짝이 없어도 한 글자 물러나 외톨이 상위 서로게이트를 남기지 않습니다.
+  - `Vrr.mask` 누락 패턴 보강: Slack `xapp-`·`xoxe-`, Discord 봇 토큰, Telegram 봇 토큰, SendGrid `SG.`, Hugging Face `hf_`, Twilio `SK`+32hex, bcrypt 해시, 한국 주민등록번호(`YYMMDD-NNNNNNN`), 유선 전화(`02`/`0xx`), 하이픈 없는 휴대전화, 띄어 쓴 16자리 카드 번호. 시각·날짜·비율·패키지명·버전 문자열은 보존합니다.
+  - 새 순수 함수/상수: `Snapshot`, `History`, `Change`, `HISTORY_MAX(16)`, `HISTORY_BYTES(8192)`, `appendHistory`, `exportHistory`, `parseHistory`, `historyChanges`, `salvageHistory`, `VERSION_CODE=9`.
+- **ColorOs.java**
+  - `diagnoseLocked`가 진단 완료 시 `recordHistoryLocked`로 스냅샷을 남기고, `historyEntries`/`clearHistory`를 추가했습니다(잠금 + 읽기 전용 목록 게시).
+  - `time(long)`이 `Instant.ofEpochMilli`의 범위 초과(연도 9999 이후·비정상 값)에서 크래시하지 않게 가드했습니다.
+  - `export`의 `intOr`가 `"NaN"`을 0으로 반올림하던 문제를 수정했습니다(`Double.isNaN`/`isInfinite` 거부).
+  - `refreshDoctor`가 루트 상태(`rootChecked`/`rootOk`)를 한 번만 읽어 일관된 판정을 내립니다.
+- **Update.java / Pack.java**
+  - 업데이트 확인 JSON을 `org.json`(관대한 파서) 대신 **`Vrr.parse` 엄격 파서**로 읽습니다. `tag_name`/`assets[].name`/`browser_download_url`/`body`/`html_url`은 타입이 맞을 때만 읽습니다.
+  - `sha256`과 `Pack` 해시의 16진수를 `Locale.ROOT`로 고정해 로케일 숫자(아랍어 등)로 해시가 깨지지 않게 했습니다.
+  - `Update.check`가 스레드/실행 예외에서 `checking`이 영구히 `true`로 남던 가능성을 막았습니다(실패 시에도 상태 해제·`done` 호출).
+- **Broker.java**
+  - `set(Bundle)`의 게임 목록을 `Vrr.validPackage` allowlist로 거르고 최대 256개로 제한합니다(널·조작된 문자열 차단).
+- **MainActivity.java**
+  - 변화 경고 배지·최근 점검 변화 이력 카드·`confirmClearHistory`(불투명 확인 창, 개수 표시)·비루팅 체크 3가지·자동 재투표 주의문 배치. 모두 `match_parent`/`Ui.fold`/`Ui.note`로 360dp·태블릿 가로에서 줄바꿈되며 순수 `#FFFFFF`/`#000000`만 씁니다.
+  - 언어를 바꾸면 `smoothCmds`(CMD/PowerShell/Shell)를 `smooth()`에서 다시 만들어 이전 언어 문구가 남지 않게 했습니다.
+  - `smoothMessage`가 비면 `smoothResult`의 오래된 결과 문구도 지웁니다. `Starter.LAST`가 없는 보고서에서 `indexOf + length`가 문자열 범위를 벗어날 수 있던 인덱스를 `afterLast()`로 안전하게 처리했습니다.
+- **Lang.java / Manifest / tools/test.sh**
+  - 신규 26개 UI 키를 `ko/en/zh-CN/zh-TW/ja/th` 6개 언어로 추가하고 What's New 4키와 `s_credit_text`를 v0.0.9로 갱신했습니다. `AndroidManifest.xml` versionCode 9 / versionName 0.0.9, `tools/test.sh` 기대 versionCode 9. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.**
+- **테스트:** `VrrTest.v009()` 추가 — 엄격 JSON(이스케이프·서로게이트 쌍/외톨이·전각 숫자·`1e999`·뒤따르는 쓰레기·중복 키·깊이·거대 키 오류 길이), `clip` 외톨이 경계, 마스킹 신규 12종과 보존 문자열, `historyChanges` 모든 변화 유형(풀림/개선·미상 값 무시·`null`=0·재부팅 2경로·복합 순서), 16건 상한·동일 상태 시각 갱신, export→parse 왕복, 손상 JSON·8KB 경계 잘림·모든 절단 위치 무예외 복구, 6개 언어 신규 키/포맷. ReDoS 적대 입력 57종(최대 137ms). **`VrrTest` 6,036검사.**
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 변화 경고 배지·최근 점검 변화 이력 카드·이력 비우기 확인 창의 360dp·태블릿 가로 줄바꿈과 TalkBack, 비루팅 체크 3가지·자동 재투표 주의문 표시, 8KB 경계 복구 동작은 기기에서 확인이 필요합니다.
+- 스냅샷은 앱이 진단을 실제로 완료했을 때만 기록됩니다. 비루팅이거나 dumpsys가 실패하면 `mount`·`TouchIdle`이 미상으로 남아 그 항목은 변화 비교에서 빠집니다.
+- “OPD2515에서 낮은 주사율 요청을 막는 설정으로 120Hz가 회복됐다”와 “잦은 하락 시 1~8분 백오프”는 상류 qoqoqi의 해외 기기 보고이며, SmoothOS의 자동 재투표 한도(10분 8회·쿨다운)는 바꾸지 않았습니다.
+
 ## 0.0.8 (2026-12-28)
 
 `v0.0.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 8). **백업 복원 변경 Diff 미리보기(불투명 확인 창)**, **마지막 점검 시각 기록 + 24시간 다시 확인 권장**, **업데이트 첫 실행 1회 What's New 배지**, **자체 발굴 1건(최고 주사율 미만 설정 키 한계)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
