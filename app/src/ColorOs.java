@@ -1442,7 +1442,7 @@ final class ColorOs {
 
     /** The saved Doctor snapshots, oldest first. Main thread ok: reads an immutable list loaded once. */
     static java.util.List<Vrr.Snapshot> historyEntries(Context c) {
-        if (!histLoaded) {
+        if (c != null && !histLoaded) {
             synchronized (HIST_LOCK) {
                 loadHistoryLocked(c);
             }
@@ -1497,7 +1497,7 @@ final class ColorOs {
 
     /** The saved recent events, oldest first. Main thread ok: reads an immutable list loaded once. */
     static java.util.List<Vrr.Event> eventEntries(Context c) {
-        if (!evLoaded) {
+        if (c != null && !evLoaded) {
             synchronized (EV_LOCK) {
                 loadEventsLocked(c);
             }
@@ -1528,47 +1528,50 @@ final class ColorOs {
     static void observeEvents(Context c, Bundle st) {
         if (c == null) return;
         final long now = System.currentTimeMillis();
-        final SharedPreferences p = prefs(c);
-        final boolean seen = p.getBoolean(PREF_EV_SEEN, false);
-        final int prevRev = p.getInt(PREF_EV_REVOTES, -1);
-        final int rev = st != null && st.containsKey("revotes") ? st.getInt("revotes", 0) : prevRev;
-        final boolean thermalOn = p.getBoolean("thermalPause", false);
-        final boolean haveThermal = st != null && st.containsKey("thermalPaused");
-        final boolean paused = haveThermal ? thermalOn && st.getBoolean("thermalPaused", false) : p.getBoolean(PREF_EV_PAUSED, false);
-        final boolean prevPaused = p.getBoolean(PREF_EV_PAUSED, false);
-        final float tempC = st != null && st.containsKey("batteryTempC") ? st.getFloat("batteryTempC", Float.NaN) : readBatteryTempC(c);
-        final String prevActive = p.getString(PREF_EV_ACTIVE, "");
-        String curActive = "";
-        if (st != null) curActive = Vrr.activeDetail(st.getFloat("curHz", -1f));
-        if (curActive.isEmpty()) {
-            final Vrr.ActiveMode am = activeMode;
-            if (am != null && am.parsed) curActive = Vrr.activeDetail(am.hz);
-        }
-        final java.util.List<Vrr.Event> evs = Vrr.eventDiff(seen, prevRev, rev, prevPaused, paused, thermalOn, tempC, prevActive, curActive, now);
-        final SharedPreferences.Editor ed = p.edit();
-        boolean dirty = false;
-        if (st != null && rev >= 0 && rev != prevRev) {
-            ed.putInt(PREF_EV_REVOTES, rev);
-            dirty = true;
-        }
-        if (haveThermal && paused != prevPaused) {
-            ed.putBoolean(PREF_EV_PAUSED, paused);
-            dirty = true;
-        }
-        if (!curActive.isEmpty() && !curActive.equals(prevActive)) {
-            ed.putString(PREF_EV_ACTIVE, curActive);
-            dirty = true;
-        }
-        if (st != null && !seen) {
-            ed.putBoolean(PREF_EV_SEEN, true);
-            dirty = true;
-        }
-        if (dirty) ed.apply();
-        if (!evs.isEmpty()) {
-            synchronized (EV_LOCK) {
-                loadEventsLocked(c);
+        // v0.1.7 audit: baseline read/compare/update and the append run under one lock, so the once-a-second main-thread
+        // observation and the diagnostics worker (noteActiveEvent / diagnose) can never interleave their baselines or
+        // write the timeline out of order.
+        synchronized (EV_LOCK) {
+            loadEventsLocked(c);
+            final SharedPreferences p = prefs(c);
+            final boolean seen = p.getBoolean(PREF_EV_SEEN, false);
+            final int prevRev = p.getInt(PREF_EV_REVOTES, -1);
+            final int rev = st != null && st.containsKey("revotes") ? st.getInt("revotes", 0) : prevRev;
+            final boolean thermalOn = p.getBoolean("thermalPause", false);
+            final boolean haveThermal = st != null && st.containsKey("thermalPaused");
+            final boolean paused = haveThermal ? thermalOn && st.getBoolean("thermalPaused", false) : p.getBoolean(PREF_EV_PAUSED, false);
+            final boolean prevPaused = p.getBoolean(PREF_EV_PAUSED, false);
+            final float tempC = st != null && st.containsKey("batteryTempC") ? st.getFloat("batteryTempC", Float.NaN) : readBatteryTempC(c);
+            final String prevActive = p.getString(PREF_EV_ACTIVE, "");
+            String curActive = "";
+            if (st != null) curActive = Vrr.activeDetail(st.getFloat("curHz", -1f));
+            if (curActive.isEmpty()) {
+                final Vrr.ActiveMode am = activeMode;
+                if (am != null && am.parsed) curActive = Vrr.activeDetail(am.hz);
+            }
+            final java.util.List<Vrr.Event> evs = Vrr.eventDiff(seen, prevRev, rev, prevPaused, paused, thermalOn, tempC, prevActive, curActive, now);
+            final SharedPreferences.Editor ed = p.edit();
+            boolean dirty = false;
+            if (st != null && rev >= 0 && rev != prevRev) {
+                ed.putInt(PREF_EV_REVOTES, rev);
+                dirty = true;
+            }
+            if (haveThermal && paused != prevPaused) {
+                ed.putBoolean(PREF_EV_PAUSED, paused);
+                dirty = true;
+            }
+            if (!curActive.isEmpty() && !curActive.equals(prevActive)) {
+                ed.putString(PREF_EV_ACTIVE, curActive);
+                dirty = true;
+            }
+            if (st != null && !seen) {
+                ed.putBoolean(PREF_EV_SEEN, true);
+                dirty = true;
+            }
+            if (dirty) ed.apply();
+            if (!evs.isEmpty()) {
                 for (Vrr.Event e : evs) Vrr.appendEvent(evList, e);
-                prefs(c).edit().putString(PREF_EVENTS, Vrr.exportEvents(evList)).apply();
+                p.edit().putString(PREF_EVENTS, Vrr.exportEvents(evList)).apply();
                 publishEvents();
             }
         }
@@ -1579,18 +1582,42 @@ final class ColorOs {
         if (c == null) return;
         final String cur = Vrr.activeDetail(hz);
         if (cur.isEmpty()) return;
-        final SharedPreferences p = prefs(c);
-        final String prev = p.getString(PREF_EV_ACTIVE, "");
-        if (cur.equals(prev)) return;
-        p.edit().putString(PREF_EV_ACTIVE, cur).apply();
-        // v0.1.6: a non-empty previous reading is the baseline; every later change is a real transition and is
-        // recorded even when the broker has never connected (PREF_EV_SEEN is only the broker-status baseline flag).
-        if (!prev.isEmpty())
-            addEventAt(c, new Vrr.Event(System.currentTimeMillis(), Vrr.EV_ACTIVE, prev + ">" + cur));
+        synchronized (EV_LOCK) {
+            loadEventsLocked(c);
+            final SharedPreferences p = prefs(c);
+            final String prev = p.getString(PREF_EV_ACTIVE, "");
+            if (cur.equals(prev)) return;
+            p.edit().putString(PREF_EV_ACTIVE, cur).apply();
+            // v0.1.6: a non-empty previous reading is the baseline; every later change is a real transition and is
+            // recorded even when the broker has never connected (PREF_EV_SEEN is only the broker-status baseline flag).
+            if (!prev.isEmpty()) {
+                Vrr.appendEvent(evList, new Vrr.Event(System.currentTimeMillis(), Vrr.EV_ACTIVE, prev + ">" + cur));
+                p.edit().putString(PREF_EVENTS, Vrr.exportEvents(evList)).apply();
+                publishEvents();
+            }
+        }
+    }
+
+    /**
+     * v0.1.7: forgets only the recent state-transition event timeline (eventTimeline) and returns how many events
+     * were removed. Check history, per-app presets, settings, the 120 Hz vote and the transition baselines stay as
+     * they are, so clearing the list never makes the next observation record the same state again.
+     */
+    static int clearEvents(Context c) {
+        if (c == null) return 0;
+        synchronized (EV_LOCK) {
+            loadEventsLocked(c);
+            final int n = evList.size();
+            evList = new java.util.ArrayList<>();
+            prefs(c).edit().remove(PREF_EVENTS).apply();
+            publishEvents();
+            return n;
+        }
     }
 
     /** Forgets the saved Doctor snapshots only (settings, presets and the vote stay). Returns how many were removed. */
     static int clearHistory(Context c) {
+        if (c == null) return 0;
         synchronized (HIST_LOCK) {
             loadHistoryLocked(c);
             final int n = hist.entries.size();

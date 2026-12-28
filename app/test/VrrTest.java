@@ -406,14 +406,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 16"), "export writes versionCode 16: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 17"), "export writes versionCode 17: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 16,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 16", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 17,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 17", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 16", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 17", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 16", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 17", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1640,8 +1640,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 16);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 16"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 17);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 17"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1654,7 +1654,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1976,8 +1976,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 16);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 16"), "versionCode 16 in export");
+        is(Vrr.VERSION_CODE, 17);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 17"), "versionCode 17 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1988,7 +1988,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2199,12 +2199,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new title is the current version");
-        yes(Lang.s("s_credit_text").contains("v0.1.6"), "credit text names the current version");
+        yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title is the current version");
+        yes(Lang.s("s_credit_text").contains("v0.1.7"), "credit text names the current version");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.6"), "credit text names the current version in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.7"), "credit text names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
         }
         Lang.set("system");
 
@@ -3036,9 +3036,9 @@ public class VrrTest {
             yes(cav.contains("dsk66625") && cav.contains("OPD2515"), "priority table caveat names source and unverified device in " + code);
             yes(Lang.s("s_vote_ota_note").contains("OTA") && Lang.s("s_vote_ota_note").contains("dsk66625"),
                     "OTA note names OTA and source in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new names v0.1.5 in " + code);
-            yes(Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
-                    "credit text names v0.1.6 and keeps history in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new names v0.1.5 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
+                    "credit text names v0.1.7 and keeps history in " + code);
         }
         Lang.set("ko");
 
@@ -3195,9 +3195,9 @@ public class VrrTest {
             yes(Lang.f("s_ev_thermal_resume", "37.8°C").contains("37.8°C"), "thermal resume format in " + code);
             yes(Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("60.00 Hz")
                     && Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("120.00 Hz"), "active change format in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.6"), "what's new names v0.1.6 in " + code);
-            yes(Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
-                    "credit text names v0.1.6 and keeps v0.1.5 history in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new names v0.1.6 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
+                    "credit text names v0.1.7 and keeps v0.1.6/v0.1.5 history in " + code);
             yes(Lang.s("s_reboot_wait_note").length() > 20, "reboot wait note in " + code);
         }
         Lang.set("ko");
@@ -3400,6 +3400,85 @@ public class VrrTest {
         is(Vrr.mask("valid=9 hvs. ok plain words"), "valid=9 hvs. ok plain words");
     }
 
+    private static void v017() throws Exception {
+        // --- v0.1.7: six-language strings for the event clear button and the multi-device adb note
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_event_clear", "s_event_clear_q", "s_event_clear_msg", "s_event_clear_btn",
+                    "s_event_clear_ok", "s_cmd_multi_note"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.7 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_event_clear", 7).contains("7"), "clear button count format in " + code);
+            yes(Lang.f("s_event_clear_msg", 7).contains("7"), "clear confirmation count format in " + code);
+            yes(Lang.f("s_event_clear_ok", 7).contains("7"), "clear result count format in " + code);
+            yes(Lang.s("s_cmd_multi_note").contains("-s ") && Lang.s("s_cmd_multi_note").contains("adb"),
+                    "multi-device note names adb and -s in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names v0.1.7 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6"),
+                    "credit text names v0.1.7 and keeps v0.1.6 history in " + code);
+        }
+        Lang.set("en");
+        is(Lang.s("s_event_clear_btn"), "Clear");
+        Lang.set("ko");
+
+        // --- v0.1.7 audit: more mask patterns (assembled at runtime, never written as literals in the source)
+        final String sq = cat("sq0atp-", "AbCdEfGhIjKlMnOpQrStUv");
+        final String sqs = cat("sq0csp-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG");
+        final String sen = cat("sntrys_", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/=" );
+        final String glu = cat("gldt-", "AbCdEfGhIjKlMnOpQrStUv");
+        final String air = cat("pat", "AbCdEfGhIjKlMn", ".",
+                "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWxYz01");
+        final String tm = cat("https://", "acme", ".webhook.office.com/webhookb2/", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String to = cat("https://", "outlook.office.com/webhook/",
+                "aaaaaaaa-0000-1111-2222-333333333333@aaaaaaaa-0000-1111-2222-333333333333/IncomingWebhook/",
+                "abcdef0123456789/aaaaaaaa-0000-1111-2222-333333333333");
+        final String all = Vrr.mask("a " + sq + " b " + sqs + " c " + sen + " d " + glu + " e " + air + " f " + tm + " g " + to + " end");
+        no(all.contains(sq) || all.contains(sqs) || all.contains(sen) || all.contains(glu) || all.contains(air) || all.contains(tm) || all.contains(to),
+                "v0.1.7 tokens and webhooks masked: " + all);
+        is(all, "a [token] b [token] c [token] d [token] e [token] f [webhook] g [webhook] end");
+        final String keep17 = "patient pat abc.def square outlook.office.com no webhook here";
+        is(Vrr.mask(keep17), keep17);
+
+        // --- v0.1.7 audit: clipCodePoints never leaves a lone high surrogate at the cut
+        is(Vrr.clipCodePoints("ab\uD800cd", 3), "ab");
+        is(Vrr.clipCodePoints("a\uD800b", 2), "a");
+        is(Vrr.clipCodePoints("a\uD83D\uDE00b", 2), "a\uD83D\uDE00");
+        is(Vrr.clipCodePoints("abc", 3), "abc");
+
+        // --- v0.1.7: News.read linear parser grammar edges (same accepted language as the old regexes)
+        final String H = News.HEAD;
+        final News base = News.read(H + "\n" + "app general 1.2.3.4\napp general 12345.1\napp general 9.9-rc1\n", "general", "general", 2);
+        is(base.app, "1.2.3.4");
+        is(News.read(H + "\r\napp general 0.30\r\napp general 0.40\r\n", "general", "general", 2).app, "0.40");
+        is(News.read(H + "\nengine general 2 5 final a\u2028b\n", "general", "general", 2).engines.size(), 0);  // old .* stopped at LS
+        is(News.read(H + "\nengine general 2 5 final a\rb\n", "general", "general", 2).engines.size(), 0);     // CR is a line terminator for .*
+        final News engOk = News.read(H + "\nengine general 2 5 final k|en\nengine general 2 5 trial \nengine general 2 x final a|b\nengine general 2 5 final|a\n", "general", "general", 2);
+        is(engOk.engines.size(), 2);
+        is(engOk.engines.get(0).korean + "/" + engOk.engines.get(0).english, "k/en");
+        is(engOk.engines.get(1).trial, true);
+        is(engOk.engines.get(1).korean, "");
+        final News nul = News.read(H + "\napp general 0.1\nengine general 2 7 final z|w", null, null, 2);
+        is(nul.app, "");
+        is(nul.engines.size(), 0);
+        is(News.read(H + "\r", "general", "general", 2), null);  // lone CR is not a line break
+        is(News.read(H + "\napp general 0.50", "general", "general", 2).app, "0.50");
+
+        // --- v0.1.7: after clearing the timeline is an empty export/parse round trip (ColorOs.clearEvents removes only it)
+        is(Vrr.exportEvents(new java.util.ArrayList<>()), "{\"schema\":1,\"entries\":[]}");
+        is(Vrr.parseEvents(Vrr.exportEvents(new java.util.ArrayList<>())).size(), 0);
+        is(Vrr.eventsText(Vrr.parseEvents("{\"schema\":1,\"entries\":[]}"), Vrr.EVENT_MAX), "");
+
+        // --- v0.1.7 audit: strict JSON parser regression (junk after literals, escaped duplicate key, missing comma)
+        badJson("truex", "junk after true");
+        badJson("{\"a\":truex}", "junk after true in object");
+        badJson("[nullx]", "junk after null in array");
+        badJson("{\"a\":1 \"b\":2}", "missing comma");
+        badJson("[1 2]", "missing comma in array");
+        badJson("{\"a\":1,\"" + u("0061") + "\":2}", "duplicate key via unicode escape");
+        yes(Vrr.parse("{\"a\":1,\"" + u("0061") + "b\":2}") != null, "distinct escaped key still parses");
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -3421,7 +3500,8 @@ public class VrrTest {
                 "mask gocspx long", "mask shopify long", "mask figd long", "mask pmak long", "mask hvs long", "mask age long",
                 "parseDumpsysBatteryTemp long", "parseDumpsysBatteryTemp lines", "parseDumpsysBatteryTemp spaces", "parseActiveMode fallback valid",
                 "mask keyword value long", "mask keyword colon long", "mask secret run equals", "mask json key long guarded",
-                "exportEvents huge", "parseEvents big", "parseEvents junk", "sortApps huge", "eventDetail long", "eventsText huge"};
+                "exportEvents huge", "parseEvents big", "parseEvents junk", "sortApps huge", "eventDetail long", "eventsText huge",
+                "mask sq0atp long", "mask sntrys long", "mask gldt long", "mask pat long", "mask teams long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -3575,7 +3655,12 @@ public class VrrTest {
                     final java.util.List<Vrr.Event> ev = new java.util.ArrayList<>();
                     for (int i = 0; i < 5000; ++i) ev.add(new Vrr.Event(i + 1, Vrr.EV_THERMAL_PAUSE, "40.2"));
                     Vrr.eventsText(ev, Vrr.EVENT_MAX);
-                }};
+                },
+                () -> Vrr.mask("sq0atp-" + a200),
+                () -> Vrr.mask("sntrys_" + a200),
+                () -> Vrr.mask("gldt-" + a200),
+                () -> Vrr.mask("pat" + "a".repeat(14) + "." + a200),
+                () -> Vrr.mask("https://x.webhook.office.com/webhookb2/" + a200)};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -3627,6 +3712,7 @@ public class VrrTest {
         v014();
         v015();
         v016();
+        v017();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

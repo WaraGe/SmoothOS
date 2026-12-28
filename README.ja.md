@@ -7,8 +7,8 @@
 **SmoothOS** は Android 画面のフレーム間へ新しいフレームを挿入するアプリです。オープンソースの [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（エンジン 2）** をベースに、OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）** 向けに修正しました。ColorOS 17 の **TouchIdle (OTI)** ポリシーが最後のタッチから 2.5〜3.5 秒後にパネルは 120Hz のまま描画 (SW) だけ 60Hz へ落とす問題を、**非 root（純正）と一時 root（su）の 2 モード**でできる限り抑えます。
 
 - アプリ: **SmoothOS** · パッケージ: **`dev.warage.smoothos`** · リポジトリ: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 現在のバージョン **0.1.6**（versionCode 16）、エンジン **2** 同梱。
-- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.6.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
+- 現在のバージョン **0.1.7**（versionCode 17）、エンジン **2** 同梱。
+- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.7.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **実機では未検証です。** OPD2515 の純正・一時 root のどちらも実機確認はなく、コードと JVM 単体テストのみ通過しています。TouchIdle 解除、120Hz 投票、リフレッシュレート設定、自動再投票、ゲームアシスタント回避はすべて端末で確認してください。アプリ内にも同じ制限を表示します。
@@ -84,6 +84,9 @@
 - **最近の状態遷移イベントのタイムライン（v0.1.6、ローカルメモリ最大 12 件、新しい権限なし）：** 投票・自動再投票の実行、発熱一時停止への移行（40.0°C 以上）と自動再開（38.0°C 以下）、有効モードの変化、再起動を時刻と短い要約でこの端末にのみ最大 12 件保存します（同じ状態が続くときは重複行を作らず時刻だけ更新）。120Hz ページの折りたたみ **診断・ログ** カード、診断要約のコピー、**統合状態レポート**に新しい順で表示し、コピー前は常に `Vrr.mask` で伏せます。
 - **アプリ別プリセットの並び替えチップ（v0.1.6）：** アプリ別リフレッシュレートの折りたたみに **名前順 / レート順 / 未インストール下へ** の並び替えチップを追加しました（`Vrr.sortApps`）。既存のすべて/指定済み/未指定フィルター・検索語・`(未インストール)` 表示・`[未インストールのプリセットを整理]` と併用でき、レート順は保存プリセットの Hz 降順のあとに未指定、未インストール下へはインストール済みアプリを名前順に先に置きます。
 - **独自発掘 (v0.1.6、`web_search` 1 回 — 原理のみ参考、コード未コピー) ＋ v0.1.6 監査:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) の起動スクリプトが起動初期に binder サービスが未登録のため `service call` を成功するまで再試行する点を、再起動バナーの案内 (`s_reboot_wait_note`) に反映しました。監査: `Vrr.mask` の各ルールに原文の必要条件ガードを置き、敵対入力の最大を約 310ms から数十 ms に短縮（4,146 入力で出力一致、ReDoS 全体 7.6 秒 → 1.3 秒）、`exportBackup` のテーマ・言語の許可リスト検証、`parseHistory`/`parseEvents` の別スキーマ文書からの救済拒否、Broker の非同期バッテリーフォールバックの世代競合を修正しました。**権限は 9 個のまま、`.github/workflows` 追加なし。**
+- **イベントを空にするボタン（v0.1.7）：** 120Hz ページの折りたたみ **診断・ログ** カードで、最近の状態遷移イベントが 1 件以上あるときだけ **`[イベントを空にする（N 件）]`** ボタンを表示します。押すと純 `#FFFFFF`/`#000000` の不透明な確認ダイアログが実際に消す件数を示し、確認すると `ColorOs.clearEvents()` が **`eventTimeline` だけ** を削除します（点検履歴・アプリプリセット・設定・120Hz 投票・登録はそのまま）。
+- **`News.read` 線形パース最適化（v0.1.7）：** リストパーサーが行ごとに正規表現をコンパイルしていた経路をなくし、文字チェックだけで同じ文法（`app`/`engine` 行、バージョンと 1〜6 桁の数字、`final|trial`、`|` の分割、Java 正規表現の行終端規則まで）を処理します。2 万行の敵対入力の最大時間が約 80ms から数 ms に短縮され、旧実装との 35,438 件の比較で出力差は 0 です。
+- **独自発掘（v0.1.7、`web_search` 1 回 — 原理のみ参考、コード未コピー）＋ v0.1.7 監査：** [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README の「PC に複数端末を接続しているときは `-Serial` で対象を指定する」注意を、**確認・復元コマンド** の折りたたみ（`s_cmd_multi_note`、6 言語）に `-s <シリアル>` の案内として反映しました。監査では `Vrr.mask` の漏れパターン（Square `sq0atp-`/`sq0csp-`、Sentry `sntrys_`/`sntryu_`、GitLab デプロイトークン `gldt-`、Airtable PAT、Microsoft Teams Webhook URL）を追加し、`Vrr.clipCodePoints` が切り詰め端に孤立ハイサロゲートを残す問題、イベントタイムラインの基準読み書き競合（`observeEvents`/`noteActiveEvent` を一つの `EV_LOCK` に）、`MainActivity` のバックグラウンドスレッド起動失敗（更新・接続・エンジン・解除・意見・診断コピー・初期診断）でボタンや状態が固まる問題を直しました。厳格 JSON パーサーの異常リテラル後続・エスケープ重複キーの回帰テストも追加しています。**権限は 9 個のまま、`.github/workflows` 追加なし。**
 - **状態変化の検出・最近の点検変化履歴（v0.0.9）：** `120Hz Doctor`・診断が終わるたびに主なスナップショット（`boot_id`/起動時刻、`TouchIdle mEnable`、`mount --bind`、`force_pad_floor_fps`、`peak_refresh_rate`、`min_refresh_rate`、実際の有効モード）をこの端末に **最大 16 件**（`SharedPreferences`、権限追加なし）保存します。前回の記録と比べて緩み・変化（`mEnable false → true`、mount 解除、`floor 60 → 0`、`peak 120 → 60`、有効レートの低下、再起動の検出）があれば **120Hz ページの最上部に変化の警告バッジ** を表示し、折りたたみ **最近の点検変化履歴** カードで新しい順に記録と **`[履歴を空にする (N 件)]`**（不透明 `Ui.dialog` が消す件数を表示）を提供します。同じ状態の繰り返しは行を増やさず時刻だけ更新し、壊れた JSON・異常なフィールド・8KB 境界の切れ目は完全な項目だけを救って安全に復旧します（失敗してもアプリは止まりません）。
 - **非 root（純正）実践チェック 3 つ（v0.0.9）：** Doctor カードの下の折りたたみに ① システム表示設定（画面リフレッシュレート「高」/「自動」—「標準/60Hz」では投票も無視）② ゲームアシスタントへのゲーム登録 ③ 全体 120Hz 投票とアプリ別指定の排他性（Doctor 6 行目の競合）を 6 言語で整理。海外端末・アプリの報告に基づき、OPD2515 ですべて確認したわけではないとアプリに明記します。
 - **独自発掘（v0.0.9、`web_search` 1 回 — 原理のみ参考、コード未コピー）：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) の CHANGELOG 0.23.5・0.24 によると、OPD2515（Android 17）は低いリフレッシュレート要求を防ぐ設定を入れると 120Hz に戻り、30 秒に 6 回落ちたら 1・2・4・8 分休むのは「頻繁な上がり下がりは 60Hz に留まるより見苦しい」という観察からでした。反映：自動再投票の折りたたみに 6 言語の注意文（`s_autorevote_caution`：頻繁な戻しは上がり下がりが目立つことがあり 10 分 8 回・クールダウンで制限、下がり続けるならクールダウンを長く）を追加しました。出典は `docs/COLOROS.md`・`THIRD_PARTY.md`・リリースノートに記録しました。
@@ -119,7 +122,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.1.6.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.1.7.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
 2. 補間を使うには、アプリの**接続**ページでこの端末に登録（Wi-Fi + ワイヤレスデバッグ）するか、同じ端末の adb で接続します（元 v0.25 と同じ）。
 3. **120Hz** ページで:
    - モードバッジ（一時 root/非 root）、TouchIdle、マウント状態、現在のレートを確認。
@@ -163,6 +166,7 @@ bash tools/test.sh
 - **v0.1.3 未検証:** [未インストールのプリセットを整理（N 件）] ボタンと確認ダイアログ（最大 20 件＋ほか N 件）および削除動作、120Hz ページ状態要約の `バッテリー XX.X°C` 行と 40°C 発熱注意文、診断要約・統合レポートのバッテリー行は OPD2515 実機で確認前です。読めないときは `未確認` と表示し、40°C の基準は保守的な案内です。未インストールは名前が見つからない場合のみとし、インストール済みプリセット・全体投票・設定には触れません。
 - **v0.1.4 未検証:** [発熱時に自動再投票を一時停止] トグル・120Hz ページ状態行・Doctor 4 行目の文・診断要約・統合レポート・復元 Diff の 360dp・タブレット横向きでの折り返しと TalkBack、sysfs `/sys/class/power_supply/battery/temp` の adb shell 読み取り権限と 40°C 以上での実際の一時停止・38°C 以下での再開は OPD2515 実機で確認前です。40.0/38.0°C は保守的な目安で、温度を読めないときは停止しません。アプリの表示は Broker `STATUS.thermalPaused`（未接続時はアプリのバッテリー読み取り基準）です。 v0.1.5: `dumpsys battery` フォールバックの出力形式（`temperature: NNN`）と asks スレッドの非同期読み取り、バッテリー行・診断要約・統合レポート・Doctor 4 行目の読み取り元表示と 360dp・タブレット横向きでの折り返しと TalkBack、用語説明の優先度参考表ダイアログの高さ・折り返しは OPD2515 の実機では未確認です。sysfs と dumpsys が両方失敗した場合、バッテリー温度は未確認のままで発熱一時停止はかかりません。
 - **v0.1.6 未検証:** イベントタイムライン（最大 12 件・同じ状態は重複させない）・並び替えチップ 3 つ・再起動バナーの案内の 360dp / タブレット横向きレイアウトと TalkBack、実機で投票・自動再投票・発熱一時停止の移行/再開・有効モードの変化が正しく記録されるかは OPD2515 実機での確認前です。タイムラインはアプリを開いている間または診断実行中に観察した遷移だけを記録し、同じ状態が続くときは時刻だけ更新、12 件を超えると古いものから消します。起動直後の再試行の注意は海外 ColorOS 17 移植の観察を写したものです。
+- **v0.1.7 未検証:** `[イベントを空にする（N 件）]` ボタンと確認ダイアログの 360dp / タブレット横向きレイアウトと TalkBack、実機での削除動作（点検履歴・プリセット・設定が保たれること）は OPD2515 実機での確認前です。`News.read` 最適化は 35,438 件の出力同値比較と JVM 計測によるもので、新しいマスク規則（Teams Webhook・Square・Sentry・GitLab デプロイトークン・Airtable PAT）は実機の診断文字列での誤検出・取りこぼしを確認していません。複数端末の `-s <シリアル>` 案内も文書観察を写したものです。
 - **v0.0.9 未検証:** 変化の警告バッジ・最近の点検変化履歴カード・履歴クリア確認画面の 360dp・タブレット横向きの折り返しと TalkBack、非 root チェック 3 つ・自動再投票の注意表示、8KB 境界の復旧は OPD2515 実機で未確認です。スナップショットはアプリが診断を完了したときだけ記録され、非 root や dumpsys 失敗時は `mount`・`TouchIdle` が不明のまま比較から外れます。
 - **非 root:** TouchIdle JSON 自体は切れません。`force_pad_floor_fps` はアイドル下限を最大 60Hz までしか上げられません。ColorOS 17 は `peak_refresh_rate` / `min_refresh_rate` を上書きする場合があります。
 - **一時 root:** 完全再起動で bind-mount が外れ純正に戻ります。ソフトリブート中は画面が 10〜20 秒消えることがあります。キーが 1 つでも欠ければ適用を拒否します。
@@ -190,6 +194,7 @@ bash tools/test.sh
   - v0.1.4: 発熱時に自動再投票を一時停止するトグル（既定オフ・40.0/38.0°C ヒステリシス・手動投票は常に可・温度未確認時は停止しない）、Broker の sysfs バッテリー温度読み取りと STATUS thermalPaused、120Hz ページ・Doctor 4 行目・診断・統合レポート・バックアップ JSON/Diff に反映、監査修正（Broker tell 固定・appops 漏れ、act/reread/applyBackup 固定、Slack ウェブフック・GitLab ランナートークン・X Bearer マスク、JSON 先頭 0）。
   - v0.1.5: Broker の dumpsys battery バッテリー温度フォールバック（Vrr.parseDumpsysBatteryTemp）と読み取り元（sysfs/dumpsys/broadcast）表示、ColorOS リフレッシュレート優先度参考表（用語説明・Doctor 4 行目、6 言語）、OTA 注意文（独自発掘）、監査修正（parseActiveMode フォールバックキーの語境界、マスク漏れ GOCSPX-・Shopify・Figma・Postman・Vault hvs.・age キー）。
   - v0.1.6: 最近の状態遷移イベントのタイムライン（ローカル最大 12 件・重複防止・診断カード/レポート/診断要約・Vrr.mask）、アプリ別プリセットの並び替えチップ（名前順/レート順/未インストール下へ、Vrr.sortApps）、起動直後の再試行の注意（独自発掘）、Vrr.mask の必要条件ガード最適化（敵対入力最大 ~310ms→数十 ms、ReDoS 7.6s→1.3s）、監査修正（exportBackup テーマ・言語検証、parseHistory/parseEvents スキーマ拒否、Broker バッテリーフォールバック世代競合）。
+  - v0.1.7: 最近の状態遷移イベントの [イベントを空にする（N 件）]（件数表示の不透明確認ダイアログ、eventTimeline のみ削除）、正規表現を使わない線形 `News.read` パース（2 万行の敵対入力 約 80ms→数 ms、35,438 件で差 0）、Vrr.mask 追加（Square/Sentry/GitLab デプロイトークン/Airtable PAT/Teams Webhook）、監査修正（clipCodePoints 孤立サロゲート・イベント基準 EV_LOCK・MainActivity スレッド起動ガード）、複数端末 adb `-s <シリアル>` 案内（独自発掘）。
   - v0.0.9: Doctor の状態変化検出・最近の点検変化履歴（最大 16 件・8KB 安全復旧・履歴クリア）、非 root 実践チェック 3 つ、自動再投票の注意（独自発掘）、JSON パーサー・マスク・更新・broker 監査修正。
 - **外部の参考:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。これらのコードはシェーダーやエンジンに含まれていません。
 - **追加の参考資料 (v0.0.2):** [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)（ビルド別 `IOplusScreenMode` トランザクション表・`requestRefreshRateWithToken`・`setAppOverrideRefreshRate` 権限）、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)（`peak_refresh_rate`/`min_refresh_rate=1` 最高レート特殊値とアプリ別指定）。いずれのコードも含まれていません。 · [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)

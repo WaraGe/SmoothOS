@@ -1,5 +1,48 @@
 # 변경 내역
 
+## 0.1.7 (2026-12-28)
+
+`v0.1.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 17). **최근 상태 전환 이벤트 `[이벤트 비우기 (N건)]` 버튼·개수 표시 불투명 확인 창**, **`News.read` 정규식 없는 선형 파싱 최적화(2만 줄 적대 입력 약 80ms → 수 ms, 출력 동등 35,438건 0차이)**, **자체 발굴 1건(dsk66625 README의 다중 기기 연결 시 `adb -s <시리얼>` 주의)**, **`Vrr.mask` 누락 패턴·`clipCodePoints` 서로게이트·이벤트 기준선 잠금·`MainActivity` 스레드 시작 가드 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 새 기능
+
+- **이벤트 비우기 버튼 (v0.1.7 — `[이벤트 비우기 (N건)]`):**
+  - 120Hz 페이지의 접이식 **진단 · 로그** 카드에서 `최근 상태 전환 이벤트` 구역 아래에 `[이벤트 비우기 (N건)]` 버튼을 추가했습니다. 이벤트가 **0건이면 숨기고**, 1건 이상일 때만 실제 개수를 라벨에 표시합니다.
+  - 누르면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`가 **실제로 지울 개수**(`이 기기에 기록된 상태 전환 이벤트 N건을 지웁니다…`)를 보여 주고, 확인 시 `ColorOs.clearEvents()`가 **`eventTimeline`(SharedPreferences)만** 삭제합니다. 점검 이력(`doctorHistory`)·앱 프리셋(`appRate.*`)·설정·120Hz 투표·등록과 전환 기준선(`evSeen`/`evRevotes`/`evThermalPaused`/`evActive`)은 그대로 두어, 비운 뒤에도 같은 상태가 다시 기록되지 않습니다. 0건 상태에서 누르면 “기록된 이벤트가 없습니다.” 안내만 나옵니다.
+  - 6개 언어 키 5종(`s_event_clear`, `s_event_clear_q`, `s_event_clear_msg`, `s_event_clear_btn`, `s_event_clear_ok`)을 추가했습니다.
+- **`News.read` 선형 파싱 최적화 (v0.1.7):**
+  - v0.1.6 `VrrTest` ReDoS에서 최대 시간이 `Vrr.mask`(~30ms)가 아니라 `News`(74~80ms, 2만 줄 목록)에 남아 있었습니다. 원인은 줄마다 `String.matches`로 정규식 2개를 **컴파일**하던 것과 200KB 한 줄에서 `[a-z]+`가 되짚던 것이었습니다(단독 계측: 2만 줄 목록 약 77~188ms, 긴 줄 약 10ms).
+  - `News.read`에서 정규식을 완전히 제거하고 같은 문법을 문자 검사 한 번으로 처리합니다: `app [a-z]+ <버전>`(버전은 1~4자리 숫자 + `.` 1~4자리 1~3회), `engine [a-z]+ <1~6자리> <1~6자리> (final|trial) <나머지>`(구분 공백 필수, `|` 첫 위치 분리, Java `.*`의 줄 종결자 CR·NEL·LS·PS 거부 규칙까지 동일). `News.tagVersion`도 같은 `isVersion()`을 씁니다.
+  - 검증: 이전 구현(`OldNews`)과 **35,438건(구조적·무작위·경계·헤더·``/` ` 포함) 비교에서 출력 차이 0건**, 기존 `NewsTest`·`VrrTest` 전체 통과. PC JVM 계측에서 2만 줄 적대 입력이 약 **2.4ms(engine)/0.5ms(app)** 로 줄었고, 200KB 한 줄 `app`/`engine`도 수 µs~수십 µs입니다. 저장소에는 이전 구현을 포함하지 않았습니다(비교 하네스는 `/workspace/tmp/v017`, 저장소 밖).
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 다중 기기 연결 시 `adb -s <시리얼>` 주의 (v0.1.7):**
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README가 “多台设备同时在线时请用 `-Serial` 明确选择目标”(여러 기기가 동시에 연결돼 있으면 `-Serial`/대상 지정으로 기기를 명확히 고르라)고 안내합니다. SmoothOS의 확인·복구 명령은 PC의 `adb`로 실행하므로, 여러 기기가 연결된 PC에서는 대상 선택 없이 실패할 수 있습니다.
+  - 반영: 접이식 **확인 · 복구 명령 (CMD / PowerShell / Shell)** 카드 상단에 `s_cmd_multi_note`(6개 언어)를 추가했습니다 — “명령의 `adb` 뒤에 `-s <시리얼>`을 붙이세요. 시리얼은 `adb devices`로 확인합니다.” 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **`Vrr.mask` 누락 패턴 보강:** Square 액세스 토큰(`sq0atp-`/`sq0csp-`), Sentry 토큰(`sntrys_`/`sntryu_`), GitLab 배포 토큰(`gldt-`), Airtable PAT(`pat` 14자 + `.` + 64자), Microsoft Teams 웹훅 URL(`*.webhook.office.com/webhookb2/…`, `outlook.office.com/webhook/…`)을 추가했습니다. 모두 원문에 접두 문자열이 있을 때만 도는 가드가 있어 적대 200KB 입력에서도 선형입니다(`VrrTest` 적대 입력 104→109종). 일반 문자열(`patient`, `pat abc.def`, `outlook.office.com no webhook`)은 바뀌지 않음을 테스트로 고정했습니다.
+- **`Vrr.clipCodePoints` 외톨이 서로게이트 (버그):** 잘림 위치가 짝 없는 하이 서로게이트 바로 뒤에 떨어지면 결과 끝에 그 절반이 남던 문제를 수정했습니다(끝이 하이 서로게이트면 한 칸 물러서 자릅니다). `Vrr.clip`은 이미 안전했고, `VrrTest`에 `ab\uD800cd`→`ab`·`a\uD800b`→`a` 회귀 테스트를 추가했습니다.
+- **이벤트 타임라인 기준선 경합 (스레드/잠금):** `refreshSmooth`의 메인 스레드 1초 관찰(`observeEvents`)과 진단 작업 스레드의 `noteActiveEvent`가 `evActive`/`evRevotes`/`evThermalPaused` 기준선을 잠금 밖에서 읽고 덮어쓸 수 있던 경합을 **`EV_LOCK` 하나 안에서 기준선 비교·갱신·타임라인 append·저장까지** 처리하도록 고쳤습니다. `clearEvents`/`eventEntries`/`clearHistory`/`historyEntries`에는 null Context 가드를 추가했습니다.
+- **`MainActivity` 스레드 시작 실패 가드 (버그):** 백그라운드 스레드를 시작하다 런타임이 거부하면(예: OOM) 화면이 죽거나 버튼/상태가 고착되던 경로를 공용 `bg(name, work)` 헬퍼로 묶어 고쳤습니다 — 홈 **지금 업데이트**, `recover()` 연결, 엔진 파일 선택(`Packs.take`)·신뢰(`Packs.trust`), **등록 해제** 스레드, 의견/진단 복사(`feedback`/`tell`), `onResume`의 키 확인과 **초기 진단(`smoothos-init`, 실패 시 `smoothStarted` 되돌림)**. 실패하면 토스트로 알리거나 다음 주기에 다시 시도합니다.
+- **JSON 파서 엄격성 회귀 확인:** `truex`/`nullx` 같은 리터럴 뒤 쓰레기, 객체·배열 쉼표 누락, **유니코드 이스케이프로 만든 중복 키**(`{"a":1,"\u0061":2}`)가 거부되고 서로 다른 이스케이프 키(`"\u0061b"`)는 정상 파싱됨을 `VrrTest`에 추가했습니다(파서 자체는 이미 엄격해 수정 없음).
+- **`Vrr.VERSION_CODE = 17`**, `Update.VERSION = "0.1.7"`, `AndroidManifest.xml` versionCode 17 / versionName 0.1.7, `tools/test.sh` 기대값 17. **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), 권한 9개 그대로(신규 없음), 6개 언어, `.github/workflows` 추가 없음. 새 버튼·안내는 `Ui.button`/`Ui.note`의 기존 360dp·태블릿 가로 줄바꿈 패턴을 따릅니다. `ColorOs.java`·`Broker.java`·`Update.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`의 나머지 영역(잠금·NPE·마스킹 누락·리다이렉트·타일 가드)은 추가 결함이 발견되지 않았습니다.
+- **참고:** 저장소에는 별도의 “마크다운 정리” 루틴이 없습니다(릴리스 노트는 `Vrr.clip`으로 길이만 자르며 선형입니다). 이번 성능 최적화 대상은 `News`였습니다.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.1.7 agrees in manifest, READMEs, CHANGELOG and Update.java`, 442개 다국어 문장 쌍, frame probe 등 모두 OK.
+- `VrrTest` **8,851검사** 통과 — 신규 `v017()`: 새 6개 언어 키 6종·형식 인자·`-s` 안내, `s_whats_new_title` v0.1.7·`s_credit_text` v0.1.7/이력, 새 마스크 7종(런타임 조합)·일반 문자열 유지, `clipCodePoints` 외톨이 서로게이트, `News.read` 문법 경계(CRLF·CR 거부·LS/CR 나머지 거부·`final|trial` 공백·`|` 분리·null kind/edition), 빈 타임라인 export/parse, JSON 엄격성 회귀. ReDoS 적대 입력 **109종**: 최대 54ms(`mask biz number long`), 전체 약 1.22s — 이전 최대였던 `News many lines`(~77ms)는 수 ms로 줄었습니다.
+- `News` 출력 동등성: 이전 구현과 **35,438건 비교 0건 차이**(임시 하네스, 저장소 밖 `/workspace/tmp/v017`).
+- 새 테스트의 토큰은 모두 런타임 조합(`cat(...)`)이며 가짜 토큰 리터럴은 없습니다.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** `[이벤트 비우기 (N건)]` 버튼·개수 표시 불투명 확인 창의 360dp·태블릿 가로 줄바꿈과 TalkBack, 실제 지우기 동작(점검 이력·프리셋·설정·전환 기준선 유지 포함)은 기기 확인 전입니다.
+- `News.read` 최적화는 PC JVM에서의 출력 동등성 35,438건 비교와 계측 결과이며, 기기 ART에서의 체감 속도는 별도로 측정하지 않았습니다.
+- 새 `Vrr.mask` 패턴(Teams 웹훅·Square·Sentry·GitLab 배포 토큰·Airtable PAT)은 실제 기기 진단 문자열에서의 오탐·누락을 기기에서 확인하지 않았고, 합성 입력 테스트로만 확인했습니다.
+- 다중 기기 `-s <시리얼>` 안내는 dsk66625 README의 문서 관찰을 옮긴 것이며 OPD2515에서 여러 기기 연결을 직접 시험하지 않았습니다.
+- 이벤트 기준선 잠금과 스레드 시작 가드는 코드·JVM 테스트 기준이며, 실기기에서 스레드 거부(OOM)를 강제로 재현하지는 않았습니다.
+
 ## 0.1.6 (2026-12-28)
 
 `v0.1.5` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 16). **최근 상태 전환 이벤트 타임라인(로컬 메모리 최대 12건, 권한 추가 없음)**, **앱별 프리셋 정렬 칩(이름순 / 주사율순 / 미설치 아래로)**, **자체 발굴 1건(Macyear 부팅 직후 `service call` 재시도 주의)**, **`Vrr.mask` 프로파일링·필요 조건 가드 최적화(적대 입력 최대 약 310ms → 수십 ms)와 보안·파서·UI/UX 심층 감사**를 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.

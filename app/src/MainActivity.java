@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
     private int appSortSel = 0;  // v0.1.6: 이름순 / 주사율순 / 미설치 아래로
     private String appOrderKey = "";
     private TextView smoothDiagEvents;
+    private Button smoothDiagEventsClear;
     private final Map<String, Boolean> appInstalled = new HashMap<>();
     private String appQuery = "";
     // v0.0.9: honest change warning badge, recent check history card and no-root checklist
@@ -341,10 +342,14 @@ public class MainActivity extends Activity {
         update = Ui.button(this, both, "", true);
         update.setOnClickListener(v -> {
             final boolean app = Update.newest(this) != null;  // it brings its engine with it
-            new Thread(() -> {
+            if (!bg("smoothos-update-go", () -> {
                 if (app) Update.install(getApplicationContext());
                 else Packs.fetch(getApplicationContext());
-            }).start();
+            })) {
+                update.setEnabled(true);
+                Toast.makeText(this, t("업데이트를 시작하지 못했습니다.", "Could not start the update."), Toast.LENGTH_LONG).show();
+                return;
+            }
             update.setEnabled(false);
             main.postDelayed(this::refresh, 100);
         });
@@ -433,7 +438,8 @@ public class MainActivity extends Activity {
             case WIFI: Health.fix(this, Health.Need.WIFI); break;
             case RETRY:
                 Link.again();
-                new Thread(() -> Starter.start(getApplicationContext())).start();
+                if (!bg("smoothos-connect", () -> Starter.start(getApplicationContext())))
+                    Toast.makeText(this, t("연결을 시작하지 못했습니다.", "Could not start connecting."), Toast.LENGTH_LONG).show();
                 break;
             case LIVE:
             case BUSY:
@@ -924,11 +930,17 @@ public class MainActivity extends Activity {
         smoothDiagEvents.setLineSpacing(0, 1.2f);
         smoothDiagEvents.setTextIsSelectable(true);
         f4.addView(smoothDiagEvents); Ui.gap(smoothDiagEvents, 8);
+        // v0.1.7: shown only while the timeline has at least one event; the count is in the label and the confirmation.
+        smoothDiagEventsClear = Ui.button(this, f4, Lang.f("s_event_clear", 0), false);
+        smoothDiagEventsClear.setVisibility(View.GONE);
+        smoothDiagEventsClear.setOnClickListener(v -> confirmClearEvents());
 
         // 5) Commands: Windows CMD (findstr, quote-safe) / PowerShell / Shell
         final LinearLayout f5 = Ui.fold(this, in, Lang.s("s_cmd_fold"));
         Ui.gap(f5, 10);
         Ui.note(this, f5, Lang.s("s_cmd_about"), 4);
+        // v0.1.7 self discovery (dsk66625 README): with several devices on one PC, adb needs -s <serial>.
+        Ui.note(this, f5, Lang.s("s_cmd_multi_note"), 4);
         smoothCmdTab = Ui.choice(this, f5, CMD_TABS, Lang.s("s_cmd_tab_cmd"), Lang.s("s_cmd_tab_ps"), Lang.s("s_cmd_tab_sh"));
         smoothCmdView = Ui.text(this, smoothCmds[0], 12, Ui.TEXT);
         smoothCmdView.setTypeface(Typeface.MONOSPACE);
@@ -1345,6 +1357,20 @@ public class MainActivity extends Activity {
         Ui.show(smoothHistClear, !list.isEmpty());
     }
 
+    /** v0.1.7: clears only the recent state-transition event timeline, after an opaque confirmation with the count. */
+    private void confirmClearEvents() {
+        final int n = ColorOs.eventEntries(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_events_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_event_clear_q"), Lang.f("s_event_clear_msg", n), Lang.s("s_event_clear_btn"), () -> {
+            final int removed = ColorOs.clearEvents(getApplicationContext());
+            Toast.makeText(this, Lang.f("s_event_clear_ok", removed), Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
     /** v0.0.9: clears only the saved Doctor snapshots, after an opaque confirmation that states the count. */
     private void confirmClearHistory() {
         final int n = ColorOs.historyEntries(this).size();
@@ -1574,6 +1600,19 @@ public class MainActivity extends Activity {
             rereading = false;
             smoothMessage = "";
             refreshSmooth();
+        }
+    }
+
+    /**
+     * v0.1.7 audit: starts a background thread without letting a refused start (OutOfMemoryError, a dead runtime) crash
+     * the screen or leave a button or latch stuck. Callers that keep some state roll it back when false.
+     */
+    private static boolean bg(String name, Runnable work) {
+        try {
+            new Thread(work, name).start();
+            return true;
+        } catch (RuntimeException | Error e) {
+            return false;
         }
     }
 
@@ -1814,6 +1853,11 @@ public class MainActivity extends Activity {
         if (smoothDiagEvents != null) {
             final String evText = Vrr.eventsText(ColorOs.eventEntries(this), Vrr.EVENT_MAX);
             Ui.say(smoothDiagEvents, evText.isEmpty() ? Lang.s("s_events_none") : Vrr.mask(evText));
+        }
+        if (smoothDiagEventsClear != null) {
+            final int evCount = ColorOs.eventEntries(this).size();
+            Ui.show(smoothDiagEventsClear, evCount > 0);
+            if (evCount > 0) Ui.say(smoothDiagEventsClear, Lang.f("s_event_clear", evCount));
         }
 
         smoothFilling = true;
@@ -2079,12 +2123,13 @@ public class MainActivity extends Activity {
         if (code != PICK || result != RESULT_OK || i == null || i.getData() == null) return;
         final Uri from = i.getData();
         final android.content.Context c = getApplicationContext();
-        new Thread(() -> Packs.take(c, 0, () -> {
+        if (!bg("smoothos-pack", () -> Packs.take(c, 0, () -> {
             try (java.io.InputStream in = c.getContentResolver().openInputStream(from)) {
                 if (in == null) throw new java.io.IOException(t("파일을 열지 못했습니다.", "Could not open the file."));
                 return Pack.read(in, Pack.MAX);
             }
-        })).start();
+        })))
+            Toast.makeText(this, t("엔진 파일을 읽지 못했습니다.", "Could not read the engine file."), Toast.LENGTH_LONG).show();
     }
 
     /** An engine by somebody new: nothing of it has run yet. */
@@ -2095,7 +2140,10 @@ public class MainActivity extends Activity {
         final String key = p.maker.substring(0, 16).replaceAll("(.{4})(?=.)", "$1 ");
         Ui.dialog(this, t("이 엔진을 만든 사람을 믿나요?", "Do you trust the maker of this engine?"),
                 t("엔진: ", "Engine: ") + p.name + "\n" + t("서명: ", "Signature: ") + key + "\n\n" + t("이 앱을 만든 사람의 엔진이 아닙니다. 직접 빌드했다면 빌드할 때 나온 서명과 같은지 확인하세요. 믿으면 이 서명의 다음 엔진은 묻지 않고 넣습니다.", "It is not from the maker of this app. If you built it, check that this is the signature the build printed. If you trust it, later engines with this signature are put in without asking."),
-                t("믿고 쓰기", "Trust and use"), () -> new Thread(() -> Packs.trust(getApplicationContext(), p)).start(), t("취소", "Cancel"));
+                t("믿고 쓰기", "Trust and use"), () -> {
+                    if (!bg("smoothos-trust", () -> Packs.trust(getApplicationContext(), p)))
+                        Toast.makeText(this, t("엔진을 적용하지 못했습니다.", "Could not apply the engine."), Toast.LENGTH_LONG).show();
+                }, t("취소", "Cancel"));
     }
 
     /** Which engine it is, and which one there is. */
@@ -2174,7 +2222,7 @@ public class MainActivity extends Activity {
                 known ? t("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다.", "The app will no longer reconnect by itself, and it gives back the permissions to change system settings and to show over other apps. If the helper is not running now, they are given back at the next connection. The current connection stays, but once it is lost or the device restarts you have to register again on this device or connect with the installer on a PC.") : null,
                 in, known ? t("해제", "Unregister") : t("지우기", "Delete"), () -> {
                     final boolean forget = key.isChecked();
-                    new Thread(() -> {
+                    if (!bg("smoothos-withdraw", () -> {
                         if (known) Starter.withdraw(getApplicationContext());
                         if (forget && !Starter.enrolled()) Starter.forgetKey(getApplicationContext());
                         keyed = Adb.hasKey();
@@ -2184,7 +2232,7 @@ public class MainActivity extends Activity {
                             } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
                             }
                         });
-                    }).start();
+                    })) Toast.makeText(this, t("해제하지 못했습니다. 다시 시도해 주세요.", "Could not unregister. Try again."), Toast.LENGTH_LONG).show();
                 }, t("취소", "Cancel"));
     }
 
@@ -2244,7 +2292,7 @@ public class MainActivity extends Activity {
 
     /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */
     private void feedback() {
-        new Thread(() -> {
+        if (!bg("smoothos-feedback", () -> {
             final String r = Starter.report(getApplicationContext());
             main.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -2263,12 +2311,12 @@ public class MainActivity extends Activity {
                             if (!said.isEmpty()) Toast.makeText(this, said, Toast.LENGTH_LONG).show();
                         }, t("취소", "Cancel"));
             });
-        }).start();
+        })) Toast.makeText(this, t("진단 정보를 만들지 못했습니다.", "Could not build the diagnostics."), Toast.LENGTH_LONG).show();
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
     private void tell(boolean issue) {
-        new Thread(() -> {
+        if (!bg("smoothos-tell", () -> {
             final String r = Starter.report(getApplicationContext());
             final Uri to = issue ? form(r) : null;
             main.post(() -> {
@@ -2287,7 +2335,7 @@ public class MainActivity extends Activity {
                 }
                 Toast.makeText(this, said, Toast.LENGTH_LONG).show();
             });
-        }).start();
+        })) Toast.makeText(this, t("진단 정보를 만들지 못했습니다.", "Could not build the diagnostics."), Toast.LENGTH_LONG).show();
     }
 
     /** What the maker needs to know first. In Korean, as the whole report. */
@@ -2384,16 +2432,17 @@ public class MainActivity extends Activity {
         super.onResume();
         Starter.tidyWireless(this);
         Starter.checkRevoke(this);
-        new Thread(() -> keyed = Adb.hasKey()).start();
+        bg("smoothos-key", () -> keyed = Adb.hasKey());
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
         if (!smoothStarted) {
             smoothStarted = true;
-            new Thread(() -> {
+            // v0.1.7 audit: if the start is refused, let the next resume try again instead of leaving it latched.
+            if (!bg("smoothos-init", () -> {
                 ColorOs.checkRoot(true);
                 ColorOs.checkReboot(getApplicationContext(), System.currentTimeMillis(), SystemClock.elapsedRealtime(), ColorOs.bootId());
                 ColorOs.diagnose(getApplicationContext());
                 main.post(this::refresh);
-            }, "smoothos-init").start();
+            })) smoothStarted = false;
         }
         // v0.1.2: re-check which saved packages are still installed once per resume (app list labels refresh on the next tick)
         appInstalled.clear();

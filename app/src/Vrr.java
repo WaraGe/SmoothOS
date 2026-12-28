@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 16;
+    static final int VERSION_CODE = 17;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -155,7 +155,10 @@ final class Vrr {
             i += Character.isHighSurrogate(s.charAt(i)) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1)) ? 2 : 1;
             ++n;
         }
-        return i >= s.length() ? s : s.substring(0, i);
+        if (i >= s.length()) return s;
+        // v0.1.7 audit: a cut that lands just after an unpaired high surrogate must not return that lone half.
+        if (i > 0 && Character.isHighSurrogate(s.charAt(i - 1))) --i;
+        return s.substring(0, i);
     }
 
     /**
@@ -3045,15 +3048,20 @@ final class Vrr {
         if (t.contains("key-")) t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
         if (t.contains("AC")) t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
         if (low.contains("hooks.slack.com/services/")) t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
-        if (hasAny(low, "glrt-", "glcbt-", "glimt-", "gloas-")) t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas)-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (hasAny(low, "glrt-", "glcbt-", "glimt-", "gloas-", "gldt-")) t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas|gldt)-[A-Za-z0-9_-]{20,}\\b", "[token]");
         if (low.contains("aiza")) t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         if (hasAny(t, "AKIA", "ASIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA")) t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         if (hasAny(low, "sk-", "sk_", "pk-", "pk_", "rk-", "rk_")) t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
+        // v0.1.7 audit: more prefixed tokens (Square, Sentry, GitLab deploy token, Airtable PAT) and Teams webhooks.
+        if (hasAny(low, "sq0atp-", "sq0csp-")) t = t.replaceAll("\\b(?:sq0atp|sq0csp)-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (hasAny(low, "sntrys_", "sntryu_")) t = t.replaceAll("\\b(?:sntrys|sntryu)_[A-Za-z0-9_+/=-]{20,}", "[token]");
+        if (t.contains("pat") && dots > 0) t = t.replaceAll("\\bpat[A-Za-z0-9]{14}\\.[A-Za-z0-9]{64}\\b", "[token]");
         if (t.contains("whsec_")) t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
         if (t.contains("pypi-")) t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
         if (t.contains("dop_v1_")) t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
         if (t.contains("eyJ")) t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
         if (low.contains("discord") && low.contains("/api/webhooks/")) t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
+        if (low.contains("webhook.office.com") || (low.contains("outlook.office.com") && low.contains("/webhook"))) t = t.replaceAll("(?i)https?://(?:[a-z0-9-]+\\.)*(?:webhook\\.office\\.com|outlook\\.office\\.com)/(?:webhookb2|webhook)/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{1,512}", "[webhook]");
         if (t.contains("AAAAAAAAAA")) t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
         if (t.contains("GOCSPX-")) t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
         if (low.contains("shp") && under) t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
