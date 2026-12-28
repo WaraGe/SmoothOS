@@ -99,10 +99,11 @@ public class MainActivity extends Activity {
 
     // SmoothOS: ColorOS 17 refresh-rate work (no root and temporary root)
     private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothModes, smoothActual, smoothNote, smoothResult, smoothKeys,
-            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn;
+            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn,
+            smoothPresetNote;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
-            smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear;
+            smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
     private Switch smoothAutoRevote, smoothUpdatePopup, smoothPeakOne;
     private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
     private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
@@ -409,6 +410,10 @@ public class MainActivity extends Activity {
         appChecks.clear();
         appLabels.clear();
         Ui.heading(this, in, Lang.s("s_title"));
+        // v0.0.4: one-tap re-apply of the saved per-app refresh-rate presets (ColorOS clears them on reboot).
+        smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), true);
+        smoothPresetReapply.setOnClickListener(v -> reapplyPresets());
+        smoothPresetNote = Ui.note(this, in, "", 4);
         smoothBadge = Ui.bold(this, "", 17, Ui.TEXT);
         smoothBadge.setAccessibilityHeading(true);
         in.addView(smoothBadge);
@@ -779,6 +784,18 @@ public class MainActivity extends Activity {
         Ui.show(smoothAppNone, appChecks.isEmpty());
     }
 
+    /** The one-tap re-apply at the top of the 120Hz page. Asks first when the global 120 Hz vote is on. */
+    private void reapplyPresets() {
+        final int n = ColorOs.appRates(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_preset_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final Runnable go = () -> act(() -> ColorOs.reapplyPresets(getApplicationContext()));
+        if (ColorOs.voteOn(this)) confirm(Lang.s("s_preset_vote_q"), Lang.s("s_app_vote_blocks"), go);
+        else go.run();
+    }
+
     /** Runs a ColorOS action off the main thread and shows its result. */
     private void act(java.util.concurrent.Callable<ColorOs.Result> work) {
         if (ColorOs.busy) {
@@ -891,6 +908,16 @@ public class MainActivity extends Activity {
             Ui.show(smoothAppModes, !modeList.isEmpty());
         }
         if (smoothAppVoteWarn != null) Ui.show(smoothAppVoteWarn, ColorOs.voteOn(this));
+        if (smoothPresetReapply != null) {
+            final int presets = ColorOs.appRates(this).size();
+            final boolean canReapply = presets > 0 && !ColorOs.busy;
+            Ui.say(smoothPresetReapply, Lang.f("s_preset_reapply", presets));
+            smoothPresetReapply.setEnabled(canReapply);
+            smoothPresetReapply.setAlpha(canReapply ? 1f : .45f);
+            Ui.say(smoothPresetNote, presets == 0 ? Lang.s("s_preset_empty")
+                    : ColorOs.voteOn(this) ? Lang.s("s_app_vote_blocks") : Lang.f("s_preset_saved", presets));
+            smoothPresetNote.setTextColor(ColorOs.voteOn(this) && presets > 0 ? Ui.WARN : Ui.DIM);
+        }
         final Vrr.ActiveMode active = ColorOs.activeMode;
         final String actual = active != null && active.parsed ? active.text() : Lang.s("s_unknown");
         Ui.say(smoothActual, Lang.s("s_actual_label") + ": " + actual);

@@ -53,6 +53,7 @@ final class ColorOs {
     static volatile float[] supportedHZ = new float[0];
     static volatile Vrr.ActiveMode activeMode = new Vrr.ActiveMode();
     static volatile Vrr.DisplayDump displayDump = new Vrr.DisplayDump();
+    static volatile Vrr.Timestats timestats = new Vrr.Timestats();
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
 
@@ -242,6 +243,23 @@ final class ColorOs {
         return m;
     }
 
+    /** SurfaceFlinger timestats (`displayRefreshRate`) through the helper or su (v0.0.4). */
+    static Vrr.Timestats readTimestats() {
+        String out = "";
+        if (Link.alive()) {
+            final Bundle b = Link.shell(Vrr.OP_TIMESTATS, null, null);
+            if (b != null && b.getInt("exit", -1) == 0) out = b.getString("out", "");
+        }
+        if (out.trim().isEmpty() && checkRoot(false)) {
+            final String script = "/system/bin/dumpsys SurfaceFlinger --timestats -dump -clear 2>/dev/null | /system/bin/grep -m 4 -i displayRefreshRate || true";
+            final R r = su(script, null, 15);
+            if (r.ok() && !r.out.isEmpty()) out = r.out;
+        }
+        final Vrr.Timestats t = Vrr.parseTimestats(out);
+        timestats = t;
+        return t;
+    }
+
     static String readSetting(Context c, String key) {
         try {
             final String ns = Vrr.namespaceOf(key);
@@ -428,18 +446,69 @@ final class ColorOs {
 
     private static final String PREF_APP_RATE = "appRate.";
 
-    /** What was last asked for each package (reference only: the system keeps it in memory and a reboot clears it). */
+    /** What was last asked for each package (reference only: the system keeps it in memory and a reboot clears it).
+     *  This list is also the saved preset that the one-tap re-apply button sends again; it is sorted by package. */
     static Map<String, Integer> appRates(Context c) {
-        final Map<String, Integer> out = new LinkedHashMap<>();
+        final java.util.TreeMap<String, Integer> out = new java.util.TreeMap<>();
         for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet()) {
             if (e.getKey() == null || !e.getKey().startsWith(PREF_APP_RATE)) continue;
             final String pkg = e.getKey().substring(PREF_APP_RATE.length());
-            if (!Vrr.validPackage(pkg) || !(e.getValue() instanceof Integer)) continue;
+            if (!(e.getValue() instanceof Integer)) continue;
             final int id = (Integer) e.getValue();
-            if (id == Vrr.RATE_OFF || !Vrr.validRateId(id)) continue;
+            if (!Vrr.validPreset(pkg, id)) continue;
             out.put(pkg, id);
         }
         return out;
+    }
+
+    private static final class Sent {
+        boolean sent;      // the service call ran
+        Boolean accepted;  // Parcel return value: TRUE accepted, FALSE refused, null unreadable
+        String why = "";
+    }
+
+    /** Sends one per-app rate request without touching the saved presets; returns what the Parcel said. */
+    private static Sent callAppRate(Context c, String pkg, int rateId) {
+        final Sent s = new Sent();
+        if (!Vrr.validPackage(pkg)) {
+            s.why = Lang.s("s_invalid_package") + pkg;
+            return s;
+        }
+        if (!Vrr.validRateId(rateId)) {
+            s.why = Lang.s("s_app_rate_bad") + rateId;
+            return s;
+        }
+        String why = "";
+        if (Link.alive()) {
+            final Bundle b = Link.shell(Vrr.OP_APP_RATE, pkg, String.valueOf(rateId));
+            if (b != null) {
+                if (b.getInt("exit", -1) == 0) {
+                    s.sent = true;
+                    s.accepted = Vrr.serviceResult(b.getString("out", ""));
+                    return s;
+                }
+                why = b.getString("out", "") + " " + b.getString("err", "");
+            }
+        }
+        if (checkRoot(false)) {
+            final String[] argv = Vrr.perAppArgv(pkg, rateId);
+            if (argv != null) {
+                final StringBuilder cmd = new StringBuilder();
+                for (String a : argv) {
+                    if (cmd.length() > 0) cmd.append(' ');
+                    cmd.append(Vrr.shQuote(a));
+                }
+                final R r = su(cmd.toString(), null, 10);
+                if (r.ok()) {
+                    s.sent = true;
+                    s.accepted = Vrr.serviceResult(r.out);
+                    return s;
+                }
+                why = r.text();
+            }
+        }
+        s.why = why.trim().isEmpty() ? Lang.s("s_vote_need") : Lang.s("s_app_rate_bad") + why.trim();
+        return s;
     }
 
     /**
@@ -451,29 +520,50 @@ final class ColorOs {
         try {
             if (!Vrr.validPackage(pkg)) return new Result(false, Lang.s("s_invalid_package") + pkg, false);
             if (!Vrr.validRateId(rateId)) return new Result(false, Lang.s("s_app_rate_bad") + rateId, false);
-            String why = "";
-            if (Link.alive()) {
-                final Bundle b = Link.shell(Vrr.OP_APP_RATE, pkg, String.valueOf(rateId));
-                if (b != null) {
-                    if (b.getInt("exit", -1) == 0) return appRateResult(c, pkg, rateId, Vrr.serviceResult(b.getString("out", "")));
-                    why = b.getString("out", "") + " " + b.getString("err", "");
+            final Sent s = callAppRate(c, pkg, rateId);
+            if (!s.sent) return new Result(false, s.why, false);
+            return appRateResult(c, pkg, rateId, s.accepted);
+        } finally {
+            busy = false;
+        }
+    }
+
+    /**
+     * v0.0.4: sends every saved per-app preset again. ColorOS keeps per-app requests in memory and loses them on a
+     * reboot, so this is the one-tap way back. Each package's Parcel return value is counted honestly (accepted,
+     * refused, unreadable, failed); a refused re-apply never deletes the saved preset. When the global 120 Hz vote
+     * is on, the result repeats the known interference warning.
+     */
+    static Result reapplyPresets(Context c) {
+        busy = true;
+        lastProblem = "";
+        try {
+            final Map<String, Integer> saved = appRates(c);
+            if (saved.isEmpty()) return new Result(false, Lang.s("s_preset_none"), false);
+            int ok = 0, rejected = 0, unknown = 0, failed = 0;
+            final StringBuilder bad = new StringBuilder();
+            for (Map.Entry<String, Integer> e : saved.entrySet()) {
+                final String pkg = e.getKey();
+                final int id = e.getValue();
+                final Sent r = callAppRate(c, pkg, id);
+                if (!r.sent) {
+                    ++failed;
+                    bad.append('\n').append(pkg).append(": ").append(r.why);
+                } else if (Boolean.TRUE.equals(r.accepted)) {
+                    ++ok;
+                } else if (Boolean.FALSE.equals(r.accepted)) {
+                    ++rejected;
+                    bad.append('\n').append(pkg).append(": ").append(Lang.s("s_request_rejected"));
+                } else {
+                    ++unknown;
                 }
             }
-            if (checkRoot(false)) {
-                final String[] argv = Vrr.perAppArgv(pkg, rateId);
-                if (argv != null) {
-                    final StringBuilder cmd = new StringBuilder();
-                    for (String a : argv) {
-                        if (cmd.length() > 0) cmd.append(' ');
-                        cmd.append(Vrr.shQuote(a));
-                    }
-                    final R r = su(cmd.toString(), null, 10);
-                    if (r.ok()) return appRateResult(c, pkg, rateId, Vrr.serviceResult(r.out));
-                    why = r.text();
-                }
-            }
-            if (why.trim().isEmpty()) return new Result(false, Lang.s("s_vote_need"), false);
-            return new Result(false, Lang.s("s_app_rate_bad") + why.trim(), false);
+            final Vrr.ActiveMode m = readActiveMode();
+            final StringBuilder msg = new StringBuilder(Lang.f("s_preset_reapplied", saved.size(), ok, rejected, unknown, failed));
+            if (bad.length() > 0) msg.append(bad);
+            msg.append(" · ").append(Lang.s("s_actual_short")).append(": ").append(m.parsed ? m.text() : Lang.s("s_unknown"));
+            if (voteOn(c)) msg.append('\n').append(Lang.s("s_app_vote_blocks"));
+            return new Result(ok + unknown > 0 && rejected == 0 && failed == 0, msg.toString(), false);
         } finally {
             busy = false;
         }
@@ -677,12 +767,18 @@ final class ColorOs {
         }
         final Map<String, Integer> rates = appRates(c);
         if (rates.isEmpty()) {
-            b.append(Lang.ko("- 앱별 주사율 지정(마지막 요청): 없음\n"));
+            b.append(Lang.ko("- 저장한 앱 프리셋(재부팅 시 시스템에서 초기화): 없음\n"));
         } else {
-            b.append(Lang.ko("- 앱별 주사율 지정(마지막 요청, 재부팅 시 시스템에서 초기화): "));
+            b.append(Lang.ko("- 저장한 앱 프리셋(재부팅 시 시스템에서 초기화, 상단 버튼으로 다시 적용): "));
             for (Map.Entry<String, Integer> e : rates.entrySet()) b.append(e.getKey()).append('=').append(Vrr.rateHz(e.getValue())).append("Hz ");
             b.append("\n");
         }
+        final Vrr.Timestats ts = readTimestats();
+        b.append(Lang.ko("- SurfaceFlinger timestats 표시 주사율: "))
+                .append(ts.parsed ? String.format(java.util.Locale.ROOT, "%.2f fps", ts.displayRate) : Lang.ko("확인 불가(timestats 꺼짐 또는 응답 없음)"))
+                .append("\n");
+        b.append(Lang.ko("- 업데이트 확인: ")).append(Update.checked.isEmpty() ? Lang.ko("아직 안 함") : Update.checked)
+                .append(Update.why.isEmpty() ? "" : " (" + Update.why + ")").append("\n");
         b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- TouchIdle 패치 마운트: ")).append(!rooted ? Lang.ko("확인 불가(비루팅)") : mnt ? Lang.ko("적용됨 (bind-mount)") : Lang.ko("미적용")).append("\n");
         if (!mountLine.isEmpty()) b.append(Lang.ko("  mount: ")).append(mountLine).append("\n");
@@ -764,6 +860,7 @@ final class ColorOs {
         cfg.userRefreshRate = intOr(readSetting(c, Vrr.K_USER), 0);
         final int custom = intOr(readSetting(c, Vrr.K_OPLUS), 0);
         cfg.oplusCustomizeScreenRefreshRate = Math.max(0, Math.min(7, custom));
+        cfg.appRates.putAll(appRates(c));
         return cfg;
     }
 
@@ -784,6 +881,18 @@ final class ColorOs {
                 .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
                 .putBoolean("peakOne", cfg.peakOne)
                 .putInt("revoteCooldownSec", cfg.revoteCooldownSec).apply();
+        // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.
+        final SharedPreferences.Editor pe = prefs(c).edit();
+        for (String k : new java.util.ArrayList<>(prefs(c).getAll().keySet()))
+            if (k != null && k.startsWith(PREF_APP_RATE)) pe.remove(k);
+        int presets = 0;
+        for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
+            if (x.getKey() == null || x.getValue() == null) continue;
+            if (!Vrr.validPreset(x.getKey(), x.getValue())) continue;
+            pe.putInt(PREF_APP_RATE + x.getKey(), x.getValue());
+            ++presets;
+        }
+        pe.apply();
         Lang.set(cfg.language);
         final Map<String, String> vals = new LinkedHashMap<>();
         vals.put(Vrr.K_FORCE_PAD, String.valueOf(cfg.forcePadFloorFps));
@@ -793,7 +902,8 @@ final class ColorOs {
         vals.put(Vrr.K_OPLUS, String.valueOf(cfg.oplusCustomizeScreenRefreshRate));
         Link.send();
         final Result r = applySettings(c, vals);
-        return new Result(true, r.ok ? Lang.s("s_backup_ok") : Lang.s("s_backup_ok") + " " + Lang.ko("(주사율 설정은 나중에 적용: ") + r.message + ")", false);
+        final String base = r.ok ? Lang.s("s_backup_ok") : Lang.s("s_backup_ok") + " " + Lang.ko("(주사율 설정은 나중에 적용: ") + r.message + ")";
+        return new Result(true, presets > 0 ? base + " " + Lang.f("s_preset_restored", presets) : base, false);
     }
 
     /** 0..100 download progress guard etc. not here. */

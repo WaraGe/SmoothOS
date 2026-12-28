@@ -220,7 +220,8 @@ final class Ui {
         s.addState(new int[]{android.R.attr.state_checked}, shape(a, on, radius, 0));
         s.addState(new int[]{android.R.attr.state_selected}, shape(a, on, radius, 0));
         s.addState(new int[]{}, shape(a, color, radius, color == FIELD ? LINE : 0));
-        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), s, shape(a, 0xFFFFFFFF, radius, 0));
+        // v0.0.4 audit: a theme-matched monochrome press ripple instead of a fixed white tint (invisible on #FFFFFF).
+        return new RippleDrawable(ColorStateList.valueOf(light ? 0x22000000 : 0x33FFFFFF), s, shape(a, 0xFFFFFFFF, radius, 0));
     }
 
     static Button button(Context a, LinearLayout into, String s, boolean primary) {
@@ -256,7 +257,8 @@ final class Ui {
 
     static void look(Button b, boolean primary) {
         b.setTypeface(primary ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{primary ? 0xFF2A5F59 : 0xFF6C7D79, primary ? ON_ACCENT : TEXT}));
+        // v0.0.4 audit: disabled labels stay in the pure monochrome palette (the old teal-greys were leftovers).
+        b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{light ? 0xFF9A9A9A : 0xFF666666, primary ? ON_ACCENT : TEXT}));
         b.setBackground(press(b.getContext(), primary ? ACCENT : FIELD, FIELD, 10));
     }
 
@@ -502,12 +504,12 @@ final class Ui {
                 final float x = i * (w + gap);
                 if (i % 2 == 0) {
                     p.setStyle(Paint.Style.FILL);
-                    p.setColor(linked ? TEXT : 0xFF5B6B67);
+                    p.setColor(linked ? TEXT : light ? 0xFFC0C0C0 : 0xFF5A5A5A);
                     c.drawRoundRect(x, 0, x + w, h, r, r, p);
                 } else {
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(line);
-                    p.setColor(linked ? ACCENT : 0xFF3A4946);
+                    p.setColor(linked ? ACCENT : light ? 0xFFD0D0D0 : 0xFF3A3A3A);
                     c.drawRoundRect(x + line / 2, line / 2, x + w - line / 2, h - line / 2, r, r, p);
                     final float part = Math.max(0, Math.min(1, fill * 3 - i / 2));  // one after the other
                     if (part > 0) {

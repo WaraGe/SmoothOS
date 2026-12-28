@@ -36,6 +36,8 @@ public final class Recovery extends Activity {
             case RETRY:
                 final TextView status = new TextView(this);
                 status.setText(t("연결하는 중…", "Connecting…"));
+                status.setTextColor(Ui.TEXT);
+                Ui.size(status, 16, 1.25f);
                 status.setGravity(android.view.Gravity.CENTER);
                 setContentView(status);
                 Link.again();

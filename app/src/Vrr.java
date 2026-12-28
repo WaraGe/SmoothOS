@@ -43,6 +43,8 @@ final class Vrr {
     static final int RATE_OFF = 0, RATE_90 = 1, RATE_60 = 2, RATE_120 = 3, RATE_144 = 4, RATE_165 = 7;
     static final String PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+";
     static final int PACKAGE_MAX = 128;
+    /** v0.0.4: how many per-app refresh-rate presets a backup or the local setting may hold. */
+    static final int APP_PRESET_MAX = 128;
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -52,7 +54,7 @@ final class Vrr {
     static final String[] SETTING_KEYS = {K_FORCE_PAD, K_PEAK, K_MIN, K_USER, K_OPLUS};
 
     static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6,
-            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9;
+            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9, OP_TIMESTATS = 10;
 
     /** Whitespace as dumpsys and service output can carry it: ASCII plus Unicode spaces (NBSP, ideographic space). */
     private static final String WS = "[\\s\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
@@ -587,6 +589,14 @@ final class Vrr {
         return id == RATE_OFF || id == RATE_90 || id == RATE_60 || id == RATE_120 || id == RATE_144 || id == RATE_165;
     }
 
+    /**
+     * A saved per-app refresh-rate preset: a valid package name and a real rate (1=90, 2=60, 3=120, 4=144, 7=165).
+     * 0 (release) is never a preset: releasing removes the entry instead.
+     */
+    static boolean validPreset(String pkg, int rateId) {
+        return rateId != RATE_OFF && validRateId(rateId) && validPackage(pkg);
+    }
+
     /** Parses a decimal rateId string; -1 when it is not one of the ColorOS ids. */
     static int parseRateId(String s) {
         if (s == null) return -1;
@@ -651,6 +661,46 @@ final class Vrr {
     static String[] displayDumpArgv() {
         return new String[]{"/system/bin/sh", "-c",
                 "/system/bin/dumpsys display | /system/bin/grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_' || true"};
+    }
+
+    /**
+     * argv for the filtered SurfaceFlinger timestats dump (v0.0.4, from Macyear/oplus_vrr_120hz-lock's
+     * verification steps): `displayRefreshRate = 120 fps` is the rate SurfaceFlinger really presented.
+     * The script is a constant of this app; no user text reaches the shell.
+     */
+    static String[] timestatsArgv() {
+        return new String[]{"/system/bin/sh", "-c",
+                "/system/bin/dumpsys SurfaceFlinger --timestats -dump -clear 2>/dev/null | /system/bin/grep -m 4 -i 'displayRefreshRate' || true"};
+    }
+
+    /** What `dumpsys SurfaceFlinger --timestats -dump -clear` says the display really presented. */
+    static final class Timestats {
+        boolean parsed;
+        float displayRate = -1f;
+        String raw = "";
+    }
+
+    /**
+     * Parses the `displayRefreshRate = 120 fps` line of a timestats dump, keeping only a sane rate
+     * (0 &lt; fps &lt;= 1000). Input is bounded to 64KB and the pattern is linear (no nested quantifiers).
+     */
+    static Timestats parseTimestats(String out) {
+        final Timestats t = new Timestats();
+        if (out == null) return t;
+        final String s = clean(out.length() > 64 * 1024 ? out.substring(0, 64 * 1024) : out);
+        if (s.isEmpty()) return t;
+        t.raw = clip(s, 200);
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "displayRefreshRate" + WS + "*[=:]" + WS + "*(\\d{1,4}(?:\\.\\d{1,4})?)" + WS + "*(?:fps|Hz)?").matcher(s);
+        while (m.find()) {
+            final float hz = parseHz(m.group(1));
+            if (hz > 0f && hz <= 1000f) {
+                t.displayRate = hz;
+                t.parsed = true;
+                break;
+            }
+        }
+        return t;
     }
 
     /** ColorOS's rate ladder as (Hz -> rateId): 165=7, 144=4, 120=3, 90=1 (highest first). 60 is not offered. */
@@ -732,7 +782,7 @@ final class Vrr {
     static ActiveMode parseActiveMode(String out) {
         final ActiveMode m = new ActiveMode();
         if (out == null) return m;
-        final String s = clean(out);
+        final String s = clean(out.length() > 512 * 1024 ? out.substring(0, 512 * 1024) : out);
         if (s.isEmpty()) return m;
         m.raw = clip(s, 200);
         java.util.regex.Matcher x = java.util.regex.Pattern.compile("Mode" + WS + "*ID" + WS + "*:" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
@@ -776,9 +826,14 @@ final class Vrr {
      */
     static Boolean serviceResult(String out) {
         if (out == null) return null;
-        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("Result" + WS + "*:" + WS + "*Parcel" + WS + "*\\((.*?)\\)", java.util.regex.Pattern.DOTALL).matcher(out);
-        if (!m.find()) return null;
-        String body = m.group(1);
+        // v0.0.4 ReDoS audit: the old `Result ... Parcel\((.*?)\)` regex was quadratic when many `Result: Parcel(`
+        // prefixes had no closing parenthesis (each attempt scanned to the end). Find the prefix, then use indexOf.
+        final java.util.regex.Matcher open = java.util.regex.Pattern.compile("Result" + WS + "*:" + WS + "*Parcel" + WS + "*\\(").matcher(out);
+        if (!open.find()) return null;
+        final int from = open.end();
+        final int close = out.indexOf(')', from);
+        if (close < 0) return null;
+        String body = out.substring(from, Math.min(close, from + 8192));
         final int quote = body.indexOf('\'');
         if (quote >= 0) body = body.substring(0, quote);  // the quoted ASCII payload is not one of the parcel words
         final java.util.regex.Matcher h = java.util.regex.Pattern.compile("(?<![0-9a-fA-F])([0-9a-fA-F]{8})(?![0-9a-fA-F])").matcher(body);
@@ -803,6 +858,8 @@ final class Vrr {
         int forcePadFloorFps = 0;
         int peakRefreshRate = 0, minRefreshRate = 0, userRefreshRate = 0;
         int oplusCustomizeScreenRefreshRate = 0;
+        /** Saved per-app refresh-rate presets (package -> rateId), sorted so exports are deterministic. */
+        final java.util.TreeMap<String, Integer> appRates = new java.util.TreeMap<>();
     }
 
     static final class Backup {
@@ -880,9 +937,11 @@ final class Vrr {
             "revoteCooldownSec", "forcePadFloorFps", "peakRefreshRate", "minRefreshRate", "userRefreshRate", "oplusCustomizeScreenRefreshRate"};
     /** Added in 0.0.2: optional, so a backup written by 0.0.1 still restores (as false). */
     private static final String PEAK_ONE = "peakOne";
+    /** Added in 0.0.4: optional per-app presets, so older backups still restore (as an empty list). */
+    private static final String APP_RATES = "appRates";
 
     private static boolean knownField(String k) {
-        if (PEAK_ONE.equals(k)) return true;
+        if (PEAK_ONE.equals(k) || APP_RATES.equals(k)) return true;
         for (String f : FIELDS) if (f.equals(k)) return true;
         return false;
     }
@@ -967,6 +1026,31 @@ final class Vrr {
             c.peakOne = bool(root.obj.get(PEAK_ONE), PEAK_ONE, out);
             if (!out.error.isEmpty()) return out;
         }
+        if (root.obj.containsKey(APP_RATES)) {
+            final Node n = root.obj.get(APP_RATES);
+            if (n.kind != 'o') {
+                out.error = "field:appRates:not_object";
+                return out;
+            }
+            if (n.obj.size() > APP_PRESET_MAX) {
+                out.error = "field:appRates:too_many";
+                return out;
+            }
+            for (Map.Entry<String, Node> e : n.obj.entrySet()) {
+                final String pkg = e.getKey();
+                if (control(pkg) || pkg.length() > PACKAGE_MAX || !validPackage(pkg)) {
+                    out.error = "field:appRates:package";
+                    return out;
+                }
+                final int id = integer(e.getValue(), "appRates", 0, 7, out);
+                if (!out.error.isEmpty()) return out;
+                if (!validPreset(pkg, id)) {
+                    out.error = "field:appRates:rate";
+                    return out;
+                }
+                c.appRates.put(pkg, id);
+            }
+        }
         out.ok = true;
         return out;
     }
@@ -986,22 +1070,32 @@ final class Vrr {
     }
 
     static String exportBackup(Config c) {
-        return "{\n"
-                + "  \"schema\": " + SCHEMA + ",\n"
-                + "  \"app\": \"SmoothOS\",\n"
-                + "  \"package\": " + q(PACKAGE) + ",\n"
-                + "  \"theme\": " + q(c.theme) + ",\n"
-                + "  \"language\": " + q(c.language) + ",\n"
-                + "  \"updatePopup\": " + c.updatePopup + ",\n"
-                + "  \"autoRevote\": " + c.autoRevote + ",\n"
-                + "  \"revoteCooldownSec\": " + c.revoteCooldownSec + ",\n"
-                + "  \"forcePadFloorFps\": " + c.forcePadFloorFps + ",\n"
-                + "  \"peakRefreshRate\": " + c.peakRefreshRate + ",\n"
-                + "  \"minRefreshRate\": " + c.minRefreshRate + ",\n"
-                + "  \"userRefreshRate\": " + c.userRefreshRate + ",\n"
-                + "  \"oplusCustomizeScreenRefreshRate\": " + c.oplusCustomizeScreenRefreshRate + ",\n"
-                + "  \"peakOne\": " + c.peakOne + "\n"
-                + "}";
+        final StringBuilder b = new StringBuilder();
+        b.append("{\n")
+                .append("  \"schema\": ").append(SCHEMA).append(",\n")
+                .append("  \"app\": \"SmoothOS\",\n")
+                .append("  \"package\": ").append(q(PACKAGE)).append(",\n")
+                .append("  \"theme\": ").append(q(c.theme)).append(",\n")
+                .append("  \"language\": ").append(q(c.language)).append(",\n")
+                .append("  \"updatePopup\": ").append(c.updatePopup).append(",\n")
+                .append("  \"autoRevote\": ").append(c.autoRevote).append(",\n")
+                .append("  \"revoteCooldownSec\": ").append(c.revoteCooldownSec).append(",\n")
+                .append("  \"forcePadFloorFps\": ").append(c.forcePadFloorFps).append(",\n")
+                .append("  \"peakRefreshRate\": ").append(c.peakRefreshRate).append(",\n")
+                .append("  \"minRefreshRate\": ").append(c.minRefreshRate).append(",\n")
+                .append("  \"userRefreshRate\": ").append(c.userRefreshRate).append(",\n")
+                .append("  \"oplusCustomizeScreenRefreshRate\": ").append(c.oplusCustomizeScreenRefreshRate).append(",\n")
+                .append("  \"peakOne\": ").append(c.peakOne).append(",\n");
+        b.append("  \"appRates\": {");
+        int n = 0;
+        final java.util.TreeMap<String, Integer> sorted = new java.util.TreeMap<>();
+        if (c.appRates != null) for (java.util.Map.Entry<String, Integer> e : c.appRates.entrySet())
+            if (e.getKey() != null && e.getValue() != null) sorted.put(e.getKey(), e.getValue());
+        for (java.util.Map.Entry<String, Integer> e : sorted.entrySet()) {
+            b.append(n++ == 0 ? "\n" : ",\n").append("    ").append(q(e.getKey())).append(": ").append(e.getValue());
+        }
+        b.append(n == 0 ? "}\n" : "\n  }\n").append("}");
+        return b.toString();
     }
 
     // ------------------------------------------------------------------ automatic re-vote rule
@@ -1050,7 +1144,7 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
         // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
         // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:no|number)?|imei|meid|android[-_ ]?id|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:no|number)?|imei|meid|android[-_ ]?id|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
         t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         t = t.replaceAll("(?<!\\d)\\d{15,17}(?!\\d)", "[number]"); // IMEI-like long digit runs
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
@@ -1102,7 +1196,12 @@ final class Vrr {
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
                 ":: 7) actual active display mode",
-                "adb shell \"cmd display get-active-mode 0\"");
+                "adb shell \"cmd display get-active-mode 0\"",
+                ":: 8) display mode votes (dumpsys display)",
+                "adb shell \"dumpsys display\" | findstr /I \"mActiveModeId mDefaultModeId PRIORITY_\"",
+                ":: 9) SurfaceFlinger timestats (real displayed refresh rate)",
+                "adb shell \"dumpsys SurfaceFlinger --timestats -enable\"",
+                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear\" | findstr /I \"displayRefreshRate\"");
     }
 
     static String powershellText() {
@@ -1129,7 +1228,12 @@ final class Vrr {
                 "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 3'",
                 "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 0'",
                 "# 7) actual active display mode",
-                "adb shell 'cmd display get-active-mode 0'");
+                "adb shell 'cmd display get-active-mode 0'",
+                "# 8) display mode votes (dumpsys display)",
+                "adb shell 'dumpsys display' | Select-String -Pattern 'mActiveModeId','mDefaultModeId','PRIORITY_'",
+                "# 9) SurfaceFlinger timestats (real displayed refresh rate)",
+                "adb shell 'dumpsys SurfaceFlinger --timestats -enable'",
+                "adb shell 'dumpsys SurfaceFlinger --timestats -dump -clear' | Select-String -Pattern 'displayRefreshRate'");
     }
 
     static String shellText() {
@@ -1156,7 +1260,12 @@ final class Vrr {
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
                 "# 7) actual active display mode",
-                "adb shell \"cmd display get-active-mode 0\"");
+                "adb shell \"cmd display get-active-mode 0\"",
+                "# 8) display mode votes (dumpsys display)",
+                "adb shell \"dumpsys display | grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_'\"",
+                "# 9) SurfaceFlinger timestats (real displayed refresh rate)",
+                "adb shell \"dumpsys SurfaceFlinger --timestats -enable\"",
+                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear | grep -m 4 -i displayRefreshRate\"");
     }
 
     private Vrr() {

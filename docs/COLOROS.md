@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.3이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
+이 문서는 SmoothOS v0.0.4가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -88,6 +88,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **`TouchIdle switch` vs `TouchIdleBean.mEnable` (자체 발굴):** `Macyear/oplus_vrr_120hz-lock` FAQ에 따르면 `dumpsys oplus_vrr_service`의 `TouchIdle switch: true`는 기기 능력 표시이고 실제 스위치는 `TouchIdleBean.mEnable`입니다. 앱은 mEnable을 우선 표시하며, 이 구분을 테스트로 고정했습니다.
 - **글꼴 배율·대화상자 감사:** Activity에서 시스템 글꼴 배율을 1.25×로 상한(본문/팝업 1.25×, 버튼/칩/입력 1.2×), 모든 팝업은 순수 `#FFFFFF`/`#000000` 불투명 배경·높이 상한(화면 55%)·스크롤 본문·하단 버튼 고정입니다.
 
+## 앱별 주사율 프리셋 영속 저장 · 원탭 재적용 · timestats (v0.0.4)
+
+- **프리셋 저장:** 앱별 주사율 지정(`service call oplusscreenmode 12 s16 <pkg> i32 <rateId>`)은 시스템 메모리(`mOifaceRequestedRates`)라 재부팅하면 사라집니다. SmoothOS는 마지막으로 시스템이 받아들인(또는 반환값을 읽지 못한) 지정을 `appRate.<pkg>`로 `SharedPreferences`에 저장하고, 백업 JSON의 선택 필드 `appRates`에도 넣습니다(패키지 allowlist, rateId 1=90·2=60·3=120·4=144·7=165만, 해제 0은 저장하지 않음, 최대 128개, 중복 키 거부).
+- **`저장한 앱 프리셋 다시 적용 (N개)`:** 120Hz 페이지 맨 위의 원탭 버튼이 저장된 프리셋을 패키지명 순으로 다시 보냅니다. 앱마다 `service call`의 `Result: Parcel(...)` 반환값을 읽어 **성공(1) · 거부(0) · 확인 불가(null) · 실패(명령 오류)**로 집계하고, 거부·실패한 앱은 패키지명과 사유를 줄별로 표시합니다. 거부된 재적용은 저장된 프리셋을 삭제하지 않습니다.
+- **전역 120Hz 투표와의 배타:** `voteOn`(전역 120Hz 투표)이 켜져 있으면 누르기 전에 확인창을 띄우고 결과에도 `Hz120Switch` 실측에 근거한 경고(`전역 투표가 앱별 지정을 덮을 수 있음`)를 붙입니다. 전역 투표를 자동으로 끄지는 않습니다.
+- **`SurfaceFlinger --timestats` 표시 주사율:** `dumpsys SurfaceFlinger --timestats -dump -clear`의 `displayRefreshRate = 120 fps`가 "패널이 실제로 표시한 fps"라는 점을 검증 절차에 쓰는 `Macyear/oplus_vrr_120hz-lock`과 SurfaceFlinger 통계를 읽는 `TingYuNya/SmoothNya`에서 참고했습니다. SmoothOS는 브로커 op `OP_TIMESTATS`(고정 스크립트 `... | grep -m 4 -i displayRefreshRate`)로 작은 출력만 받아 `Vrr.parseTimestats()`로 0~1000 fps만 파싱하고 진단 요약에 넣습니다. timestats가 꺼져 있으면 "확인 불가(timestats 꺼짐 또는 응답 없음)"으로 정직하게 표시하고, 명령 3탭에는 `--timestats -enable`과 `-dump -clear`를 모두 넣었습니다.
+- **`dumpsys display`·`get-active-mode` 명령 3탭:** 기존 `cmd display get-active-mode 0`(WxH·Mode ID·Hz)와 함께 `dumpsys display`의 `mActiveModeId`/`mDefaultModeId`/`PRIORITY_*` 투표 조회를 Windows CMD(`findstr`)·PowerShell(`Select-String`)·Shell(`grep`)에 추가했습니다.
+- **`adfr_enable`·ADFR 3.0 (문서만 기록):** `Macyear/oplus_vrr_120hz-lock`이 공개한 system_server 로그의 `oplus_vrr_config.json` 키 목록에는 `adfr_enable`이 있고, `TingYuNya/SmoothNya`는 ColorOS 17 LTPO에서 ADFR 3.0 하드웨어 1Hz 정적 강하를 Shizuku/루트로 끄는 선택 기능을 다룹니다. OPD2515에서는 실기기 미검증이고 기존 4키 패치가 `adfr_enable`을 건드리지 않으므로, v0.0.4는 키를 패치하지 않고 이 한계만 기록합니다.
+- **원본 앱 최신 동향:** `qoqoqi/android-frame-interpolation`은 0.25(2026-12-27, `2eb63c9`)가 최신이고 그 뒤 커밋·이슈는 확인되지 않았습니다. 0.25는 업데이트 확인이 응답 없이 멈추면 스스로 한 번 더 확인하고 실패 이유를 화면·진단에 남기게 고쳤고, SmoothOS v0.0.4도 첫 응답 대기를 5초로 맞추고 `Update.why`를 진단에 기록합니다. 0.23.5에서 시험했던 ColorOS 120Hz 요청(`requestRefreshRateWithToken`)은 0.24에서 실험 기능으로 내려갔고, SmoothOS는 짧게 끝나는 `service call`에 토큰이 묶이는 트랜잭션 13을 쓰지 않는 기존 결정을 유지합니다.
+
 ## 다이얼로그/화면에서 확인하는 것
 
 - `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다. (실제 스위치는 `mEnable`, `TouchIdle switch`는 기기 능력 표시)
@@ -104,6 +114,8 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - 앱별 지정·전역 투표는 메모리 상태라 재부팅 시 사라지며, 발열·AOD·TouchIdle이 더 우선할 수 있습니다.
 - 게임 어시스턴트 우회는 공식 문서·실기기 검증이 없는 커뮤니티 제보입니다.
 - v0.0.3의 빠른 설정 타일 표시·동작, 지원 주사율 감지, `dumpsys display` 필터 출력 형식, 전역 투표와 앱별 지정의 배타성, 글꼴 배율 상한·대화상자 렌더링은 OPD2515에서 확인 전입니다.
+- v0.0.4의 앱별 프리셋 원탭 재적용과 앱별 성공/거부 요약, `dumpsys SurfaceFlinger --timestats`의 `displayRefreshRate` 출력 형식·`-enable` 동작, 업데이트 리다이렉트 allowlist 동작은 OPD2515에서 확인 전입니다.
+- `oplus_vrr_config.json`의 `adfr_enable`은 패치하지 않으며, ADFR 3.0 정적 1Hz 강하는 OPD2515에서 확인하지 않았습니다.
 
 ## 참고 자료
 
@@ -112,5 +124,6 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) — `oplusscreenmode` 4/12, rateId 표, `cmd display get-active-mode 0`, 투표 우선순위
 - [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) — 빌드별 `IOplusScreenMode` 트랜잭션 표(`tool/tx-tables.md`), 트랜잭션 13/25/17/18, `requestRefreshRateWithToken`, OnePlus 16 `rateId 8 = 185Hz`
 - [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) — `peak_refresh_rate`/`min_refresh_rate=1` 최고 주사율 특수값, `Display.getSupportedModes()` 지원 모드 선택, 타일, 전역 잠금과 앱별 고정의 상호 배타
-- [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고
-- [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25
+- [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고, SurfaceFlinger 기반 주사율 감시, ColorOS 16+ `peak_refresh_rate=1` 전략, ADFR 3.0 하드웨어 1Hz 강하 문서
+- [FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) — ColorOS 17 `oplusscreenmode` 무토큰 지속 투표·앱별 지정(同首页/自动/60/90/120/144Hz)·"방지 정지 강하" 설명 참고(코드 미사용)
+- [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (0.25 업데이트 확인 5초 재시도·실패 이유 기록 · 0.23.5 ColorOS 120Hz 요청 실험 기능이 0.24에서 내려간 경위)

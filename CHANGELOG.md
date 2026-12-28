@@ -1,5 +1,46 @@
 # 변경 내역
 
+## 0.0.4 (2026-12-28)
+
+`v0.0.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 4). **앱별 주사율 프리셋 저장과 120Hz 페이지 상단 원탭 재적용**, SurfaceFlinger timestats 표시 주사율 진단, 해외 자료 반영, ReDoS 전수 점검·업데이트 안전성·UI 감사를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**
+
+### 새 기능
+
+- **앱별 주사율 프리셋 영속 저장 & 원탭 재적용 (v0.0.4):**
+  - ColorOS 17의 `oplusscreenmode` 앱별 지정(`pkg -> rateId`)은 메모리 상태라 재부팅 시 초기화됩니다. SmoothOS는 앱별 지정을 로컬 설정(`appRate.<pkg>`)과 백업 JSON에 저장해 두고, 120Hz 페이지 맨 위의 **`저장한 앱 프리셋 다시 적용 (N개)`** 버튼으로 한 번에 다시 보냅니다.
+  - 재적용 결과는 각 앱의 `service call` 반환값(`Parcel`)을 세어 **성공 · 거부 · 확인 불가 · 실패**로 정직하게 요약하고, 거부·실패한 앱은 패키지명과 이유를 줄별로 보여 줍니다. 거부된 재적용은 저장된 프리셋을 지우지 않습니다. 마지막에는 `cmd display get-active-mode 0`의 실제 활성 모드를 붙입니다.
+  - 전역 120Hz 투표(`voteOn`)가 켜져 있으면 **누르기 전에 확인창**을 띄우고(전역 투표가 앱별 지정을 덮을 수 있음, `Hz120Switch` 실측), 결과 요약에도 같은 경고(`s_app_vote_blocks`)를 붙입니다. 버튼 아래 안내 줄도 상태에 따라 `저장된 앱 프리셋 N개` / 전역 투표 경고 / 빈 상태를 보여 줍니다.
+  - 앱 목록은 패키지명 순(TreeMap)으로 정렬해 결정적으로 보내고 표시합니다.
+- **백업 JSON `appRates` — 하위 호환 선택 필드:** 패키지 allowlist(`Vrr.validPackage`), rateId allowlist(1=90 · 2=60 · 3=120 · 4=144 · 7=165만, 해제 0 금지), 최대 128개(`APP_PRESET_MAX`), 중복 패키지 키 거부, 정수·범위·제어문자 검사를 모두 통과해야 복원합니다. 이 필드가 없는 v0.0.3 이하 백업은 빈 목록으로 그대로 복원됩니다. 복원 시 `appRate.*` 프리셋을 교체 저장하고 "앱 프리셋 N개를 저장했습니다. 상단 버튼으로 다시 적용하세요"를 알립니다.
+- **표시 주사율 검증·진단 (해외 자료 반영):**
+  - `dumpsys SurfaceFlinger --timestats -dump -clear`의 `displayRefreshRate = 120 fps`(SurfaceFlinger가 실제로 표시한 주사율)를 `Vrr.parseTimestats()`로 파싱해 진단 요약에 추가했습니다(64KB 상한, 0~1000 fps만 허용, 앞의 불량 값은 건너뜀). 브로커 새 op `OP_TIMESTATS(10)`와 su 경로를 씁니다.
+  - **명령 3탭 보강:** Windows CMD·PowerShell·Shell 모두에 ⑧ `dumpsys display`의 `mActiveModeId`/`mDefaultModeId`/`PRIORITY_*` 조회와 ⑨ SurfaceFlinger timestats 활성화·`displayRefreshRate` 조회를 추가했습니다(기존 ⑦ `cmd display get-active-mode 0` 유지).
+  - 출처: `Macyear/oplus_vrr_120hz-lock`의 검증 절차(`dumpsys SurfaceFlinger --timestats -enable` → `-dump -clear` → `displayRefreshRate`), `TingYuNya/SmoothNya`의 SurfaceFlinger 기반 주사율 감시.
+- **업데이트 확인 — 원본 v0.25 방식 반영:** 첫 응답 대기를 5초로 맞추고(응답이 없으면 1초 뒤 한 번 더), 실패 이유(`Update.why`)를 진단 요약에 남깁니다. `qoqoqi/android-frame-interpolation` v0.25의 "5초 안에 응답이 없으면 스스로 한 번 더 확인하고, 그래도 안 되면 이유를 화면과 진단 기록에 남깁니다"를 참고했습니다.
+
+### 보안·파서·UI/UX 심층 감사
+
+- **ReDoS 전수 점검:** `Vrr.mask`·`parseDumpsys`·`parseDisplayDumpsys`·`parseActiveMode`·`serviceResult`·`patch`/`parseBackup`·`validPackage`·`cmdSafe`·`looksLikeInjection`, `News.read`/`tagVersion`/`newer`, `Lang.s`/`f`/`t`에 100~200KB 적대 입력 42종을 넣어 `VrrTest.redos()` 회귀 테스트로 고정했습니다(각 2초 미만, 전체 10초 미만; 실측 최대 70ms). `Policy`·`Session` 정규식도 별도로 확인했습니다.
+  - **발견·수정 ①:** `Vrr.mask`의 따옴표 비밀값 정규식 `"(?:[^"\\]|\\.)*"`이 닫히지 않은 `password="...`(200KB)에서 **StackOverflowError**(문자별 재귀 + 이차 백트래킹) → `"[^"\\]*+(?:\\.[^"\\]*+){0,64}"`(possessive·비롤백)로 선형화. 이스케이프된 따옴표(`password="abc\"def"`)도 계속 가립니다.
+  - **발견·수정 ②:** `Vrr.serviceResult`가 `Result: Parcel(` 접두가 수만 번 반복되고 `)`가 없는 입력에서 `(.*?)` 지연 매칭으로 이차 시간 → `indexOf(')')` 기반 선형 파싱으로 교체하고 본문을 8KB로 제한합니다.
+  - `parseActiveMode` 입력을 512KB로 제한하고, `News.read` 입력을 1MB로 제한합니다.
+- **인앱 업데이트 안전성:**
+  - `HttpURLConnection.setInstanceFollowRedirects(true)`가 GitHub 밖 https 호스트로 자동 리다이렉트할 수 있던 문제를 막아 **자동 리다이렉트를 끄고** `follow()`가 최대 4회까지 각 홉을 `downloadUrl()` allowlist(github.com / *.github.com / githubusercontent.com / *.githubusercontent.com, https)로 검사합니다. `fetch`·`fetchSha`·`download` 모두 이 경로를 씁니다.
+  - 다운로드 시작 시 `cleanup()`이 같은 버전의 `.apk`·`.prev`·`.part`·`.part.dl`만 남기고 `.part`/`.dl` 임시 파일과 다른 버전의 `.prev`/`.apk`를 정리합니다(심볼릭 링크 탈출 방지).
+  - `Update.Result` 수신기가 `Link.prefs`가 아닌 자체 `SharedPreferences`를 쓰고, `EXTRA_INTENT`/시작 예외를 null-safe로 처리합니다. 손상된 `EXTRA_INTENT`로 크래시하지 않습니다.
+- **다이얼로그·라이트/다크·6개 언어 감사:**
+  - 비활성 버튼 라벨에 남아 있던 청록 회색(`0xFF2A5F59`/`0xFF6C7D79`)을 단색 팔레트(라이트 `#9A9A9A` / 다크 `#666666`)로, `Ui.Frames`의 청록 회색을 단색 회색으로 정리했습니다.
+  - 누름 리플이 고정 흰색이라 라이트 `#FFFFFF`에서 안 보이던 것을 테마별(라이트 검정 13% / 다크 흰색 20%)로 바꿨습니다.
+  - `Ui.dialog`·`Ui.fold`·`SmoothOsTileService`·`attachBaseContext`(1.25× 상한, 본문/팝업 1.25×, 버튼/칩/입력 1.2×)와 버튼 줄바꿈을 다시 점검했습니다. 모든 배경은 순수 `#FFFFFF`/`#000000`을 유지합니다.
+- **6개 언어·문서:** 새 문자열 7개(`s_preset_reapply`, `s_preset_empty`, `s_preset_saved`, `s_preset_vote_q`, `s_preset_none`, `s_preset_reapplied`, `s_preset_restored`)와 `s_app_assigned` 문구 변경, `s_credit_text` v0.0.4를 6개 언어로 반영했습니다. README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md`·`CHANGELOG.md`를 갱신했습니다.
+- **테스트:** `VrrTest` 2,128검사(기존 1,883 + 245), `tools/test.sh` versionCode 4 검사, `VrrTest` 컴파일에 `News.java` 추가. 전체 `bash tools/test.sh`와 `app/build.py` 통과.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 프리셋 원탭 재적용과 앱별 성공/거부 요약, `dumpsys SurfaceFlinger --timestats`의 `displayRefreshRate` 출력 형식, 업데이트 리다이렉트 allowlist 동작, 42종 ReDoS 회귀 테스트는 기기에서 확인이 필요합니다.
+- `SurfaceFlinger --timestats`는 timestats가 꺼져 있으면 값이 없을 수 있어 진단에 "확인 불가(timestats 꺼짐 또는 응답 없음)"으로 표시됩니다. 명령 3탭에는 활성화(`--timestats -enable`) 명령을 함께 넣었습니다.
+- 해외 자료에서 `oplus_vrr_config.json`의 `adfr_enable` 키와 ColorOS 17 ADFR 3.0 하드웨어 1Hz 강하(`SmoothNya`)가 언급되지만, OPD2515는 실기기 미검증이고 ADFR 해제에는 Shizuku/루트가 필요해 이번 버전에서는 **문서로만 기록**하고 패치하지 않았습니다(기존 4키 패치는 `adfr_enable`을 건드리지 않음).
+
 ## 0.0.3 (2026-12-28)
 
 `v0.0.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 3). 상단 **빠른 설정 타일**, 기기 **지원 주사율 자동 감지**, `dumpsys display` 진단, 글꼴 배율·대화상자·보안/파서 심층 감사를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**

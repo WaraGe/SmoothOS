@@ -36,7 +36,7 @@ final class News {
 
     /** `kind` is of the app, `edition` of its engines: a test build beside the app runs those of the ordinary one. Null for what is not the list. */
     static News read(String text, String kind, String edition, int api) {
-        if (text == null) return null;
+        if (text == null || text.length() > 1024 * 1024) return null;
         final String[] lines = text.split("\r?\n");
         if (!lines[0].equals(HEAD)) return null;
         String app = "";

@@ -7,8 +7,8 @@
 **SmoothOS** 是在 Android 螢幕兩張畫面之間插入新畫面的應用程式。它以開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（引擎 2）** 為基礎修改，針對 OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）**：ColorOS 17 的 **TouchIdle (OTI)** 政策會在最後一次觸控 2.5~3.5 秒後讓面板維持 120Hz、但繪製 (SW) 掉到 60Hz；SmoothOS 以**免 root（原廠）與臨時 root（su）兩種模式**盡量解決。
 
 - 應用程式：**SmoothOS** · 套件：**`dev.warage.smoothos`** · 儲存庫：[WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 目前版本 **0.0.3**（versionCode 3），內建引擎 **2**。
-- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.3.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
+- 目前版本 **0.0.4**（versionCode 4），內建引擎 **2**。
+- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.4.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **尚未在實機驗證。** OPD2515 原廠與臨時 root 都還沒有實機測試，只通過程式碼與 JVM 單元測試。TouchIdle 解鎖、120Hz 投票、刷新率設定、自動重投與遊戲助手繞道都必須在裝置上確認。應用程式內也會顯示同樣的限制。
@@ -49,6 +49,8 @@
 - **快捷設定磁貼（v0.0.3）：** 將應用程式的 `SmoothOsTileService` 加入快捷設定後，可在通知欄一鍵開啟/關閉 120Hz 投票。標籤誠實顯示 `SmoothOS 已投 120Hz` / `SmoothOS 預設` / `SmoothOS 需要輔助程式`，副標題為 `投票 ≠ 實際鎖定 120Hz`。沒有補幀助手或臨時 root 時不會當機，而是開啟應用程式引導連線。
 - **自動偵測支援刷新率（v0.0.3）：** 讀取 `Display.getSupportedModes()`（如 `60 / 90 / 120 Hz`）並反映到 120Hz 頁面與依應用程式晶片。OPD2515（最高 120Hz）上只有 `120Hz / 90Hz / 預設` 可用，`165Hz / 144Hz（可能不支援）` 晶片會灰顯停用。
 - **`dumpsys display` 診斷（v0.0.3）：** 安全解析 `mActiveModeId` 與 `PRIORITY_*` 投票行並加入診斷摘要。全域 120Hz 投票開啟時會提示依應用程式設定可能被覆蓋（Hz120Switch 實測）。
+- **依應用程式刷新率預設儲存與一鍵重新套用（v0.0.4）：** 依應用程式刷新率（`pkg -> rateId`）會儲存在本機設定與備份 JSON。ColorOS 只把依應用程式請求放在記憶體中，重開機後清除，因此 120Hz 頁頂端的 **`重新套用已儲存的應用預設（N 個）`** 按鈕可一鍵全部重送。結果會依每個應用程式的 `Parcel` 回傳值誠實統計（成功 · 拒絕 · 無法確認 · 失敗）；全域 120Hz 投票開啟時會先確認並在結果中重複警告（可能覆蓋依應用程式設定）。被拒絕的重新套用不會刪除已儲存預設。
+- **實際顯示刷新率驗證與診斷（v0.0.4）：** 診斷摘要新增 `dumpsys SurfaceFlinger --timestats -dump -clear` 的 `displayRefreshRate`（實際顯示 fps），三個命令頁新增 `dumpsys display` 投票查詢與 SurfaceFlinger timestats 命令。更新檢查在 5 秒無回應時再試一次，並把失敗原因記入診斷（與上游 v0.25 相同）。
 - **最高刷新率特殊值 1 策略（v0.0.2，預設關閉）：** 使用 `peak_refresh_rate=1`、`min_refresh_rate=1`（部分 ColorOS 16/17 機型視其為最高刷新率特殊值，Kangmori/Hz120Switch）。開啟前備份原值，開啟後讀取實際啟用模式，關閉時只還原這兩個原值。應用程式會註明 ColorOS 17 的 `SettingsObserver` 可能將其改回 `120.00001`/`0`。
 - **自動重投：** 螢幕開啟且正在補幀時，目前刷新率低於面板最大值 75% 會在冷卻後重投。冷卻 10/20/60/120 秒；電量低於 15%（充電除外）或 10 分鐘內超過 8 次即停止。偵測與投票在 `Broker`（adb shell 權限）中執行，應用程式在背景也有效。
 - **刷新率設定：**
@@ -70,6 +72,8 @@
 - **設定備份/還原 JSON：** 主題、語言、更新彈窗、自動重投、冷卻、刷新率設定值。嚴格驗證 schema、應用程式/套件、欄位型別與範圍、控制字元、未知欄位、重複鍵與長度（64KB），任何錯誤整份拒絕。
 - **v0.0.2 安全、解析與 UX 稽核修正：** 診斷遮蓋新增 PEM 私鑰、lowerCamelCase/`snake_case` 金鑰、Bearer/Basic、Cookie/Set-Cookie、引號內的秘密值；備份 JSON 拒絕負數、溢位、C0/C1 控制字元與代理字元並在匯出時轉義；更新標籤拒絕 `v`、`vv`、非字串、`1e999` 與超長數字，版本比較不會溢位，只允許 GitHub https 位址；360dp 窄螢幕按鈕改為縱向排列以免被截斷。
 - **v0.0.3 安全、解析與 UX 稽核：** 系統字型縮放上限（正文/對話方塊 1.25×，按鈕/晶片/輸入 1.2×），所有對話方塊改為純 `#FFFFFF`/`#000000` 不透明背景、限高、可捲動正文、底部按鈕固定。遮蓋範圍擴大（`X-API-Key`、`MY_SECRET_KEY`、`Authorization` 標頭、JWT、`github_pat_` 等），dumpsys 解析器加強 Unicode 空白/部分比對/代理字元處理，修正 `parseActiveMode`/`serviceResult`/`parseDisplayDumpsys`/`News` 邊界值，備份 JSON 轉義 U+2028/U+2029。
+- **v0.0.4 安全、解析與 UI/UX 稽核：** **ReDoS 全面檢查** — 以 42 種 100~200KB 敵意輸入固定回歸測試，確認 `Vrr.mask`、`parseDumpsys`、`parseDisplayDumpsys`、`parseActiveMode`、`serviceResult`、`patch`/`parseBackup`、`News`、`Lang` 皆為線性時間（各 2 秒內、總計 10 秒內）。稽核中發現並修正 **2 個真實缺陷**：① `Vrr.mask` 的引號秘密值正則在未閉合的 `password="...` 上堆疊溢位 → 改為佔有式/非回溯寫法；② `Vrr.serviceResult` 在大量 `Result: Parcel(` 前綴時呈二次時間 → 改為 `indexOf` 線性解析。**更新安全：** 關閉 HttpURLConnection 自動重新導向，所有重新導向皆依 GitHub 主機 allowlist（`downloadUrl`，最多 4 跳）檢查；清理 `.part`/`.dl`/舊版本 `.prev`/`.apk` 殘留；接收器對偏好設定與 `EXTRA_INTENT` 做空值防護。**UI：** 清理停用按鈕標籤與 `Ui.Frames` 中殘留的青灰，按壓漣漪跟隨主題（#FFFFFF 上為黑色），並複查 `Ui.dialog`/`Ui.fold`/`SmoothOsTileService`/`attachBaseContext` 的 1.25×/1.2× 上限與按鈕換行。
+- **備份 JSON v0.0.4：** 新增可選欄位 `appRates`（套件 allowlist、僅 rateId 1/2/3/4/7、禁止解除 0、最多 128 個、拒絕重複鍵、排序後的決定性輸出）。沒有此欄位的舊備份仍以空清單正常還原。
 - **三種命令頁：** Windows CMD（`findstr`，引號安全）、PowerShell、Shell，一鍵複製。
 - **出處與授權：** 應用程式內可讀 GPL-3.0、署名例外與第三方軟體全文。
 - **圖示：** 純黑底 + 三層補幀動態符號（adaptive `#000000` + foreground + legacy/round mipmap）。
@@ -78,13 +82,14 @@
 
 ## 安裝與使用
 
-1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.0.3.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.0.4.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
 2. 要使用補幀，在應用程式的**連接**頁面於本機註冊（Wi-Fi + 無線偵錯）或用同一裝置的 adb 連線，方式同原版 v0.25。
 3. 在 **120Hz** 頁面：
    - 查看模式徽章（臨時 root / 免 root）、TouchIdle、掛載狀態與目前刷新率。
    - 臨時 root 時開啟 **關閉 TouchIdle — 臨時 root(su)**，先看鍵檢查，再按套用/還原。
    - 免 root 時在**刷新率防護**中使用 120Hz 投票、自動重投與設定值。
    - 免 root 時，在「依應用程式指定刷新率（免 root）」摺疊中為已選遊戲或輸入的套件名稱指定 120Hz/144Hz/90Hz/預設（解除），並在上方「實際啟用模式」確認實際效果。
+   - 按 120Hz 頁最上方的 **重新套用已儲存的應用預設（N 個）** 按鈕，可在重開機後一鍵重送所有已儲存的依應用程式刷新率。
    - 下方摺疊包含遊戲助手說明、診斷、三種命令、備份/還原、主題/語言/更新、出處。
 
 ---
@@ -110,6 +115,7 @@ bash tools/test.sh
 - **尚未實機驗證：** TouchIdle 解鎖、軟重啟後保持、`service call oplusscreenmode` 的 shell 權限、`settings put` 生效、自動重投效果、遊戲助手繞道均未在 OPD2515 實測。
 - **v0.0.2 未驗證：** 依應用程式刷新率（交易 12）的 shell 權限與實際效果、`cmd display get-active-mode 0` 的 shell 輸出、`peak/min_refresh_rate=1` 策略的效果、`service call` 回傳值的解讀均未在 OPD2515 上確認。
 - **v0.0.3 未驗證：** 快捷設定磁貼行為與標籤、支援刷新率偵測、`dumpsys display` 過濾輸出、全域投票與依應用程式設定的互斥、字型縮放上限與新對話方塊渲染均未在 OPD2515 上確認。磁貼只記住本應用程式上次傳送的投票（自動重投與重開機後狀態不顯示）。
+- **v0.0.4 未驗證：** 預設一鍵重新套用與逐應用程式成功/拒絕摘要、`dumpsys SurfaceFlinger --timestats` 的 `displayRefreshRate` 輸出格式、更新重新導向 allowlist、42 項 ReDoS 回歸測試均未在 OPD2515 實機確認。
 - **免 root：** 無法關閉 TouchIdle JSON 本身；`force_pad_floor_fps` 最多把閒置下限提到 60Hz；ColorOS 17 可能覆寫 `peak_refresh_rate` / `min_refresh_rate`。
 - **臨時 root：** 完整重開機會解除 bind-mount 回到原廠；軟重啟期間螢幕可能黑 10~20 秒；缺少任一鍵會拒絕套用。
 - **更新：** 未認證呼叫 GitHub API 在限流時可能回傳 403（應用程式會說明並重試）。
@@ -121,11 +127,13 @@ bash tools/test.sh
 
 - **原版：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（引擎 2）。
 - **授權：** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **署名例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）；第三方軟體見 [THIRD_PARTY.md](THIRD_PARTY.md)。無任何擔保。
-- **SmoothOS 修改：** 套件名稱 `local.fg.control` → `dev.warage.smoothos`；應用程式名 SmoothOS；0.0.3（versionCode 3）；新啟動圖示；ColorOS 17 TouchIdle 解鎖（鍵檢查、非破壞副本修補、`nsenter -t 1 -m mount --bind`、軟重啟、一鍵 `umount` 還原、診斷）；免 root 刷新率防護（120Hz 投票、帶冷卻/電量/次數的自動重投、五項設定讀寫還原、遊戲助手說明）；六語介面；純黑白主題；摺疊設定；WaraGe/SmoothOS 自動更新；診斷遮蓋；設定備份/還原 JSON；CMD/PowerShell/Shell 命令助手。
+- **SmoothOS 修改：** 套件名稱 `local.fg.control` → `dev.warage.smoothos`；應用程式名 SmoothOS；0.0.4（versionCode 4）；新啟動圖示；ColorOS 17 TouchIdle 解鎖（鍵檢查、非破壞副本修補、`nsenter -t 1 -m mount --bind`、軟重啟、一鍵 `umount` 還原、診斷）；免 root 刷新率防護（120Hz 投票、帶冷卻/電量/次數的自動重投、五項設定讀寫還原、遊戲助手說明）；六語介面；純黑白主題；摺疊設定；WaraGe/SmoothOS 自動更新；診斷遮蓋；設定備份/還原 JSON；CMD/PowerShell/Shell 命令助手。
   - v0.0.2：免 root 依應用程式刷新率（`oplusscreenmode` 12）、實際啟用模式驗證（`cmd display get-active-mode 0`）、`service call` 回傳值解讀、最高刷新率特殊值 1 策略、360dp 按鈕縱向排列、遮蓋/備份 JSON/更新標籤稽核修正。
   - v0.0.3：快捷設定 120Hz 投票磁貼（`SmoothOsTileService`）、自動偵測支援刷新率並停用不支援的晶片、`dumpsys display` 診斷、字型縮放上限與純色對話方塊稽核、遮蓋與解析強化。
+  - v0.0.4：依應用程式刷新率預設持久儲存與 120Hz 頁頂端一鍵重新套用（逐應用程式成功/拒絕摘要、全域投票警告），備份 JSON 新增可選 `appRates` 欄位（最多 128 個驗證），SurfaceFlinger timestats 實際顯示刷新率診斷與三個命令頁補強，更新檢查 5 秒重試·失敗原因診斷·重新導向 allowlist·暫存檔清理，ReDoS 線性化（引號秘密值正則、serviceResult）與回歸測試，純黑白調色盤整理。
 - **外部參考：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。其程式碼未進入著色器或引擎。
 - **更多參考（v0.0.2）：** [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)（各版本 `IOplusScreenMode` 交易表、`requestRefreshRateWithToken`、`setAppOverrideRefreshRate` 權限）、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)（`peak_refresh_rate`/`min_refresh_rate=1` 最高刷新率特殊值與依應用程式指定）。其中沒有它們的程式碼。 · [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)
+- **更多參考（v0.0.4）：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) 的 `dumpsys SurfaceFlinger --timestats` 驗證步驟（`displayRefreshRate`）、[TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) 的 SurfaceFlinger 刷新率監測、[FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) 關於 ColorOS 17 `oplusscreenmode` 無權杖投票與依應用程式設定的說明、上游 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（更新檢查 5 秒重試與失敗原因記錄）。僅參考原理，未複製程式碼。
 - **原始碼：** [github.com/WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS) · 原版 [github.com/qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)
 
 Android、OPPO、OPPO Pad Mini、ColorOS 等名稱是各自所有者的商標，本專案與其無關。

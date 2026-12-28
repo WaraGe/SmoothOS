@@ -282,6 +282,18 @@ public class VrrTest {
         yes(ps.contains("service call oplusscreenmode 4 i32 1 i32 3"), "PowerShell vote");
         yes(sh.contains("adb shell \"dumpsys oplus_vrr_service | grep"), "shell present");
         yes(cmd.contains("\r\n") && !ps.contains("\r\n"), "CMD uses CRLF, PS does not");
+        // v0.0.4: dumpsys display and SurfaceFlinger timestats in all three command tabs
+        yes(cmd.contains("dumpsys display\" | findstr /I \"mActiveModeId mDefaultModeId PRIORITY_\""), "CMD dumpsys display");
+        yes(cmd.contains("SurfaceFlinger --timestats -enable") && cmd.contains("findstr /I \"displayRefreshRate\""), "CMD timestats");
+        yes(ps.contains("'dumpsys display' | Select-String -Pattern 'mActiveModeId','mDefaultModeId','PRIORITY_'"), "PS dumpsys display");
+        yes(ps.contains("SurfaceFlinger --timestats -dump -clear") && ps.contains("Select-String -Pattern 'displayRefreshRate'"), "PS timestats");
+        yes(sh.contains("dumpsys display | grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_'"), "shell dumpsys display");
+        yes(sh.contains("SurfaceFlinger --timestats -dump -clear | grep -m 4 -i displayRefreshRate"), "shell timestats");
+        is(Vrr.OP_TIMESTATS, 10);
+        final String[] tsArgv = Vrr.timestatsArgv();
+        is(tsArgv[0], "/system/bin/sh");
+        is(tsArgv[1], "-c");
+        yes(tsArgv[2].contains("SurfaceFlinger --timestats -dump -clear") && tsArgv[2].contains("displayRefreshRate"), "timestats argv");
     }
 
     private static void backup() {
@@ -398,6 +410,72 @@ public class VrrTest {
         no(Vrr.parseBackup(json.replace("\"schema\": 1", "\"schema\": 1\u2003")).ok, "ideographic space refused");
         // a lone surrogate in a numeric field name is rejected cleanly
         no(Vrr.parseBackup(json.replace("\"peakRefreshRate\"", "\"peakRefresh\ud800Rate\"")).ok, "surrogate field name refused");
+
+        // v0.0.4: optional appRates presets (backward compatible: an older backup without it restores with none)
+        final String oldNoPresets = json.replace(",\n  \"appRates\": {}", "");
+        no(oldNoPresets.equals(json), "base backup really carries empty appRates");
+        final Vrr.Backup op = Vrr.parseBackup(oldNoPresets);
+        yes(op.ok, "backup without appRates still ok: " + op.error);
+        is(op.config.appRates.size(), 0);
+
+        final Vrr.Config pc = new Vrr.Config();
+        pc.appRates.put("com.oplus.games", Vrr.RATE_90);
+        pc.appRates.put("com.example.game", Vrr.RATE_120);
+        final String pj = Vrr.exportBackup(pc);
+        final Vrr.Backup pb = Vrr.parseBackup(pj);
+        yes(pb.ok, "preset roundtrip ok: " + pb.error);
+        is(pb.config.appRates.size(), 2);
+        is(pb.config.appRates.get("com.example.game"), Vrr.RATE_120);
+        is(pb.config.appRates.get("com.oplus.games"), Vrr.RATE_90);
+        is(Vrr.exportBackup(pb.config), pj);
+        // deterministic order: com.example.game sorts before com.oplus.games
+        yes(pj.indexOf("com.example.game") < pj.indexOf("com.oplus.games"), "presets sorted in export");
+
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": []")).ok, "appRates array refused");
+        is(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": []")).error, "field:appRates:not_object");
+        final String okPkg = json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": 3}");
+        yes(Vrr.parseBackup(okPkg).ok, "one preset accepted: " + Vrr.parseBackup(okPkg).error);
+        is(Vrr.parseBackup(okPkg).config.appRates.get("com.example.game"), 3);
+        // package allowlist in presets
+        for (String badPkg : new String[]{"com..x", "com.x;reboot", "com.x y", "1com.x", "com", "한글.패키지", "com.x\u0007"}) {
+            final String bad = json.replace("\"appRates\": {}", "\"appRates\": {\"" + badPkg.replace("\u0007", "\\u0007") + "\": 3}");
+            final Vrr.Backup bb = Vrr.parseBackup(bad);
+            no(bb.ok, "bad preset package refused: " + badPkg);
+            is(bb.error, "field:appRates:package");
+        }
+        final StringBuilder longPkg = new StringBuilder("com.a");
+        while (longPkg.length() < 129) longPkg.append('b');
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"" + longPkg + "\": 3}")).ok, "overlong preset package refused");
+        // rateId allowlist in presets: 0 (release) and unknown ids are not presets
+        final Vrr.Backup r0 = Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": 0}"));
+        no(r0.ok, "preset rate 0 refused");
+        is(r0.error, "field:appRates:rate");
+        for (int badRate : new int[]{5, 6, 8, 9, 99})
+            no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": " + badRate + "}")).ok, "preset rate " + badRate + " refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": \"3\"}")).ok, "preset rate as string refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": 3.5}")).ok, "preset rate float refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": -3}")).ok, "preset rate negative refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.example.game\": 3, \"com.example.game\": 4}")).ok, "duplicate preset refused");
+        // 128 presets are accepted; 129 are refused
+        final StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 128; ++i) {
+            if (i > 0) many.append(", ");
+            many.append("\"com.test.app").append(i).append("\": ").append(i % 2 == 0 ? 3 : 1);
+        }
+        final String maxJson = json.replace("\"appRates\": {}", "\"appRates\": {" + many + "}");
+        final Vrr.Backup mb = Vrr.parseBackup(maxJson);
+        yes(mb.ok, "128 presets accepted: " + mb.error);
+        is(mb.config.appRates.size(), 128);
+        final Vrr.Backup mb2 = Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {" + many + ", \"com.test.extra\": 3}"));
+        no(mb2.ok, "129 presets refused");
+        is(mb2.error, "field:appRates:too_many");
+        // exported presets with all six rate ids roundtrip
+        final Vrr.Config allRates = new Vrr.Config();
+        int n = 0;
+        for (int id : new int[]{Vrr.RATE_90, Vrr.RATE_60, Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_165}) allRates.appRates.put("com.test.r" + (++n), id);
+        final Vrr.Backup ar = Vrr.parseBackup(Vrr.exportBackup(allRates));
+        yes(ar.ok, "all rate ids roundtrip: " + ar.error);
+        is(ar.config.appRates.size(), 5);
     }
 
     private static void revote() {
@@ -678,20 +756,149 @@ public class VrrTest {
         yes(Lang.f("s_revote_stats", 3, "now").contains("3") && Lang.f("s_revote_stats", 3, "now").contains("now"), "f two args");
         yes(Lang.f("s_app_applied", 2, "120Hz").contains("2") && Lang.f("s_app_applied", 2, "120Hz").contains("120Hz"), "f per-app summary");
         yes(Lang.f("s_app_assigned", "120Hz").contains("120Hz"), "f assigned");
-        // v0.0.3 credit text names the right version in all six languages
+        // v0.0.4 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.0.3"), "credit version 0.0.3 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.4"), "credit version 0.0.4 in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.2"), "old credit version 0.0.2 gone in " + code);
             for (String key : new String[]{"s_tile_voted", "s_tile_default", "s_tile_need", "s_tile_working", "s_tile_caveat",
-                    "s_modes_supported", "s_modes_unknown", "s_app_modes", "s_unsupported_chip", "s_app_rate_165", "s_app_vote_blocks"}) {
-                yes(Lang.s(key) != null && !Lang.s(key).trim().isEmpty() && !Lang.s(key).equals(key), "v0.0.3 key " + key + " in " + code);
+                    "s_modes_supported", "s_modes_unknown", "s_app_modes", "s_unsupported_chip", "s_app_rate_165", "s_app_vote_blocks",
+                    "s_preset_reapply", "s_preset_empty", "s_preset_saved", "s_preset_vote_q", "s_preset_none", "s_preset_reapplied", "s_preset_restored"}) {
+                yes(Lang.s(key) != null && !Lang.s(key).trim().isEmpty() && !Lang.s(key).equals(key), "v0.0.4 key " + key + " in " + code);
             }
+            yes(Lang.f("s_preset_reapply", 3).contains("3"), "preset count format " + code);
+            final String reapplied = Lang.f("s_preset_reapplied", 4, 2, 1, 1, 0);
+            yes(reapplied.contains("4") && reapplied.contains("2") && reapplied.contains("1") && reapplied.contains("0"), "preset summary format " + code);
+            yes(Lang.f("s_preset_restored", 2).contains("2"), "preset restored format " + code);
             yes(Lang.f("s_modes_supported", "60 / 90 / 120 Hz", "120 Hz").contains("120 Hz"), "modes format " + code);
             yes(Lang.f("s_unsupported_chip", "144Hz").contains("144Hz"), "unsupported chip format " + code);
         }
         Lang.set("system");
+    }
+
+    private static void presets() {
+        // v0.0.4: saved per-app preset validation (package allowlist, real rate ids, no release id)
+        yes(Vrr.validPreset("com.example.game", Vrr.RATE_120), "valid preset");
+        yes(Vrr.validPreset("com.example.game", Vrr.RATE_90), "valid 90 preset");
+        yes(Vrr.validPreset("com.example.game", Vrr.RATE_60), "valid 60 preset");
+        yes(Vrr.validPreset("com.example.game", Vrr.RATE_144), "valid 144 preset");
+        yes(Vrr.validPreset("com.example.game", Vrr.RATE_165), "valid 165 preset");
+        no(Vrr.validPreset("com.example.game", Vrr.RATE_OFF), "release is not a preset");
+        no(Vrr.validPreset("com.example.game", 5), "unknown rate is not a preset");
+        no(Vrr.validPreset("com..x", Vrr.RATE_120), "bad package is not a preset");
+        no(Vrr.validPreset("com.x;reboot", Vrr.RATE_120), "injection package is not a preset");
+        no(Vrr.validPreset(null, Vrr.RATE_120), "null package is not a preset");
+        is(Vrr.APP_PRESET_MAX, 128);
+    }
+
+    private static void timestats() {
+        final Vrr.Timestats t = Vrr.parseTimestats("---- SurfaceFlinger timestats ----\n  displayRefreshRate = 120 fps\n");
+        yes(t.parsed, "timestats parsed");
+        is(t.displayRate, 120f);
+        is(Vrr.parseTimestats("displayRefreshRate=60.00 fps").displayRate, 60f);
+        is(Vrr.parseTimestats("displayRefreshRate: 90").displayRate, 90f);
+        final Vrr.Timestats skip = Vrr.parseTimestats("displayRefreshRate = 0 fps\ndisplayRefreshRate = 120 fps");
+        yes(skip.parsed, "skips an insane first rate");
+        is(skip.displayRate, 120f);
+        no(Vrr.parseTimestats("displayRefreshRate = 9999 fps").parsed, "absurd rate not parsed");
+        no(Vrr.parseTimestats("displayRefreshRate = 0 fps").parsed, "zero rate not parsed");
+        no(Vrr.parseTimestats("displayRefreshRate = 120123 fps").parsed, "overlong rate not partial");
+        no(Vrr.parseTimestats(null).parsed, "null timestats");
+        no(Vrr.parseTimestats("").parsed, "empty timestats");
+        no(Vrr.parseTimestats("nothing here").parsed, "plain text timestats");
+        no(Vrr.parseTimestats("x".repeat(70000) + "\ndisplayRefreshRate = 120 fps").parsed, "64KB bound");
+        yes(Vrr.parseTimestats("displayRefreshRate = 120 fps" + "x".repeat(500)).raw.length() <= 201, "raw clipped");
+        final String line = "displayRefreshRate = 120 fps";
+        is(Vrr.mask(line), line);
+    }
+
+    private static void redos() {
+        // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
+        final String a200 = "a".repeat(200000);
+        final String[] names = {"mask plain", "mask z=x", "mask PEM markers", "mask PEM unterminated", "mask ghp", "mask sk dashes",
+                "mask eyJ dots", "mask password quoted unclosed", "mask quoted repeated", "mask digits", "mask mac", "mask ip", "mask token records",
+                "mask long key", "mask repeated secret", "parseDumpsys TouchIdle", "parseDumpsys spaces", "parseDisplayDumpsys", "parseActiveMode id",
+                "parseActiveMode refresh", "parseActiveMode big", "serviceResult prefixes", "serviceResult spaces", "serviceResult hex", "patch big string",
+                "parseBackup big", "parseBackup deep", "validPackage dotted", "validPackage long", "cmdSafe", "looksLikeInjection", "News app long",
+                "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
+                "Lang.s long key", "Lang.f long arg", "Lang.t long"};
+        final Runnable[] works = {
+                () -> Vrr.mask(a200),
+                () -> Vrr.mask("z".repeat(200000) + "=x"),
+                () -> Vrr.mask("-----BEGIN ".repeat(20000)),
+                () -> Vrr.mask("-----BEGIN RSA PRIVATE KEY-----" + a200),
+                () -> Vrr.mask("ghp_" + a200),
+                () -> Vrr.mask("sk-" + "-".repeat(200000)),
+                () -> Vrr.mask("eyJ" + "a.".repeat(100000)),
+                () -> Vrr.mask("password=\"" + a200),
+                () -> Vrr.mask("password=\"".repeat(20000) + "x"),
+                () -> Vrr.mask("1".repeat(200000)),
+                () -> Vrr.mask("aa:".repeat(66666)),
+                () -> Vrr.mask("1.1.1.1.".repeat(30000)),
+                () -> Vrr.mask("token=" + "tokenoken".repeat(20000)),
+                () -> Vrr.mask("x".repeat(100000) + "secret=" + "y".repeat(100000)),
+                () -> Vrr.mask("secret".repeat(30000)),
+                () -> Vrr.parseDumpsys("TouchIdle ".repeat(20000)),
+                () -> Vrr.parseDumpsys("TouchIdle switch:" + " ".repeat(100000) + "true hw: true sw: true\nTouchIdleBean{" + " ".repeat(100000) + "mEnable=true}"),
+                () -> Vrr.parseDisplayDumpsys("PRIORITY_X -> " + a200 + "\n" + "PRIORITY_Y -> ".repeat(20000)),
+                () -> Vrr.parseActiveMode("Mode ID: " + "1".repeat(200000)),
+                () -> Vrr.parseActiveMode("Refresh Rate: " + "1".repeat(200000)),
+                () -> Vrr.parseActiveMode("Mode ID: 1 Refresh Rate: 120.00 Hz " + a200),
+                () -> Vrr.serviceResult("Result: Parcel(".repeat(20000)),
+                () -> Vrr.serviceResult("Result" + " ".repeat(10000) + ": Parcel(" + "0".repeat(100000)),
+                () -> Vrr.serviceResult("Result: Parcel(" + "00000001".repeat(30000) + ")"),
+                () -> Vrr.patch("{\"touch_idle\":true,\"hw_enable\":true,\"sw_enable\":true,\"touch_frame_change\":true,\"x\":\"" + a200 + "\"}"),
+                () -> Vrr.parseBackup("{\"a\":\"" + a200 + "\"}"),
+                () -> Vrr.parseBackup("[".repeat(60000)),
+                () -> Vrr.validPackage("a" + ".a".repeat(100000)),
+                () -> Vrr.validPackage(a200),
+                () -> Vrr.cmdSafe(a200),
+                () -> Vrr.looksLikeInjection(a200),
+                () -> News.read("frame-interpolation updates 1\napp general " + a200, "general", "general", 2),
+                () -> News.read("frame-interpolation updates 1\nengine general 2 5 final " + "x".repeat(200000), "general", "general", 2),
+                () -> News.read("frame-interpolation updates 1\nengine " + "a ".repeat(100000), "general", "general", 2),
+                () -> News.read("frame-interpolation updates 1\napp general " + "1.".repeat(100000), "general", "general", 2),
+                () -> {
+                    final StringBuilder b = new StringBuilder("frame-interpolation updates 1\n");
+                    for (int i = 0; i < 20000; ++i) b.append("engine general 2 ").append(i).append(" final engine ").append(i).append('\n');
+                    News.read(b.toString(), "general", "general", 2);
+                },
+                () -> News.tagVersion("v" + "1".repeat(200000)),
+                () -> News.newer("1".repeat(200000), "2".repeat(200000)),
+                () -> {
+                    final StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < 30000; ++i) b.append("1.");
+                    News.newer(b.toString(), "0");
+                },
+                () -> Lang.s(a200),
+                () -> Lang.f("s_revote_stats", 1, a200),
+                () -> Lang.t(a200, "x")};
+        is(works.length, names.length);
+        long max = 0;
+        String slow = "";
+        final long total0 = System.nanoTime();
+        for (int i = 0; i < works.length; ++i) {
+            final long s = System.nanoTime();
+            works[i].run();
+            final long ms = (System.nanoTime() - s) / 1_000_000L;
+            if (ms > max) {
+                max = ms;
+                slow = names[i];
+            }
+            yes(ms < 2000, "ReDoS " + names[i] + " took " + ms + " ms");
+        }
+        final long totalMs = (System.nanoTime() - total0) / 1_000_000L;
+        yes(totalMs < 10000, "ReDoS total took " + totalMs + " ms");
+        // The unclosed quoted secret used to StackOverflow in the old regex; it must still be masked.
+        final String masked = Vrr.mask("password=\"" + "a".repeat(1000));
+        no(masked.contains("aaaa"), "unclosed quoted secret masked");
+        yes(masked.startsWith("password=[masked]"), "secret key kept with masked value: " + masked.substring(0, Math.min(30, masked.length())));
+        // escaped quote inside a quoted secret still masks through the closing quote
+        final String esc = Vrr.mask("password=\"abc\\\"def\" tail");
+        no(esc.contains("abc") || esc.contains("def"), "escaped quote inside secret masked");
+        yes(esc.contains("tail"), "text after the secret survives");
+        System.out.println("redos ok (" + works.length + " hostile inputs, max " + max + " ms: " + slow + ", total " + totalMs + " ms)");
     }
 
     public static void main(String[] a) {
@@ -701,9 +908,12 @@ public class VrrTest {
         displayDump();
         settings();
         backup();
+        presets();
+        timestats();
         revote();
         mask();
         perApp();
+        redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }
 }

@@ -40,7 +40,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.3";
+    static final String VERSION = "0.0.4";
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;
@@ -115,8 +115,30 @@ public class Update extends JobService {
         h.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
         h.setConnectTimeout(10000);
         h.setReadTimeout(15000);
-        h.setInstanceFollowRedirects(true);
+        // v0.0.4: never let HttpURLConnection follow a redirect by itself (it could leave GitHub's hosts).
+        // Every hop goes through follow() and downloadUrl()'s allowlist.
+        h.setInstanceFollowRedirects(false);
         return h;
+    }
+
+    /** Follows at most four redirects, each to a host downloadUrl() allows; returns the final 200/4xx connection. */
+    private static HttpURLConnection follow(String url, int wait) throws IOException {
+        String at = url;
+        for (int hop = 0; hop <= 4; ++hop) {
+            final HttpURLConnection h = open(at);
+            h.setConnectTimeout(wait);
+            h.setReadTimeout(wait);
+            final int code = h.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                final String to = h.getHeaderField("Location");
+                h.disconnect();
+                if (to == null || downloadUrl(to) == null) throw new IOException("redirect");
+                at = to;
+                continue;
+            }
+            return h;
+        }
+        throw new IOException("redirect-loop");
     }
 
     /** Only on the user's tap (or the launch popup): reads the latest release. `done` runs on the main thread. */
@@ -128,10 +150,11 @@ public class Update extends JobService {
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             why = "";
-            String got = fetch(6000);
+            // Upstream v0.25: if there is no answer within 5 s, ask once more and keep the reason in diagnostics.
+            String got = fetch(app, 5000);
             if (got == null) {
                 android.os.SystemClock.sleep(1000);
-                got = fetch(10000);
+                got = fetch(app, 10000);
             }
             final String body = got;
             app.getMainExecutor().execute(() -> {
@@ -146,12 +169,10 @@ public class Update extends JobService {
         }, "smoothos-update").start();
     }
 
-    private static String fetch(int wait) {
+    private static String fetch(Context c, int wait) {
         HttpURLConnection h = null;
         try {
-            h = open(API);
-            h.setConnectTimeout(wait);
-            h.setReadTimeout(wait);
+            h = follow(API, wait);
             final int code = h.getResponseCode();
             if (code != 200) {
                 why = "HTTP " + code + (code == 403 || code == 404 ? " (GitHub API)" : "");
@@ -187,12 +208,12 @@ public class Update extends JobService {
                 return null;
             }
             final String notes = o.optString("body", "");
-            Link.prefs.edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
+            prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
                     .putString("latestNotes", notes.length() > 4000 ? notes.substring(0, 4000) : notes)
                     .putString("latestPage", o.optString("html_url", RELEASES + "tag/v" + tag)).apply();
             return "ok";
         } catch (Exception e) {
-            why = e.getClass().getSimpleName();
+            why = e.getMessage() == null || e.getMessage().isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + e.getMessage();
             return null;
         } finally {
             if (h != null) h.disconnect();
@@ -236,7 +257,7 @@ public class Update extends JobService {
         if (url == null || url.isEmpty()) return "";
         HttpURLConnection h = null;
         try {
-            h = open(url);
+            h = follow(url, 15000);
             if (h.getResponseCode() != 200) return "";
             try (InputStream in = h.getInputStream()) {
                 final String s = new String(Pack.read(in, 4096), StandardCharsets.UTF_8);
@@ -268,10 +289,11 @@ public class Update extends JobService {
             final File apk = new File(dir, "SmoothOS-" + v + ".apk");
             final File prev = new File(dir, "SmoothOS-" + v + ".apk.prev");
             final File part = new File(dir, "SmoothOS-" + v + ".apk.part");
+            cleanup(dir, apk.getName(), prev.getName(), part.getName());
             boolean ok = false;
             try {
-                final String url = Link.prefs.getString("latestApkUrl", "");
-                final String shaUrl = Link.prefs.getString("latestShaUrl", "");
+                final String url = prefs(app).getString("latestApkUrl", "");
+                final String shaUrl = prefs(app).getString("latestShaUrl", "");
                 if (url.isEmpty()) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
                 final String wantSha = fetchSha(shaUrl);
                 if (apk.exists() && (wantSha.isEmpty() || wantSha.equals(sha256(apk)))) {
@@ -307,6 +329,23 @@ public class Update extends JobService {
         }, "smoothos-download").start();
     }
 
+    /** v0.0.4: removes stale .part/.dl temp files and leftovers of other versions; keeps only this version's apk and .prev. */
+    private static void cleanup(File dir, String keepApk, String keepPrev, String keepPart) {
+        final String[] names = dir.list();
+        if (names == null) return;
+        for (String name : names) {
+            if (name.equals(keepApk) || name.equals(keepPrev) || name.equals(keepPart) || name.equals(keepPart + ".dl")) continue;
+            if (name.endsWith(".part") || name.endsWith(".dl") || name.endsWith(".prev") || (name.startsWith("SmoothOS-") && name.endsWith(".apk"))) {
+                final File f = new File(dir, name);
+                // never follow a symlink out of the cache directory
+                try {
+                    if (f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)) f.delete();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
     private static String shaUrls(String sha) {
         return sha;
     }
@@ -315,14 +354,7 @@ public class Update extends JobService {
         final File tmp = new File(to.getPath() + ".dl");
         HttpURLConnection h = null;
         try {
-            h = open(url);
-            final int code = h.getResponseCode();
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                final String to2 = h.getHeaderField("Location");
-                if (to2 == null || downloadUrl(to2) == null) throw new IOException("redirect");
-                h.disconnect();
-                h = open(to2);
-            }
+            h = follow(url, 15000);
             final int code2 = h.getResponseCode();
             if (code2 != 200) throw new IOException("HTTP " + code2);
             final long size = h.getContentLengthLong();
@@ -355,15 +387,20 @@ public class Update extends JobService {
         }
     }
 
+    private static android.content.SharedPreferences prefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE);
+    }
+
     /** Hands the downloaded APK to PackageInstaller; the system asks the user and takes it only with the same key. */
     private static void hand(Context c, File file) throws IOException {
         final PackageInstaller all = c.getPackageManager().getPackageInstaller();
+        final android.content.SharedPreferences sp = prefs(c);
         int id = -1;
         try {
             for (PackageInstaller.SessionInfo x : all.getMySessions()) {
                 if (!Broker.PKG.equals(x.getAppPackageName())) continue;
                 if (x.isActive()) throw new IOException(t("설치하고 있습니다.", "Installing."));
-                Link.prefs.edit().remove(SESSION).apply();
+                sp.edit().remove(SESSION).apply();
                 all.abandonSession(x.getSessionId());
             }
             final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -378,7 +415,7 @@ public class Update extends JobService {
                     s.fsync(out);
                 }
                 if (n != size) throw new IOException(n + " / " + size);
-                Link.prefs.edit().putInt(SESSION, id).apply();
+                sp.edit().putInt(SESSION, id).apply();
                 s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Result.class).putExtra(SESSION, id),
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
             }
@@ -387,7 +424,7 @@ public class Update extends JobService {
             progress = -1;
         } catch (IOException | RuntimeException e) {
             if (id >= 0) {
-                Link.prefs.edit().remove(SESSION).apply();
+                sp.edit().remove(SESSION).apply();
                 try {
                     all.abandonSession(id);
                 } catch (RuntimeException ignored) {
@@ -404,15 +441,29 @@ public class Update extends JobService {
         @Override
         public void onReceive(Context c, Intent i) {
             final int id = i.getIntExtra(SESSION, -1);
-            if (id < 0 || id != Link.prefs.getInt(SESSION, -1)) return;
+            final android.content.SharedPreferences sp = prefs(c);
+            if (id < 0 || id != sp.getInt(SESSION, -1)) return;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
                 busy = false;
-                c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                final Intent next = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (next == null) {
+                    waitingUntil = 0;
+                    sp.edit().remove(SESSION).apply();
+                    problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                    return;
+                }
+                try {
+                    c.startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                } catch (RuntimeException e) {
+                    waitingUntil = 0;
+                    sp.edit().remove(SESSION).apply();
+                    problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                }
                 return;
             }
-            Link.prefs.edit().remove(SESSION).apply();
+            sp.edit().remove(SESSION).apply();
             waitingUntil = 0;
             busy = false;
             progress = -1;
