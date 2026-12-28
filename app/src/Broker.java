@@ -329,6 +329,7 @@ public class Broker extends Binder {
             Bundle b = new Bundle();
             b.putBoolean("running", running);
             b.putString("stat", running ? stat : "");
+            b.putString("gpu", gpu);  // v0.2.5: the engine's own Vulkan GPU line, for the diagnostics and report
             b.putString("message", message);
             final Session s = session;
             b.putString("session", s == null ? "" : s.text(SystemClock.elapsedRealtime()));

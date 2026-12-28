@@ -411,14 +411,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 24"), "export writes versionCode 20: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 25"), "export writes versionCode 20: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 24,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 24", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 25,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 25", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 24", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 25", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 24", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 25", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1645,8 +1645,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1659,7 +1659,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1981,8 +1981,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "versionCode 20 in export");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "versionCode 20 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1993,7 +1993,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names the current version in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2204,12 +2204,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title is the current version");
+        yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title is the current version");
         yes(Lang.s("s_credit_text").contains("v0.2.4"), "credit text names the current version");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             yes(Lang.s("s_credit_text").contains("v0.2.4"), "credit text names the current version in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names the current version in " + code);
         }
         Lang.set("system");
 
@@ -3041,7 +3041,7 @@ public class VrrTest {
             yes(cav.contains("dsk66625") && cav.contains("OPD2515"), "priority table caveat names source and unverified device in " + code);
             yes(Lang.s("s_vote_ota_note").contains("OTA") && Lang.s("s_vote_ota_note").contains("dsk66625"),
                     "OTA note names OTA and source in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
                     "credit text names v0.1.9 and keeps history in " + code);
         }
@@ -3200,7 +3200,7 @@ public class VrrTest {
             yes(Lang.f("s_ev_thermal_resume", "37.8°C").contains("37.8°C"), "thermal resume format in " + code);
             yes(Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("60.00 Hz")
                     && Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("120.00 Hz"), "active change format in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
                     "credit text names v0.1.9 and keeps v0.1.7/v0.1.6/v0.1.5 history in " + code);
             yes(Lang.s("s_reboot_wait_note").length() > 20, "reboot wait note in " + code);
@@ -3419,7 +3419,7 @@ public class VrrTest {
             yes(Lang.f("s_event_clear_ok", 7).contains("7"), "clear result count format in " + code);
             yes(Lang.s("s_cmd_multi_note").contains("-s ") && Lang.s("s_cmd_multi_note").contains("adb"),
                     "multi-device note names adb and -s in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6"),
                     "credit text names v0.1.9 and keeps v0.1.7/v0.1.6 history in " + code);
         }
@@ -3499,7 +3499,7 @@ public class VrrTest {
                     "serial about names adb and -s in " + code);
             yes(Lang.s("s_vote_peak_note").contains("dsk66625") && Lang.s("s_vote_peak_note").contains("overridePeakRefreshRateIfNeed"),
                     "peak note names source and the ColorOS hook in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7"),
                     "credit text names v0.1.9 and keeps v0.1.7 history in " + code);
         }
@@ -3729,7 +3729,7 @@ public class VrrTest {
             }
             yes(Lang.s("s_upstream_engine_note").contains("qoqoqi") && Lang.s("s_upstream_engine_note").contains("0.25")
                     && Lang.s("s_upstream_engine_note").contains("3"), "upstream engine note names the source and engine 3 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.8"),
                     "credit text names v0.1.9 and keeps v0.1.8 history in " + code);
         }
@@ -3834,7 +3834,7 @@ public class VrrTest {
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.2.0") && Lang.s("s_credit_text").contains("SmoothEngine 3")
                     && Lang.s("s_credit_text").contains("qoqoqi/android-frame-interpolation"),
                     "credit text keeps upstream source and names v0.2.1/v0.2.0 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.2.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.1 in " + code);
         }
         Lang.set("ko");
 
@@ -3892,7 +3892,7 @@ public class VrrTest {
             yes(caveat.contains("GPL-3.0-or-later") && caveat.contains("LICENSE-EXCEPTION.md") && !caveat.contains("\n"),
                     "v0.2.1 SmoothEngine 3 caveat keeps the license and honest limits in " + code + ": " + caveat);
             yes(Glossary.body("smoothengine").contains(core) && Glossary.body("smoothengine").contains(caveat), "glossary body in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.2.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.1 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.2.0")
                     && Lang.s("s_credit_text").contains("SmoothEngine 3") && Lang.s("s_credit_text").contains("qoqoqi/android-frame-interpolation"),
                     "credit text keeps the history and names v0.2.1 in " + code);
@@ -3904,8 +3904,8 @@ public class VrrTest {
                     "upstream engine note keeps attribution in " + code);
         }
         Lang.set("ko");
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "v0.2.1 export writes versionCode 21");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "v0.2.1 export writes versionCode 21");
 
         // --- v0.2.1 audit: Grafana Cloud glc_ token pattern (prefix assembled at runtime, never a token literal)
         final String glc = cat("gl", "c_", "Ab3+/=".repeat(6));
@@ -3922,11 +3922,11 @@ public class VrrTest {
 
     private static void v022() {
         // --- v0.2.2: version, backup export versionCode and the six-language What's New / credits
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "v0.2.2 export writes versionCode 22");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "v0.2.2 export writes versionCode 22");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.2.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.2 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.2 what's new " + i + " in " + code);
@@ -3951,11 +3951,11 @@ public class VrrTest {
 
     private static void v023() {
         // --- v0.2.3: version, backup export versionCode and the six-language What's New / credits / guard caution
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "v0.2.3 export writes versionCode 23");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "v0.2.3 export writes versionCode 23");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.2.3 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.3 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.3 what's new " + i + " in " + code);
@@ -4028,11 +4028,11 @@ public class VrrTest {
 
     private static void v024() {
         // --- v0.2.4: version, backup export versionCode and the six-language What's New / credits / guard lines
-        is(Vrr.VERSION_CODE, 24);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 24"), "v0.2.4 export writes versionCode 24");
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "v0.2.4 export writes versionCode 24");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.2.4"), "what's new title names v0.2.4 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.4 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.4 what's new " + i + " in " + code);
@@ -4126,6 +4126,105 @@ public class VrrTest {
             is(Vrr.parseEvents(e2).size(), ee.size(), "event boundary round-trip " + it);
             is(Vrr.exportEvents(Vrr.parseEvents(e2)), e2, "event boundary fixed point " + it);
         }
+    }
+
+
+    private static void v025() {
+        // --- v0.2.5: version, backup export versionCode and the six-language What's New / credits / GPU line
+        is(Vrr.VERSION_CODE, 25);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 25"), "v0.2.5 export writes versionCode 25");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            yes(Lang.s("s_whats_new_title").contains("0.2.5"), "what's new title names v0.2.5 in " + code);
+            for (int i = 1; i <= 3; ++i) {
+                final String w = Lang.s("s_whats_new_" + i);
+                yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.5 what's new " + i + " in " + code);
+            }
+            final String c = Lang.s("s_credit_text");
+            yes(c.contains("v0.2.5") && c.contains("v0.2.4") && c.contains("qoqoqi/android-frame-interpolation"),
+                    "v0.2.5 credit text names the version and keeps history in " + code);
+            yes(Lang.s("s_whats_new_1").contains("s_report_gpu_in") && Lang.s("s_whats_new_1").contains("s_guard_limit")
+                    && Lang.s("s_whats_new_1").contains("s_guard_support"), "v0.2.5 what's new 1 names the GPU and kept guard lines in " + code);
+            yes(Lang.s("s_whats_new_2").contains("90") && Lang.s("s_whats_new_2").contains("Adreno"), "v0.2.5 what's new 2 names the GPU load caution in " + code);
+            for (String k : new String[]{"s_report_gpu_in", "s_report_gpu_out", "s_report_gpu_unknown"}) {
+                final String v = Lang.s(k);
+                yes(v.contains("%1$s") && (v.contains("Snapdragon") || v.contains("스냅드래곤")) && v.contains("Adreno") && !v.contains("\n") && !v.equals(k),
+                        "v0.2.5 " + k + " in " + code + ": " + v);
+                yes(v.contains("Retroid Pocket Nova") && v.contains("Duo") && v.contains("AYN Odin3") && v.contains("Lenovo TB324ZC"),
+                        "v0.2.5 " + k + " names the four tested devices in " + code);
+            }
+            yes(Lang.s("s_report_gpu_in").contains("Adreno 512") && Lang.s("s_report_gpu_in").contains("Mi Pad 4"),
+                    "v0.2.5 in-family line keeps the Adreno 512 / Mi Pad 4 caveat in " + code);
+            final String cav = Glossary.caveat("smoothengine");
+            yes(cav.contains("90") && cav.contains("Adreno") && cav.contains("GPL-3.0-or-later") && cav.contains("LICENSE-EXCEPTION.md"),
+                    "v0.2.5 SmoothEngine caveat adds the GPU 90% caution and keeps the license in " + code);
+        }
+        Lang.set("ko");
+        // --- v0.2.5: GPU / upstream verified-range comparison helpers (no permission, safe fallbacks)
+        final Vrr.GpuInfo g1 = Vrr.gpuInfo("GPU: Adreno (TM) 830, Vulkan 1.3.0, driver 123456", "", "Qualcomm", "SM8750");
+        is(g1.display, "Adreno (TM) 830 · SoC Qualcomm SM8750");
+        is(g1.scope, 1);
+        final Vrr.GpuInfo g2 = Vrr.gpuInfo("", "Mali-G720-Immortalis MC12", "MediaTek", "MT6989");
+        is(g2.display, "Mali-G720-Immortalis MC12 · SoC MediaTek MT6989");
+        is(g2.scope, 0);
+        // the engine Vulkan line wins over EGL when both exist; EGL is the fallback when the line is absent or unusable
+        final Vrr.GpuInfo g3 = Vrr.gpuInfo("GPU: Adreno (TM) 750, Vulkan 1.1.0, driver 1", "Mali-G720", "Qualcomm", "SM8650");
+        is(g3.display, "Adreno (TM) 750 · SoC Qualcomm SM8650");
+        is(g3.scope, 1);
+        final Vrr.GpuInfo g4 = Vrr.gpuInfo("not a gpu line", "PowerVR Rogue", "Mediatek", "MT6899");
+        is(g4.display, "PowerVR Rogue · SoC Mediatek MT6899");
+        is(g4.scope, 0);
+        is(Vrr.gpuInfo("GPU: , Vulkan 1.3.0, driver 1", "Adreno (TM) 830", null, null).display, "Adreno (TM) 830");
+        // SoC only: Qualcomm counts as the same family, others outside it; "unknown" is ignored
+        final Vrr.GpuInfo g5 = Vrr.gpuInfo(null, null, "Qualcomm", "SM8650");
+        is(g5.display, "SoC Qualcomm SM8650");
+        is(g5.scope, 1);
+        final Vrr.GpuInfo g6 = Vrr.gpuInfo(null, null, "Samsung", "Exynos 2400");
+        is(g6.scope, 0);
+        final Vrr.GpuInfo g7 = Vrr.gpuInfo(null, null, "unknown", "unknown");
+        is(g7.display, "");
+        is(g7.scope, -1);
+        final Vrr.GpuInfo g8 = Vrr.gpuInfo(null, null, null, null);
+        is(g8.display, "");
+        is(g8.scope, -1);
+        is(Vrr.gpuScope("", ""), -1);
+        is(Vrr.gpuScope(null, null), -1);
+        is(Vrr.gpuScope("adreno 512", "MediaTek"), 1);
+        is(Vrr.gpuScope("mali", "Qualcomm"), 0);
+        // control characters / huge data are cleaned and clipped (the line stays one safe line)
+        final Vrr.GpuInfo g9 = Vrr.gpuInfo("GPU: Adreno\n(TM) 830\u0000" + "x".repeat(200), "y".repeat(200), "Qual\tcomm", "SM8 750");
+        yes(g9.display.length() <= 112 && !g9.display.contains("\n") && !g9.display.contains("\u0000") && g9.display.startsWith("Adreno (TM) 830"),
+                "gpu text is cleaned and clipped: " + g9.display);
+        // unified report: three scope branches + unknown, each one line, mask-clean
+        final Vrr.StatusIn in = new Vrr.StatusIn();
+        in.gpu = "Adreno (TM) 830 · SoC Qualcomm SM8750";
+        in.gpuScope = 1;
+        final String rin = Vrr.stateReport(in);
+        yes(rin.contains(Lang.f("s_report_gpu_in", in.gpu)), "report uses the in-family GPU line");
+        no(rin.contains("s_report_gpu_in"), "report line is localised text, not a key");
+        in.gpu = "Mali-G720";
+        in.gpuScope = 0;
+        yes(Vrr.stateReport(in).contains(Lang.f("s_report_gpu_out", "Mali-G720")), "report uses the outside-family GPU line");
+        in.gpu = "";
+        in.gpuScope = -1;
+        yes(Vrr.stateReport(in).contains(Lang.f("s_report_gpu_unknown", Lang.s("s_doc_state_unknown"))), "unreadable GPU shows unconfirmed quietly");
+        String gpuLine = "";
+        for (String ln : rin.split("\n")) if (ln.startsWith("GPU: Adreno")) gpuLine = ln;
+        is(Vrr.mask(gpuLine), gpuLine, "GPU report line masks cleanly");
+        yes(gpuLine.contains("Adreno (TM) 830") && gpuLine.contains("Retroid Pocket Nova"), "mask keeps the GPU comparison text");
+        for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            in.gpu = "Adreno (TM) 830";
+            in.gpuScope = 1;
+            yes(Vrr.stateReport(in).contains(Lang.f("s_report_gpu_in", "Adreno (TM) 830")), "report GPU line in " + code);
+        }
+        Lang.set("ko");
+        // --- v0.2.5 audit: Lang.told(null) never throws (a null broker/engine message is an empty text)
+        is(Lang.told(null), "");
+        Lang.set("en");
+        is(Lang.told(null), "");
+        is(Lang.told("연결 프로그램 종료"), "helper ended");
+        Lang.set("ko");
     }
 
     private static void redos() {
@@ -4397,6 +4496,7 @@ public class VrrTest {
         v022();
         v023();
         v024();
+        v025();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

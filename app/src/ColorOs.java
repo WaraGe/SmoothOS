@@ -489,6 +489,95 @@ final class ColorOs {
         return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")";
     }
 
+    // ------------------------------------------------------------------ v0.2.5: GPU / renderer (no new permission)
+
+    /** null = not probed yet, "" = the probe failed (kept so it is not retried on every read). */
+    private static volatile String gpuEglRenderer;
+    private static volatile Vrr.GpuInfo gpuLast = new Vrr.GpuInfo();
+
+    /**
+     * A one-time, light EGL/GLES read of GL_RENDERER, used only when the engine's own Vulkan GPU line is not there yet.
+     * Every failure (no EGL, driver refused, anything thrown) stays quietly ""; it needs no permission and is never run
+     * on the main thread (the diagnostics call it on its worker).
+     */
+    private static String probeGpuRenderer() {
+        final String known = gpuEglRenderer;
+        if (known != null) return known;
+        String out = "";
+        android.opengl.EGLDisplay dpy = null;
+        android.opengl.EGLContext ctx = null;
+        android.opengl.EGLSurface srf = null;
+        try {
+            dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            if (dpy != null && dpy != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                final int[] ver = new int[2];
+                if (android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) {
+                    final int[] cfgAttr = {
+                            android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                            android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                            android.opengl.EGL14.EGL_NONE};
+                    final android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+                    final int[] n = new int[1];
+                    if (android.opengl.EGL14.eglChooseConfig(dpy, cfgAttr, 0, cfg, 0, 1, n, 0) && n[0] > 0) {
+                        final int[] ctxAttr = {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE};
+                        ctx = android.opengl.EGL14.eglCreateContext(dpy, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT, ctxAttr, 0);
+                        final int[] srfAttr = {android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE};
+                        srf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, cfg[0], srfAttr, 0);
+                        if (ctx != null && ctx != android.opengl.EGL14.EGL_NO_CONTEXT && srf != null && srf != android.opengl.EGL14.EGL_NO_SURFACE
+                                && android.opengl.EGL14.eglMakeCurrent(dpy, srf, srf, ctx)) {
+                            out = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {  // no GLES, a refused context, anything: stay quietly unconfirmed
+        } finally {
+            try {
+                if (dpy != null && dpy != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                    android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                    if (srf != null && srf != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(dpy, srf);
+                    if (ctx != null && ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+                    android.opengl.EGL14.eglTerminate(dpy);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        final String r = out == null ? "" : out;
+        gpuEglRenderer = r;
+        return r;
+    }
+
+    /** v0.2.5: the GPU / SoC info for the diagnostics and report; background threads only (probes EGL once). */
+    static Vrr.GpuInfo gpuInfo(Context c) {
+        try {
+            final String egl = probeGpuRenderer();
+            return gpuFromStatus(egl);
+        } catch (RuntimeException | LinkageError e) {
+            return rememberGpu(new Vrr.GpuInfo());
+        }
+    }
+
+    /** v0.2.5: the same info from cached reads only, for the main-thread unified report (never probes EGL). */
+    static Vrr.GpuInfo gpuSnapshot() {
+        try {
+            final String egl = gpuEglRenderer == null ? "" : gpuEglRenderer;
+            return gpuFromStatus(egl);
+        } catch (RuntimeException | LinkageError e) {
+            return gpuLast;
+        }
+    }
+
+    private static Vrr.GpuInfo gpuFromStatus(String egl) {
+        final Bundle st = Link.alive() ? Link.statusCached(null) : null;
+        final String engine = st == null ? "" : st.getString("gpu", "");
+        return rememberGpu(Vrr.gpuInfo(engine, egl, Build.SOC_MANUFACTURER, Build.SOC_MODEL));
+    }
+
+    private static Vrr.GpuInfo rememberGpu(Vrr.GpuInfo g) {
+        gpuLast = g;
+        return g;
+    }
+
     /**
      * v0.0.5: one measured timestats read — dump & clear, then compare displayed fps with the active mode and
      * the panel maximum. Returns the honest verdict text (or why the read failed) and updates the cached state.
@@ -1258,6 +1347,11 @@ final class ColorOs {
         if (!oplus.isEmpty()) b.append(", oplusrom ").append(oplus);
         if (!ota.isEmpty()) b.append(", ota ").append(ota);
         b.append("\n");
+        // v0.2.5: GPU / renderer and how it compares with upstream's verified range (Snapdragon/Adreno, four devices).
+        // Reuses the engine's Vulkan GPU line when there is one, else a one-time light EGL read; unreadable stays "미확인".
+        final Vrr.GpuInfo gpu = gpuInfo(c);
+        final String gpuKey = gpu.scope > 0 ? "s_report_gpu_in" : gpu.scope == 0 ? "s_report_gpu_out" : "s_report_gpu_unknown";
+        b.append(Lang.ko("- ")).append(String.format(java.util.Locale.ROOT, Lang.raw(gpuKey, 1), gpu.display.isEmpty() ? Lang.ko("미확인") : gpu.display)).append("\n");
         // v0.2.4: the protected-window limit (browser secret mode, banking apps) by Android version, the same honest
         // notice as s_guard_note in the picture settings and s_guard_limit/s_guard_support in the unified report.
         if (Build.VERSION.SDK_INT < 34)

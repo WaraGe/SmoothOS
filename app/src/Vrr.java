@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 24;
+    static final int VERSION_CODE = 25;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2535,6 +2535,58 @@ final class Vrr {
         int engine, engineBuiltin;
         /** v0.2.4: the device's Build.VERSION.SDK_INT (0 = not given, the protected-window line is omitted). */
         int sdk;
+        /** v0.2.5: the GPU / SoC text (empty = nothing could be read, shown as unconfirmed) and 1/0/-1 for the upstream family check. */
+        String gpu = "";
+        int gpuScope = -1;
+    }
+
+    /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
+    static final class GpuInfo {
+        /** "Adreno (TM) 830 · SoC Qualcomm SM8750" (cleaned and short); "" when nothing was readable. */
+        String display = "";
+        /** 1 = Snapdragon/Adreno family (upstream's four tested devices' maker family), 0 = outside it, -1 = unknown. */
+        int scope = -1;
+    }
+
+    /**
+     * v0.2.5: the GPU / renderer name and the upstream verified-range comparison, from what the app can read without
+     * any permission: the engine's Vulkan line ("GPU: &lt;name&gt;, Vulkan ...", reused from the broker), the light
+     * EGL GL_RENDERER read when that is not there, and Build.SOC_MANUFACTURER / SOC_MODEL (API 31). Any missing or
+     * malformed value is ignored; everything unreadable gives an empty display and scope -1 (shown as unconfirmed).
+     */
+    static GpuInfo gpuInfo(String engineLine, String eglRenderer, String socManufacturer, String socModel) {
+        final GpuInfo g = new GpuInfo();
+        String name = "";
+        if (engineLine != null) {
+            final String line = clean(engineLine);
+            if (line.startsWith("GPU:")) {
+                String rest = line.substring(4).trim();
+                final int at = rest.indexOf(", Vulkan ");
+                if (at >= 0) rest = rest.substring(0, at);
+                name = clip(clean(rest), 64);
+            }
+        }
+        if (name.isEmpty() && eglRenderer != null) name = clip(clean(eglRenderer), 64);
+        String soc = clean((socManufacturer == null ? "" : socManufacturer) + " " + (socModel == null ? "" : socModel)).trim();
+        if (soc.equalsIgnoreCase("unknown") || soc.equalsIgnoreCase("unknown unknown")) soc = "";
+        soc = clip(soc, 48);
+        if (!name.isEmpty() && !soc.isEmpty()) g.display = clip(name + " · SoC " + soc, 112);
+        else if (!name.isEmpty()) g.display = name;
+        else if (!soc.isEmpty()) g.display = "SoC " + soc;
+        g.scope = gpuScope(name, soc);
+        return g;
+    }
+
+    /**
+     * Whether a GPU (or, when the GPU name is unreadable, its SoC) is in the maker family upstream tested (the four
+     * Snapdragon/Adreno devices of v0.25). 1 = that family (not the same device), 0 = outside it, -1 = unknown.
+     */
+    static int gpuScope(String gpu, String soc) {
+        final String g = (gpu == null ? "" : gpu).toLowerCase(java.util.Locale.ROOT);
+        final String s = (soc == null ? "" : soc).toLowerCase(java.util.Locale.ROOT);
+        if (!g.isEmpty()) return g.contains("adreno") ? 1 : 0;
+        if (!s.isEmpty()) return s.contains("qualcomm") || s.contains("snapdragon") ? 1 : 0;
+        return -1;
     }
 
     /**
@@ -2550,6 +2602,10 @@ final class Vrr {
             b.append(Lang.f("s_report_engine", in.engine > 0 ? in.engine : in.engineBuiltin, in.engineBuiltin)).append('\n');
         if (in.device != null && !in.device.isEmpty())
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
+        // v0.2.5: GPU / renderer and how it compares with upstream's verified range (Snapdragon/Adreno, four devices).
+        // Any read failure stays quietly unconfirmed; no new permission and nothing here is a device identifier.
+        final String gpuShown = in.gpu == null || in.gpu.trim().isEmpty() ? Lang.s("s_doc_state_unknown") : clip(clean(in.gpu), 96);
+        b.append(Lang.f(in.gpuScope > 0 ? "s_report_gpu_in" : in.gpuScope == 0 ? "s_report_gpu_out" : "s_report_gpu_unknown", gpuShown)).append('\n');
         // v0.2.4: the honest protected-window limit by Android version (the same principle as s_guard_note in the
         // picture settings): Android 12/13 (API 31-33) cannot detect capture-blocked windows; Android 14+ pauses.
         if (in.sdk > 0) b.append(Lang.s(in.sdk < 34 ? "s_guard_limit" : "s_guard_support")).append('\n');

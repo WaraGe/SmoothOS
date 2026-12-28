@@ -37,9 +37,25 @@ final class Feedback {
         for (; ; ) {
             final String all = start + pack(head + cut + tail);
             final int line = tail.indexOf('\n');
-            if (all.length() <= LONGEST || line < 0) return all;
-            tail = tail.substring(line + 1);
-            cut = CUT;
+            if (all.length() <= LONGEST) return all;
+            if (line >= 0) {
+                tail = tail.substring(line + 1);
+                cut = CUT;
+                continue;
+            }
+            // v0.2.5 audit: the rest is one line with no newline (e.g. a long trace or diagnostics line that did not end
+            // in one). Whole lines cannot shorten it any more, so drop the oldest characters of that line too and keep its
+            // newest suffix: the address never exceeds LONGEST unless even the head alone is longer.
+            if (tail.isEmpty()) return all;
+            int lo = 0, hi = tail.length();
+            while (lo < hi) {
+                final int mid = (lo + hi) >>> 1;
+                final String candidate = start + pack(head + CUT + tail.substring(mid));
+                if (candidate.length() <= LONGEST) hi = mid;
+                else lo = mid + 1;
+            }
+            while (lo < tail.length() && (start + pack(head + CUT + tail.substring(lo))).length() > LONGEST) ++lo;
+            return start + pack(head + CUT + tail.substring(lo));
         }
     }
 

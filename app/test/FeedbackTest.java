@@ -43,6 +43,17 @@ public class FeedbackTest {
         check(URLDecoder.decode(field(Feedback.address(FORM, "entry.12", "entry.34", plainDevice, small, head.length()), "entry.12"), "UTF-8").equals(plainDevice), "plain device kept");
         final String alreadyMarch = head + "password=[masked], next line\n";
         check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", alreadyMarch, head.length()), "entry.34")).equals(alreadyMarch), "report not masked again");
+        // v0.2.5 audit: a tail that is ONE long line with no newline (e.g. a long trace or diagnostics line) must still
+        // fit LONGEST — it used to return the whole over-long address. The newest suffix of the line is kept.
+        final String huge1 = hugeLine(20000);
+        final String d = Feedback.address(FORM, "entry.12", "entry.34", "x", head + huge1, head.length());
+        check(d.length() <= Feedback.LONGEST, "single long tail line length " + d.length());
+        check(d.matches("[A-Za-z0-9:/?&=._%+*-]+"), "long tail line address is plain");
+        final String cut = "(앞부분 생략)\n";
+        final String tailOut = unpack(field(d, "entry.34"));
+        check(tailOut.startsWith(head + cut), "long tail line keeps the head and the cut marker");
+        final String suffix = tailOut.substring((head + cut).length());
+        check(suffix.length() > 100 && suffix.length() < huge1.length() && huge1.endsWith(suffix), "long tail line keeps only its newest suffix (" + suffix.length() + "/" + huge1.length() + ")");
         System.out.println("feedback address ok");
     }
 
@@ -50,6 +61,14 @@ public class FeedbackTest {
         final Random r = new Random(1);
         final StringBuilder b = new StringBuilder();
         for (int i = 0; b.length() < letters; ++i) b.append(String.format("%6d초 끊긴 뒤 다시 연결 %016x\n", i, r.nextLong()));
+        return b.toString();
+    }
+
+    /** One incompressible line with no newline: the gzip size of the address stays close to the text length. */
+    static String hugeLine(int letters) {
+        final Random r = new Random(2);
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < letters; ++i) b.append("0123456789abcdef".charAt(r.nextInt(16)));
         return b.toString();
     }
 

@@ -1548,6 +1548,9 @@ public class MainActivity extends Activity {
             in.revotesNote = rn.toString();
         }
         in.device = ColorOs.deviceEnv();
+        final Vrr.GpuInfo gpu = ColorOs.gpuSnapshot();  // v0.2.5: GPU / renderer + upstream verified-range comparison
+        in.gpu = gpu.display;
+        in.gpuScope = gpu.scope;
         in.batteryTempC = ColorOs.readBatteryTempC(this);
         in.batterySource = ColorOs.batterySource;  // v0.1.5
         // v0.1.4: the thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).

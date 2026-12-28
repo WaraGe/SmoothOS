@@ -1,5 +1,42 @@
 # 변경 내역
 
+## 0.2.5 (2026-12-28)
+
+`v0.2.4` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 25). 이번 버전은 **진단 요약·통합 120Hz 상태 보고서에 GPU/렌더러 1줄을 추가**해 상류 검증 범위(스냅드래곤/Adreno 4종)와 비교하기 쉽게 했고(새 권한 없음, 실패 시 조용히 `미확인`), **상류 v0.25 README의 'GPU를 거의 다 쓸 때(약 90%)는 오히려 느려질 수 있음' 주의를 자체 발굴로 반영**했으며, **`Feedback.address` 한 줄 긴 꼬리 7,500자 초과와 `Lang.told(null)` 경로를 고친 심층 감사**를 담았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한 유지.
+
+### GPU 정보 1줄 — 진단 요약·통합 상태 보고서 (v0.2.5, 새 권한 없음)
+
+- **데이터 우선순위:** ① 엔진이 이미 보내는 Vulkan GPU 줄(`GPU: <deviceName>, Vulkan ..., driver ...`; `Broker.gpu`를 STATUS 번들에 `gpu` 키로 추가 — `Broker.java`), ② 없으면 가벼운 EGL/GLES `GL_RENDERER` 조회(`ColorOs.probeGpuRenderer`, 프로세스당 한 번·백그라운드 전용·`try/catch(Throwable)`·실패는 빈 문자열로 캐시), ③ SoC는 `Build.SOC_MANUFACTURER` / `Build.SOC_MODEL`(API 31, 항상 동기). 셋 다 없거나 `unknown`이면 표시는 `미확인`, 분류는 미확인.
+- **표시(`Vrr.gpuInfo`·`Vrr.gpuScope`, 순수 Java):** `Adreno (TM) 830 · SoC Qualcomm SM8750`처럼 정리·축약(이름 64자·전체 112자, 제어문자 제거)하고, GPU 이름에 `adreno`가 있으면 **같은 제조사 계열(1)**, 다른 GPU면 **범위 밖(0)**, GPU를 못 읽으면 SoC로 판단(`qualcomm`/`snapdragon` → 1, 다른 SoC → 0), 둘 다 없으면 **미확인(-1)**.
+- **통합 보고서(`Vrr.stateReport`, 6개 언어):** `Vrr.StatusIn`에 `gpu`·`gpuScope`를 추가하고 기기 환경 다음 줄에 `s_report_gpu_in`(같은 계열 — 같은 기기라는 뜻은 아니며 상류 0.25에서 Adreno 512·Mi Pad 4는 기능 부족으로 쓸 수 없다고 기록)·`s_report_gpu_out`(범위 밖이라 미검증)·`s_report_gpu_unknown`(상류 검증 범위는 스냅드래곤(Adreno) 4종: Retroid Pocket Nova·Duo, AYN Odin3, Lenovo TB324ZC뿐)을 한 줄로 표시합니다. `Vrr.mask`를 그대로 통과합니다.
+- **진단 요약(`ColorOs.diagnoseLocked`, 한국어):** `- GPU: …` 한 줄을 기기 줄 다음에 추가합니다(`Lang.raw(key, 1)`의 한국어 열을 `String.format(Locale.ROOT, …)`로 채워 보고서와 같은 문구 사용).
+- **앱 연결(`MainActivity.reportInputs`):** `ColorOs.gpuSnapshot()`(메인 스레드·캐시만, EGL 조회 없음)으로 `in.gpu`·`in.gpuScope`를 채웁니다. EGL 조회는 진단 워커(`ColorOs.gpuInfo`)에서만 실행됩니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** [qoqoqi/android-frame-interpolation README.en.md](https://github.com/qoqoqi/android-frame-interpolation/blob/main/README.en.md) v0.25 **Good to know** 절 — “It helps less when a game uses nearly all of the GPU. In a test with the GPU at 90 % and an uneven frame rate, the result was at times slower than the source. Turn on **Reduced size** or lower the graphics settings of the game.” 같은 절은 “It adds latency … about 30 to 40 ms”, “Better not use it in online games.”도 안내합니다.
+- **반영:** Glossary `smoothengine` 주의문(`g_smoothengine_caveat`, 6개 언어) 끝에 “게임이 GPU를 거의 다 쓸 때(약 90%에 프레임이 고르지 않음)는 결과가 원본보다 느려질 수 있으니 해상도 줄이기나 게임 그래픽 설정을 낮추세요(상류 v0.25 README 'Good to know').”를 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README·릴리스 노트에 기록했습니다. 코드는 복사하지 않았고 상류 고지(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다.
+
+### 심층 감사 — `Feedback.address` 한도 초과·`Lang.told(null)` (버그 수정)
+
+- **`Feedback.address` 한 줄 긴 꼬리 버그:** 주소가 `LONGEST`(7,500자)를 넘을 때 oldest 줄부터 통째로 지워 왔는데, 꼬리가 **개행 없는 한 줄**이면 `line < 0`으로 즉시 반환해 그대로 7,500자를 넘겼습니다(재현: 한 줄 15,000자 꼬리 → 주소 13,835자). 이제 줄을 다 지운 뒤에도 길면 그 줄의 **앞쪽 문자부터 이분 탐색으로 잘라** 새 꼬리만 남기고 `CUT` 표시를 붙입니다(꼬리가 이미 빈 경우는 그대로 반환). `FeedbackTest`에 20,000자 난수 한 줄 꼬리 회귀(길이 ≤ 7,500, head·CUT 유지, 최신 접미사 보존)를 추가했습니다.
+- **`Lang.told(null)` NPE 가드:** `MainActivity.told`는 v0.2.3에서 null을 빈 문구로 다뤘지만, 브로커 `message` 번역에 쓰는 `Lang.told(String)`는 `s.replace` 전에 null 검사가 없어 null이면 메인 스레드가 멈출 수 있었습니다. `if (s == null) return "";`를 추가하고 `VrrTest` `v025()`에 회귀를 넣었습니다.
+- **전수 점검:** `Vrr.java`(JSON 파서·`patch`/`inspect`·`parseDumpsys`/`parseDisplayDumpsys`/`parseActiveMode`/`parseTimestats`/`serviceResult`·백업·이력·이벤트·`evaluateDoctor`/`docDetailText`/`doctorFixText`/`docRowDialogText`·`stateReport`·`mask`/`maskBizNumbers`·`withAdbSerial`·명령 빌더, 120,000건 임의 문자 퍼징과 `Vrr.mask` 멱등성 120,000건 0차이), `ColorOs.java`(잠금·`apply`/`restore`·투표·앱별·`observeEvents`·`importConfig`/`intOr`·새 GPU 조회), `Broker.java`(`shell`/`engine`/`ask`/`start`/`ended`/`kill`·STATUS `gpu`), `Update.java`, `Pack.java`, `Packs.java`, `Feedback.java`(주소 한도 외 결함 없음), `MainActivity.java`, `Live.java`, `Glossary.java`, `Shortcuts.java`, `SmoothOsTileService.java`를 점검했고 위 두 결함 외 새 결함은 없었습니다. **권한 9개 그대로.**
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 25`, `Update.VERSION = "0.2.5"`(`USER_AGENT = SmoothOS/0.2.5`), `AndroidManifest.xml` versionCode 25 / versionName 0.2.5, `tools/test.sh` 기대값 25.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`·`s_report_gpu_in`·`s_report_gpu_out`·`s_report_gpu_unknown`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.5 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,098 checks**(v0.2.5 회귀 151건 추가 포함), `api check ok (minSdk 31)`(API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 443개 다국어 문장 쌍, `FeedbackTest`(한 줄 꼬리 회귀 포함) OK, frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. 새 GPU 1줄의 실제 Vulkan 엔진 줄·EGL `GL_RENDERER` 조회·`Build.SOC_*` 값과 360dp/태블릿 가로 줄바꿈·TalkBack은 PC JVM 테스트·컴파일·정적 API 31 검사 기준입니다.
+- 일반판 SmoothEngine 3의 화질·GPU 시간(+0.3~0.5ms/프레임)은 상류 PC 측정치이며, 상류 검증 기기는 스냅드래곤(Adreno) 4종뿐입니다.
+
 ## 0.2.4 (2026-12-28)
 
 `v0.2.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 24). 이번 버전은 **Android 12·13(API 31~33) 보호 창 한계를 진단·통합 보고서·120Hz Doctor 카드에도 1줄로 정직하게 표시**하고, **상류 0.25 README의 기기 검증 한계(Snapdragon/Adreno 4종뿐)를 자체 발굴로 반영**했으며, **이력·이벤트 내보내기 시각 경계 왕복 버그를 수정**한 심층 감사를 담았습니다. `CHANGELOG.md`의 v0.2.3 API 참조 수 오기(`10,148` → `10,149`)도 정정했습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
