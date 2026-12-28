@@ -36,6 +36,7 @@ final class News {
 
     /** `kind` is of the app, `edition` of its engines: a test build beside the app runs those of the ordinary one. Null for what is not the list. */
     static News read(String text, String kind, String edition, int api) {
+        if (text == null) return null;
         final String[] lines = text.split("\r?\n");
         if (!lines[0].equals(HEAD)) return null;
         String app = "";
@@ -67,13 +68,46 @@ final class News {
         return false;
     }
 
-    /** 0.10 comes after 0.9. */
+    /**
+     * The version a release tag names ("v0.0.2" or "0.0.2"), or null when it is not a plain version string.
+     * Only a real string in the release JSON counts: a number (1e999 becomes Infinity), a boolean, null or
+     * anything else is refused. A lone "v", "vv1.0", a suffix or a part longer than four digits is refused too.
+     */
+    static String tagVersion(Object raw) {
+        if (!(raw instanceof String)) return null;
+        String tag = (String) raw;
+        if (tag.length() > 64) return null;
+        if (tag.startsWith("v") || tag.startsWith("V")) tag = tag.substring(1);
+        if (!tag.matches("\\d{1,4}(\\.\\d{1,4}){1,3}")) return null;
+        return tag;
+    }
+
+    /** 0.10 comes after 0.9. Missing or non-numeric parts count as 0; any size of number is compared without overflow. */
     static boolean newer(String a, String b) {
-        final String[] x = a.split("\\."), y = b.split("\\.");
+        if (a == null || b == null) return false;
+        final String[] x = a.split("\\.", -1), y = b.split("\\.", -1);
         for (int i = 0; i < Math.max(x.length, y.length); ++i) {
-            final int d = (i < x.length ? Integer.parseInt(x[i]) : 0) - (i < y.length ? Integer.parseInt(y[i]) : 0);
+            final int d = comparePart(i < x.length ? x[i] : "0", i < y.length ? y[i] : "0");
             if (d != 0) return d > 0;
         }
         return false;
+    }
+
+    private static int comparePart(String a, String b) {
+        final String x = digits(a), y = digits(b);
+        if (x.length() != y.length()) return x.length() < y.length() ? -1 : 1;
+        return Integer.compare(x.compareTo(y), 0);
+    }
+
+    /** Digits only, leading zeros removed; anything with a non-digit (or nothing) is 0. */
+    private static String digits(String s) {
+        if (s == null || s.isEmpty()) return "0";
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c < '0' || c > '9') return "0";
+        }
+        int i = 0;
+        while (i < s.length() - 1 && s.charAt(i) == '0') ++i;
+        return s.substring(i);
     }
 }

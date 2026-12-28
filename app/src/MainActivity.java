@@ -51,9 +51,10 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
+    private static final int[] APP_RATE_IDS = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90, Vrr.RATE_OFF};
     private static final String[] THEME_VALUES = {"system", "light", "dark"};
     private static final String[] LANG_VALUES = {"system", "ko", "en", "zh-CN", "zh-TW", "ja", "th"};
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
@@ -97,14 +98,18 @@ public class MainActivity extends Activity {
     private Button reconnect, withdraw, check;
 
     // SmoothOS: ColorOS 17 refresh-rate work (no root and temporary root)
-    private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothNote, smoothResult, smoothKeys,
-            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit;
+    private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothActual, smoothNote, smoothResult, smoothKeys,
+            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
-            smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf;
-    private Switch smoothAutoRevote, smoothUpdatePopup;
-    private EditText valPeak, valMin, valUser, valOplus;
-    private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab;
+            smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear;
+    private Switch smoothAutoRevote, smoothUpdatePopup, smoothPeakOne;
+    private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
+    private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
+    private LinearLayout smoothAppList;
+    private final Map<String, CheckBox> appChecks = new LinkedHashMap<>();  // interpolation target apps, by package
+    private final Map<String, String> appLabels = new HashMap<>();
+    private Set<String> appListShown;
     private final String[] smoothCmds = {Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()};
     private int smoothCmdSel = 0;
     private boolean smoothFilling, smoothStarted;
@@ -272,8 +277,7 @@ public class MainActivity extends Activity {
         freshTitle.setAccessibilityHeading(true);
         fresh.addView(freshTitle);
         freshHow = Ui.note(this, fresh, "", 4);
-        final LinearLayout both = Ui.line(this);
-        fresh.addView(both);
+        final LinearLayout both = Ui.actions(this, fresh);
         Ui.gap(both, 14);
         update = Ui.button(this, both, "", true);
         update.setOnClickListener(v -> {
@@ -286,7 +290,7 @@ public class MainActivity extends Activity {
             main.postDelayed(this::refresh, 100);
         });
         final Button page = Ui.button(this, both, t("달라진 점 보기", "See what changed"), false);
-        ((LinearLayout.LayoutParams) page.getLayoutParams()).leftMargin = Ui.dp(this, 10);
+        Ui.sep(page, 10);
         page.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Update.page(this))));
@@ -317,12 +321,11 @@ public class MainActivity extends Activity {
         adviceTitle = Ui.bold(this, "", 16, Ui.TEXT);
         advice.addView(adviceTitle);
         adviceHow = Ui.note(this, advice, "", 4);
-        final LinearLayout two = Ui.line(this);
-        advice.addView(two);
+        final LinearLayout two = Ui.actions(this, advice);
         Ui.gap(two, 14);
         adviceFix = Ui.button(this, two, "", false);
         final Button later = Ui.button(this, two, t("닫기", "Close"), false);
-        ((LinearLayout.LayoutParams) later.getLayoutParams()).leftMargin = Ui.dp(this, 10);
+        Ui.sep(later, 10);
         later.setOnClickListener(v -> {
             Link.prefs.edit().putLong("adviceHidden", System.currentTimeMillis()).apply();
             refresh();
@@ -396,6 +399,9 @@ public class MainActivity extends Activity {
 
     private void smooth(LinearLayout in) {
         smoothFilling = true;
+        appListShown = null;  // the views are built again: the check boxes must be too
+        appChecks.clear();
+        appLabels.clear();
         Ui.heading(this, in, Lang.s("s_title"));
         smoothBadge = Ui.bold(this, "", 17, Ui.TEXT);
         smoothBadge.setAccessibilityHeading(true);
@@ -409,6 +415,9 @@ public class MainActivity extends Activity {
         in.addView(smoothMount); Ui.gap(smoothMount, 4);
         smoothRate = Ui.text(this, "", 14, Ui.TEXT);
         in.addView(smoothRate); Ui.gap(smoothRate, 4);
+        smoothActual = Ui.text(this, "", 14, Ui.TEXT);
+        smoothActual.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        in.addView(smoothActual); Ui.gap(smoothActual, 4);
         smoothResult = Ui.note(this, in, "", 8);
         smoothReread = Ui.button(this, in, Lang.s("s_reread"), false);
         smoothReread.setOnClickListener(v -> reread());
@@ -420,12 +429,12 @@ public class MainActivity extends Activity {
         smoothKeys = Ui.text(this, "", 13, Ui.DIM);
         smoothKeys.setTypeface(Typeface.MONOSPACE);
         f1.addView(smoothKeys); Ui.gap(smoothKeys, 10);
-        final LinearLayout f1line = Ui.line(this);
-        f1.addView(f1line); Ui.gap(f1line, 4);
+        final LinearLayout f1line = Ui.actions(this, f1);
+        Ui.gap(f1line, 4);
         smoothApply = Ui.button(this, f1line, Lang.s("s_apply_btn"), true);
         smoothApply.setOnClickListener(v -> confirm(Lang.s("s_apply_q"), Lang.s("s_apply_msg"), () -> act(() -> ColorOs.apply(getApplicationContext()))));
         smoothRestore = Ui.button(this, f1line, Lang.s("s_restore_btn"), false);
-        ((LinearLayout.LayoutParams) smoothRestore.getLayoutParams()).leftMargin = Ui.dp(this, 8);
+        Ui.sep(smoothRestore, 8);
         smoothRestore.setOnClickListener(v -> confirm(Lang.s("s_restore_q"), Lang.s("s_restore_msg"), () -> act(() -> ColorOs.restore(getApplicationContext()))));
         smoothReboot = Ui.button(this, f1, Lang.s("s_reboot_btn"), false);
         smoothReboot.setOnClickListener(v -> confirm(Lang.s("s_reboot_q"), Lang.s("s_reboot_msg"), () -> act(() -> ColorOs.softReboot())));
@@ -434,13 +443,14 @@ public class MainActivity extends Activity {
         final LinearLayout f2 = Ui.fold(this, in, Lang.s("s_defence_fold"));
         Ui.gap(f2, 10);
         Ui.note(this, f2, Lang.s("s_defence_how"), 4);
-        final LinearLayout f2line = Ui.line(this);
-        f2.addView(f2line); Ui.gap(f2line, 14);
+        final LinearLayout f2line = Ui.actions(this, f2);
+        Ui.gap(f2line, 14);
         smoothVoteOn = Ui.button(this, f2line, Lang.s("s_vote_on"), true);
         smoothVoteOn.setOnClickListener(v -> act(() -> ColorOs.vote(getApplicationContext(), true)));
         smoothVoteOff = Ui.button(this, f2line, Lang.s("s_vote_off"), false);
-        ((LinearLayout.LayoutParams) smoothVoteOff.getLayoutParams()).leftMargin = Ui.dp(this, 8);
+        Ui.sep(smoothVoteOff, 8);
         smoothVoteOff.setOnClickListener(v -> act(() -> ColorOs.vote(getApplicationContext(), false)));
+        Ui.note(this, f2, Lang.s("s_vote_note"), 2);
         smoothAutoRevote = Ui.toggle(this, f2, Lang.s("s_auto_revote"), Lang.s("s_auto_revote_about"), Link.prefs.getBoolean("autoRevote", true));
         smoothAutoRevote.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
@@ -476,8 +486,8 @@ public class MainActivity extends Activity {
         valMin = field(f2, Lang.s("s_min"), ColorOs.readSetting(this, Vrr.K_MIN));
         valUser = field(f2, Lang.s("s_user"), ColorOs.readSetting(this, Vrr.K_USER));
         valOplus = field(f2, Lang.s("s_oplus"), ColorOs.readSetting(this, Vrr.K_OPLUS));
-        final LinearLayout f2vals = Ui.line(this);
-        f2.addView(f2vals); Ui.gap(f2vals, 14);
+        final LinearLayout f2vals = Ui.actions(this, f2);
+        Ui.gap(f2vals, 14);
         smoothReadVals = Ui.button(this, f2vals, Lang.s("s_read_values"), false);
         smoothReadVals.setOnClickListener(v -> {
             valPeak.setText(ColorOs.readSetting(this, Vrr.K_PEAK));
@@ -488,7 +498,7 @@ public class MainActivity extends Activity {
             refreshSmooth();
         });
         smoothApplyVals = Ui.button(this, f2vals, Lang.s("s_apply_values"), true);
-        ((LinearLayout.LayoutParams) smoothApplyVals.getLayoutParams()).leftMargin = Ui.dp(this, 8);
+        Ui.sep(smoothApplyVals, 8);
         smoothApplyVals.setOnClickListener(v -> {
             final Map<String, String> vals = new LinkedHashMap<>();
             vals.put(Vrr.K_PEAK, valPeak.getText().toString().trim());
@@ -507,6 +517,43 @@ public class MainActivity extends Activity {
         });
         smoothRestoreVals = Ui.button(this, f2, Lang.s("s_restore_values"), false);
         smoothRestoreVals.setOnClickListener(v -> act(() -> ColorOs.restoreSettings(getApplicationContext())));
+        smoothPeakOne = Ui.toggle(this, f2, Lang.s("s_peak_one"), Lang.s("s_peak_one_about"), Link.prefs.getBoolean("peakOne", false));
+        smoothPeakOne.setOnCheckedChangeListener((v, on) -> {
+            if (smoothFilling) return;
+            act(() -> ColorOs.applyPeakOne(getApplicationContext(), on));
+        });
+
+        // 2b) Per-app refresh rate (ColorOS 17 oplusscreenmode transaction 12, no root)
+        final LinearLayout f2b = Ui.fold(this, in, Lang.s("s_app_fold"));
+        Ui.gap(f2b, 10);
+        Ui.note(this, f2b, Lang.s("s_app_how"), 4);
+        final TextView appListTitle = Ui.bold(this, Lang.s("s_app_list"), 14, Ui.TEXT);
+        f2b.addView(appListTitle); Ui.gap(appListTitle, 8);
+        smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 4);
+        smoothAppList = Ui.column(this);
+        f2b.addView(smoothAppList); Ui.gap(smoothAppList, 4);
+        final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
+        f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
+        smoothAppPkg = new EditText(this);
+        smoothAppPkg.setHint("com.example.game");
+        smoothAppPkg.setTextSize(15);
+        smoothAppPkg.setTextColor(Ui.TEXT);
+        smoothAppPkg.setHintTextColor(Ui.DIM);
+        smoothAppPkg.setSingleLine(true);
+        smoothAppPkg.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        f2b.addView(smoothAppPkg);
+        final TextView rateLabel = Ui.bold(this, Lang.s("s_app_rate"), 14, Ui.TEXT);
+        f2b.addView(rateLabel); Ui.gap(rateLabel, 16);
+        smoothAppRate = Ui.choice(this, f2b, APP_RATE, 14f, Lang.s("s_app_rate_120"), Lang.s("s_app_rate_144"), Lang.s("s_app_rate_90"), Lang.s("s_app_rate_off"));
+        smoothAppRate.check(APP_RATE);
+        final LinearLayout f2bline = Ui.actions(this, f2b);
+        Ui.gap(f2bline, 14);
+        smoothAppApply = Ui.button(this, f2bline, Lang.s("s_app_apply"), true);
+        smoothAppApply.setOnClickListener(v -> runAppRates(false));
+        smoothAppClear = Ui.button(this, f2bline, Lang.s("s_app_clear"), false);
+        Ui.sep(smoothAppClear, 8);
+        smoothAppClear.setOnClickListener(v -> runAppRates(true));
+        smoothAppResult = Ui.note(this, f2b, "", 8);
 
         // 3) Game Assistant whitelist guide
         final LinearLayout f3 = Ui.fold(this, in, Lang.s("s_game_fold"));
@@ -553,12 +600,12 @@ public class MainActivity extends Activity {
         final LinearLayout f6 = Ui.fold(this, in, Lang.s("s_backup_fold"));
         Ui.gap(f6, 10);
         Ui.note(this, f6, Lang.s("s_backup_about"), 4);
-        final LinearLayout f6line = Ui.line(this);
-        f6.addView(f6line); Ui.gap(f6line, 10);
+        final LinearLayout f6line = Ui.actions(this, f6);
+        Ui.gap(f6line, 10);
         smoothBackupCopy = Ui.button(this, f6line, Lang.s("s_backup_copy"), false);
         smoothBackupCopy.setOnClickListener(v -> copy(Lang.s("s_backup_copied"), Vrr.exportBackup(ColorOs.export(this))));
         smoothBackupPaste = Ui.button(this, f6line, Lang.s("s_backup_paste"), false);
-        ((LinearLayout.LayoutParams) smoothBackupPaste.getLayoutParams()).leftMargin = Ui.dp(this, 8);
+        Ui.sep(smoothBackupPaste, 8);
         smoothBackupPaste.setOnClickListener(v -> pasteBackup());
 
         // 7) Theme / language / update popup
@@ -613,12 +660,12 @@ public class MainActivity extends Activity {
                 .setItems(new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
                         (d, i) -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]))
                 .setNegativeButton(Lang.s("s_close"), null).show());
-        final LinearLayout f8line = Ui.line(this);
-        f8.addView(f8line); Ui.gap(f8line, 4);
+        final LinearLayout f8line = Ui.actions(this, f8);
+        Ui.gap(f8line, 4);
         smoothUpstream = Ui.button(this, f8line, Lang.s("s_credit_upstream"), false);
         smoothUpstream.setOnClickListener(v -> openUrl("https://github.com/qoqoqi/android-frame-interpolation"));
         smoothSelf = Ui.button(this, f8line, Lang.s("s_credit_self"), false);
-        ((LinearLayout.LayoutParams) smoothSelf.getLayoutParams()).leftMargin = Ui.dp(this, 8);
+        Ui.sep(smoothSelf, 8);
         smoothSelf.setOnClickListener(v -> openUrl("https://github.com/" + Update.REPO));
         smoothFilling = false;
     }
@@ -628,7 +675,7 @@ public class MainActivity extends Activity {
         into.addView(box); Ui.gap(box, 12);
         box.addView(Ui.bold(this, label, 14, Ui.TEXT));
         final EditText e = new EditText(this);
-        e.setText("null".equals(value) ? "0" : value);
+        e.setText("null".equals(value) || "?".equals(value) ? "0" : value);
         e.setTextSize(15);
         e.setTextColor(Ui.TEXT);
         e.setHintTextColor(Ui.DIM);
@@ -642,6 +689,72 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message)
                 .setPositiveButton(Lang.s("s_ok"), (d, w) -> yes.run())
                 .setNegativeButton(Lang.s("s_cancel"), null).show();
+    }
+
+    /** What the per-app section asked for: the ticked target apps, or the typed package name. */
+    private void runAppRates(boolean clear) {
+        final java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
+        for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) if (e.getValue().isChecked()) targets.add(e.getKey());
+        final String typed = smoothAppPkg.getText().toString().trim();
+        if (targets.isEmpty() && !typed.isEmpty()) {
+            if (!Vrr.validPackage(typed)) {
+                smoothMessage = Lang.s("s_invalid_package") + typed;
+                Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
+                refreshSmooth();
+                return;
+            }
+            targets.add(typed);
+        }
+        if (targets.isEmpty()) {
+            smoothMessage = Lang.s("s_app_no_target");
+            Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
+            refreshSmooth();
+            return;
+        }
+        final int checked = smoothAppRate.getCheckedRadioButtonId() - APP_RATE;
+        final int id = clear ? Vrr.RATE_OFF : APP_RATE_IDS[Math.max(0, Math.min(APP_RATE_IDS.length - 1, checked))];
+        act(() -> ColorOs.appRates(getApplicationContext(), targets, id));
+    }
+
+    private String appLabel(String pkg) {
+        try {
+            return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)));
+        } catch (PackageManager.NameNotFoundException e) {
+            return pkg;
+        }
+    }
+
+    /** Rebuilds the target-app check boxes when the chosen games changed, and keeps their text current. */
+    private void fillAppList(Set<String> chosen) {
+        if (smoothAppList == null) return;
+        final Set<String> now = new TreeSet<>(chosen);
+        if (!now.equals(appListShown)) {
+            appListShown = now;
+            appChecks.clear();
+            appLabels.clear();
+            smoothAppList.removeAllViews();
+            for (String pkg : now) {
+                final CheckBox c = new CheckBox(this);
+                c.setTextSize(15);
+                c.setTextColor(Ui.TEXT);
+                c.setButtonTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.ACCENT, Ui.DIM}));
+                c.setMinHeight(Ui.dp(this, 44));
+                c.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+                appChecks.put(pkg, c);
+                appLabels.put(pkg, appLabel(pkg));
+                smoothAppList.addView(c);
+            }
+        }
+        final Map<String, Integer> rates = ColorOs.appRates(this);
+        for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) {
+            final String pkg = e.getKey();
+            final Integer id = rates.get(pkg);
+            final String about = pkg + (id == null ? "" : "\n" + Lang.f("s_app_assigned", Vrr.rateHz(id) + "Hz"));
+            final String label = appLabels.containsKey(pkg) ? appLabels.get(pkg) : appLabel(pkg);
+            final CharSequence want = Ui.two(label, about);
+            if (!want.toString().contentEquals(e.getValue().getText())) e.getValue().setText(want);
+        }
+        Ui.show(smoothAppNone, appChecks.isEmpty());
     }
 
     /** Runs a ColorOS action off the main thread and shows its result. */
@@ -662,6 +775,7 @@ public class MainActivity extends Activity {
             final ColorOs.Result got = r;
             main.post(() -> {
                 smoothMessage = got.message;
+                if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", got.message).apply();
                 Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
                 refresh();
             });
@@ -758,6 +872,9 @@ public class MainActivity extends Activity {
         Ui.say(smoothTouch, Lang.s("s_status_touchidle") + ": " + touch);
         Ui.say(smoothMount, Lang.s("s_status_mount") + ": " + (!rooted ? Lang.s("s_unknown") + " (" + Lang.s("s_badge_noroot") + ")" : ColorOs.mounted ? Lang.s("s_applied") + " (bind-mount)" : Lang.s("s_not_applied")));
         Ui.say(smoothRate, Lang.s("s_status_rate") + ": " + String.format(Locale.ROOT, "%.0f Hz / %.0f Hz", ColorOs.hz, ColorOs.maxHz));
+        final Vrr.ActiveMode active = ColorOs.activeMode;
+        final String actual = active != null && active.parsed ? active.text() : Lang.s("s_unknown");
+        Ui.say(smoothActual, Lang.s("s_actual_label") + ": " + actual);
         if (ColorOs.keys.ok) {
             final StringBuilder b = new StringBuilder();
             for (String k : Vrr.PATCH_KEYS) {
@@ -770,7 +887,13 @@ public class MainActivity extends Activity {
         } else {
             Ui.say(smoothKeys, Lang.s("s_keys_check") + ": " + Lang.s("s_unknown") + (rooted ? "" : " — " + Lang.s("s_noroot_msg")));
         }
-        if (!smoothMessage.isEmpty()) Ui.say(smoothResult, smoothMessage);
+        if (!smoothMessage.isEmpty()) {
+            Ui.say(smoothResult, smoothMessage);
+            Ui.say(smoothAppResult, smoothMessage);
+        } else {
+            Ui.say(smoothAppResult, "");
+        }
+        fillAppList(Link.games());
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
 
         smoothFilling = true;
@@ -784,6 +907,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < COOLDOWN_SEC.length; ++i) if (COOLDOWN_SEC[i] == cool) smoothCooldown.check(COOLDOWNS + i);
         smoothAutoRevote.setChecked(Link.prefs.getBoolean("autoRevote", true));
         smoothUpdatePopup.setChecked(Update.popupOn(this));
+        smoothPeakOne.setChecked(Link.prefs.getBoolean("peakOne", false));
         smoothFilling = false;
         smoothCmdTab.check(CMD_TABS + smoothCmdSel);
         Ui.say(smoothCmdView, smoothCmds[smoothCmdSel]);

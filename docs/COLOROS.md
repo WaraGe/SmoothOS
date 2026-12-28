@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.1이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등을 다루는 방법과 한계를 정리합니다. **실기기(OPD2515 순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.**
+이 문서는 SmoothOS v0.0.2가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -9,7 +9,7 @@
   - SW 전략: 패널은 120Hz로 두고 **그리기(렌더) 속도만 60Hz로 내림** → 프레임 보간이 새 그림을 넣을 자리가 없어 멈춘 것처럼 보임.
 - 정책 값은 `/my_product/etc/oplus_vrr_config.json`의 `touch_idle`, `hw_enable`, `sw_enable`, `touch_frame_change` 등에서 읽습니다.
 - 이 JSON은 `system_server`가 **부팅/소프트 리부팅 때 한 번** 읽으므로 실행 중에 파일만 바꿔서는 효과가 없습니다.
-- `service call oplusscreenmode 4 i32 1 i32 3`은 `OplusDisplayModeService`에 120Hz 투표(rateId 3)를 넣는 명령입니다. 해제는 `i32 0 i32 3`입니다.
+- `service call oplusscreenmode 4 i32 1 i32 3`은 `OplusDisplayModeService`에 120Hz 투표(rateId 3)를 넣는 명령입니다. 해제는 `i32 0 i32 3`입니다. 이 투표는 우선순위 `PRIORITY_MEMC`(70)로 들어가 일반 창 요청(0)을 덮지만, 발열(80)·전환 애니메이션(90)·AOD(121)·지문(130)에는 양보합니다.
 
 ## 임시 루팅(su) 적용 흐름
 
@@ -34,33 +34,70 @@
 |---|---|---|
 | 120Hz 투표 | `service call oplusscreenmode 4 i32 1 i32 3` | 보간 도우미(Broker, uid 2000)가 연결되면 루트 없이 실행 |
 | 투표 해제 | `service call oplusscreenmode 4 i32 0 i32 3` | |
+| **앱별 주사율 (v0.0.2)** | `service call oplusscreenmode 12 s16 <pkg> i32 <rateId>` | ColorOS 17 `requestGameRefreshRate`, `rateId` 1=90·2=60·3=120·4=144·7=165, `0`=해제. 메모리 상태(재부팅 초기화) |
+| **실제 활성 모드 (v0.0.2)** | `cmd display get-active-mode 0` | `Mode ID: 5, Resolution: 1216x2640, Refresh Rate: 165.00 Hz` 형식 파싱 |
+| **최고 주사율 특수값 1 (v0.0.2)** | `peak_refresh_rate=1` / `min_refresh_rate=1` | 일부 ColorOS 16/17 기종의 최고 주사율 특수값. 기본 OFF, 원래값 백업·복원 |
 | 자동 재투표 | `Broker.maybeRevote()` | 보간 중 현재 주사율 < 최대의 75%, 쿨다운 10/20/60/120초, 배터리 <15%(충전 제외) 중지, 10분 8회 제한 |
 | 유휴 하한 | `settings put global force_pad_floor_fps 0\|60` | 0=50Hz, 60=60Hz. **최대 60Hz까지만 올라감** |
-| 상한/하한/고정 | `settings put system peak_refresh_rate`, `min_refresh_rate`, `user_refresh_rate` | 0~165, 0=해제. ColorOS 17이 `peak_refresh_rate`를 120.00001로, `min>60`을 0으로 되돌릴 수 있음(보고) |
+| 상한/하한/고정 | `settings put system peak_refresh_rate`, `min_refresh_rate`, `user_refresh_rate` | 0~165, 0=해제. ColorOS 17이 `peak_refresh_rate`를 120.00001로, `min>60`을 0으로 되돌릴 수 있음(보고). 120Hz 투표 뒤에는 ColorOS가 `overridePeakRefreshRateIfNeed()`로 peak를 투표값에 맞춰 자동으로 올림 |
 | 고급 설정 | `settings put secure oplus_customize_screen_refresh_rate` | 0 자동, 1 90, 2 60, 3 120(최대 7) |
 | 게임 어시스턴트 | `com.oplus.games` 실행 | 게임 추가 + 게임별 주사율/성능 모드 최고 — **미검증 커뮤니티 제보** |
 
 - 값을 쓸 때는 `Vrr.validSettingValue`/`validStoredValue`로 키·타입·범위를 검사하고, `ProcessBuilder`에 argv 배열로 전달합니다(셸 미사용 → 명령 주입 불가). su 경로는 검증된 토큰만 `shQuote`로 감쌉니다.
 - 처음 적용할 때 기기의 원래값을 `SharedPreferences`에 저장하고 ‘원래값 복원’으로 되돌립니다.
 
+## 앱별 주사율 지정 (비루팅, ColorOS 17 실측 자료 기반)
+
+OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot`의 방식을 따릅니다.
+
+- `service call oplusscreenmode 12 s16 <pkg> i32 <rateId>` — `OplusDisplayModeService`의 트랜잭션 12 `requestGameRefreshRate(String, int)`.
+- `rateId`는 Hz 순서가 아닙니다: **1=90Hz, 2=60Hz, 3=120Hz, 4=144Hz, 7=165Hz**, `0`을 보내면 그 앱의 지정이 해제됩니다.
+- 패키지명은 `Vrr.validPackage()`로 검사합니다: `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`, 최대 128자. 공백·세미콜론·따옴표·슬래시·`$`·백틱·줄바꿈·NUL·비ASCII·선행 숫자는 모두 거부하고, `ProcessBuilder` argv 배열로 실행합니다.
+- 이 지정은 시스템 **메모리 상태**(`mOifaceRequestedRates`)라 재부팅하면 사라집니다. 앱은 “마지막으로 보낸 지정(재부팅 시 시스템에서 초기화)”이라고 표시합니다.
+- 트랜잭션 번호는 빌드마다 달라질 수 있습니다(예: OnePlus 15 기준 12, Nord 6은 11로 이동 보고). 실패하면 앱이 오류를 그대로 보여 줍니다.
+- `setAppOverrideRefreshRate`(트랜잭션 25)는 `oplus.permission.OPLUS_COMPONENT_SAFE` 권한을 요구해 adb 셸로는 호출할 수 없으므로 시도하지 않습니다.
+- OPD2515(최대 120Hz 패널)에서는 144Hz·165Hz 지정이 120Hz로 제한되거나 무시될 수 있습니다.
+
+## 실제 활성 모드 검증 (v0.0.2)
+
+- `cmd display get-active-mode 0`의 결과(`Mode ID: X, Resolution: WxH, Refresh Rate: N.NN Hz`)를 `Vrr.parseActiveMode()`로 파싱해 **`120.00 Hz (Mode ID 1) 1680x2520`**처럼 표시합니다.
+- **투표 결과와 실제 활성 주사율을 분리**합니다: “120Hz 투표 보냄 ≠ 실제 120Hz 적용됨”. 투표·앱별 지정·설정 적용 직후 자동으로 다시 읽고, 진단 요약에도 넣습니다.
+- `service call`의 반환값(`Result: Parcel( 00000000 00000001 '........')`의 둘째 32비트 워드)을 `Vrr.serviceResult()`로 읽어 “시스템이 요청을 받아들임(1)/거부함(0)”을 함께 표시합니다. (v0.0.2 자체 발굴 개선)
+
+## 최고 주사율 특수값 1 전략 (v0.0.2, 기본 OFF)
+
+- `Kangmori/Hz120Switch`에 따르면 일부 ColorOS 16/17 기종에서 `peak_refresh_rate=1`, `min_refresh_rate=1`이 “최고 주사율 고정” 특수값으로 동작합니다.
+- 앱은 이 값을 켤 때 기존 `peak_refresh_rate`/`min_refresh_rate`를 먼저 백업하고, 켠 뒤 `cmd display get-active-mode 0`로 실제 활성 모드를 읽어 보여 줍니다. 끄면 백업한 원래값만 복원합니다.
+- 다만 ColorOS 17의 `OplusRefreshRatePolicyImpl$SettingsObserver`가 `peak_refresh_rate`를 `120.00001`로, `min_refresh_rate`가 60을 넘으면 `0`으로 되돌린다는 보고가 있어 기기에 따라 효과가 없을 수 있습니다.
+
+## 찾아본 것 · 주의사항 (v0.0.2)
+
+- `OplusRefreshRateCore` 투표 우선순위(OnePlus 15T/ColorOS 17 분석): `PRIORITY_WINDOW_REQUEST` 0 < `PRIORITY_MEMC` 70(전역 투표 `requestRefreshRate`) < `PRIORITY_HIGH_TEMPERATURE` 80 < `PRIORITY_START_ANIMATION_BOOST` 90 < `PRIORITY_LOWRATE_DISPLAY` 110 < `PRIORITY_AOD` 121 < `PRIORITY_FOD_SHOW` 130 < `PRIORITY_RATING_TEST` 140. 앱 전환 애니메이션 때 잠깐 120Hz로 보였다가 돌아오는 것은 우선순위 90 때문입니다.
+- `requestRefreshRateWithToken(Z, I, IBinder)`(트랜잭션 13)은 Android 17 OnePlus 15(OxygenOS) 빌드에 존재하고 우선순위 70에 투표하지만, 토큰이 호출자 종료에 묶여 있어 짧게 끝나는 `service call` 셸에서는 안정적이지 않아 사용하지 않습니다.
+- `service call`로 투표하면 `overridePeakRefreshRateIfNeed()`가 `peak_refresh_rate`를 투표값에 맞춰 자동으로 올리므로, 투표 뒤에 `peak_refresh_rate`를 손으로 고칠 필요가 없습니다.
+- ColorOS 17의 `refresh_rate_config.xml` 기본 상한(`maxrefreshsettings="3"`)은 120Hz이고, `oplus_customize_screen_refresh_rate`가 7이어도 정책이 3으로 되돌립니다. OPD2515는 패널 자체가 최대 120Hz입니다.
+
 ## 다이얼로그/화면에서 확인하는 것
 
 - `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다.
 - `oplus_vrr_config.json`의 네 키 값과 없는 키를 표시합니다.
-- PID 1 마운트 네임스페이스의 마운트 상태와 현재 주사율/패널 최대 주사율을 표시합니다.
-- 진단 텍스트는 `Vrr.mask()`로 시리얼·MAC·IP·와이파이 이름·이메일·토큰·긴 16진수·IMEI류를 가린 뒤 복사합니다.
+- PID 1 마운트 네임스페이스의 마운트 상태, 현재 주사율/패널 최대 주사율, 실제 활성 모드(`cmd display get-active-mode 0`), 앱별 지정 마지막 요청, peak=1 전략 상태를 표시합니다.
+- 진단 텍스트는 `Vrr.mask()`로 시리얼·MAC·IP·와이파이 이름·이메일·토큰·PEM 개인키·Bearer/Basic 인증·Cookie·lowerCamelCase 비밀키·따옴표 값·긴 16진수·IMEI류를 가린 뒤 복사합니다.
 
 ## 정직한 한계
 
 - OPD2515 순정/임시 루팅 실기기 검증 전입니다.
 - 비루팅에서는 TouchIdle JSON 자체를 끌 수 없습니다.
 - `force_pad_floor_fps`는 60Hz까지만 올립니다.
-- `service call oplusscreenmode`의 adb shell 권한 동작, `settings put` 반영 여부, 자동 재투표의 실제 효과는 기기에서 확인이 필요합니다.
+- `service call oplusscreenmode`(4번 투표·12번 앱별)의 adb shell 권한 동작, `cmd display get-active-mode 0`의 셸 출력, `settings put` 반영, 자동 재투표의 실제 효과, `peak/min=1` 전략의 효과는 기기에서 확인이 필요합니다.
+- 앱별 지정·전역 투표는 메모리 상태라 재부팅 시 사라지며, 발열·AOD·TouchIdle이 더 우선할 수 있습니다.
 - 게임 어시스턴트 우회는 공식 문서·실기기 검증이 없는 커뮤니티 제보입니다.
 
 ## 참고 자료
 
 - [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)
 - [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)
-- [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)
+- [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) — `oplusscreenmode` 4/12, rateId 표, `cmd display get-active-mode 0`, 투표 우선순위
+- [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) — 빌드별 `IOplusScreenMode` 트랜잭션 표(`tool/tx-tables.md`), 트랜잭션 13/25/17/18, `requestRefreshRateWithToken`
+- [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) — `peak_refresh_rate`/`min_refresh_rate=1` 최고 주사율 특수값과 앱별 지정
 - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25

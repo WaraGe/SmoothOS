@@ -39,6 +39,9 @@ public class Update extends JobService {
     static final String REPO = "WaraGe/SmoothOS";
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
+    /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
+    static final String VERSION = "0.0.2";
+    static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;
     private static final String SESSION = "updateSession";
@@ -108,7 +111,7 @@ public class Update extends JobService {
 
     static HttpURLConnection open(String at) throws IOException {
         final HttpURLConnection h = (HttpURLConnection) new URL(at).openConnection();
-        h.setRequestProperty("User-Agent", "SmoothOS");
+        h.setRequestProperty("User-Agent", USER_AGENT);
         h.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
         h.setConnectTimeout(10000);
         h.setReadTimeout(15000);
@@ -159,9 +162,9 @@ public class Update extends JobService {
                 s = new String(Pack.read(in, 1 << 20), StandardCharsets.UTF_8);
             }
             final JSONObject o = new JSONObject(s);
-            String tag = o.optString("tag_name", "");
-            if (tag.startsWith("v") || tag.startsWith("V")) tag = tag.substring(1);
-            if (!tag.matches("\\d{1,4}(\\.\\d{1,4}){1,3}")) {
+            // Only a plain version string in a real string field: "v" alone, "vv1.0", numbers (1e999), null and booleans are refused.
+            final String tag = News.tagVersion(o.opt("tag_name"));
+            if (tag == null) {
                 why = "tag";
                 return null;
             }
@@ -169,10 +172,15 @@ public class Update extends JobService {
             final String want = "SmoothOS-" + tag + ".apk";
             final JSONArray assets = o.optJSONArray("assets");
             if (assets != null) for (int i = 0; i < assets.length(); ++i) {
-                final JSONObject a = assets.getJSONObject(i);
-                final String name = a.optString("name", "");
-                if (name.equals(want) || (apk.isEmpty() && name.startsWith("SmoothOS-") && name.endsWith(".apk"))) apk = a.optString("browser_download_url", "");
-                if (name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256")) sha = a.optString("browser_download_url", "");
+                final JSONObject a = assets.optJSONObject(i);
+                if (a == null) continue;
+                final Object nm = a.opt("name");
+                if (!(nm instanceof String)) continue;
+                final String name = (String) nm;
+                final String url = downloadUrl(a.opt("browser_download_url"));
+                if (url == null) continue;
+                if (name.equals(want)) apk = url;
+                if (name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256")) sha = url;
             }
             if (apk.isEmpty()) {
                 why = "no-apk-asset";
@@ -188,6 +196,26 @@ public class Update extends JobService {
             return null;
         } finally {
             if (h != null) h.disconnect();
+        }
+    }
+
+    /**
+     * A download URL we are willing to fetch: https on GitHub's own hosts only (github.com, api.github.com,
+     * objects.githubusercontent.com). Anything else, including another scheme or host, is null.
+     */
+    static String downloadUrl(Object raw) {
+        if (!(raw instanceof String)) return null;
+        final String s = (String) raw;
+        if (!s.startsWith("https://") || s.length() > 500) return null;
+        try {
+            final java.net.URI u = new java.net.URI(s);
+            final String host = u.getHost();
+            if (host == null) return null;
+            final String h = host.toLowerCase(java.util.Locale.ROOT);
+            if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
+            return s;
+        } catch (java.net.URISyntaxException e) {
+            return null;
         }
     }
 
@@ -291,7 +319,7 @@ public class Update extends JobService {
             final int code = h.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 final String to2 = h.getHeaderField("Location");
-                if (to2 == null || to2.isEmpty()) throw new IOException("redirect");
+                if (to2 == null || downloadUrl(to2) == null) throw new IOException("redirect");
                 h.disconnect();
                 h = open(to2);
             }

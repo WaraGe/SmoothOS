@@ -310,6 +310,8 @@ public class Broker extends Binder {
         else if (op == Vrr.OP_SETTINGS_PUT) argv = Vrr.settingsPutArgv(key, value);
         else if (op == Vrr.OP_SETTINGS_RESTORE) argv = Vrr.settingsRestoreArgv(key, value);
         else if (op == Vrr.OP_DUMPSYS_VRR) argv = new String[]{"/system/bin/dumpsys", "oplus_vrr_service"};
+        else if (op == Vrr.OP_APP_RATE) argv = Vrr.perAppArgv(key, value);
+        else if (op == Vrr.OP_ACTIVE_MODE) argv = Vrr.activeModeArgv();
         else argv = null;
         if (argv == null) {
             b.putInt("exit", -2);

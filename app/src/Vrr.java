@@ -11,8 +11,11 @@ import java.util.Map;
  *
  * <p>Kept free of Android so that tools/test.sh can hold them on a PC: the JSON patch of
  * {@code /my_product/etc/oplus_vrr_config.json} (TouchIdle), the parser for
- * {@code dumpsys oplus_vrr_service}, strict validation of backed-up settings, masking of diagnostics,
- * and the command builders (Windows CMD, PowerShell, shell) with injection defence.
+ * {@code dumpsys oplus_vrr_service}, the per-app refresh-rate request (ColorOS 17
+ * {@code oplusscreenmode} transaction 12, rateId 1=90, 2=60, 3=120, 4=144, 7=165, 0=release),
+ * the actual active display mode parser ({@code cmd display get-active-mode 0}) and the
+ * {@code service call} return-value reader, strict validation of backed-up settings, masking of
+ * diagnostics, and the command builders (Windows CMD, PowerShell, shell) with injection defence.
  *
  * <p>The original file on the device is never written to: a validated copy is bind-mounted over it
  * in PID 1's mount namespace (nsenter -t 1 -m), and a cold reboot returns to stock.
@@ -31,6 +34,16 @@ final class Vrr {
     static final String VOTE_ON = "service call oplusscreenmode 4 i32 1 i32 3";
     static final String VOTE_OFF = "service call oplusscreenmode 4 i32 0 i32 3";
 
+    /**
+     * ColorOS 17 (verified on OnePlus 15T, ColorOS 17.0.1.200) per-app request: transaction 12 is
+     * requestGameRefreshRate(String pkg, int rateId). The rate ids are not in Hz order: 1=90, 2=60,
+     * 3=120, 4=144, 7=165, and 0 releases the app's entry. The table is in-memory and cleared by a reboot.
+     */
+    static final int TX_APP_RATE = 12;
+    static final int RATE_OFF = 0, RATE_90 = 1, RATE_60 = 2, RATE_120 = 3, RATE_144 = 4, RATE_165 = 7;
+    static final String PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+";
+    static final int PACKAGE_MAX = 128;
+
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
     static final String K_MIN = "min_refresh_rate";
@@ -38,7 +51,8 @@ final class Vrr {
     static final String K_OPLUS = "oplus_customize_screen_refresh_rate";
     static final String[] SETTING_KEYS = {K_FORCE_PAD, K_PEAK, K_MIN, K_USER, K_OPLUS};
 
-    static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6;
+    static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6,
+            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8;
 
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
@@ -482,11 +496,168 @@ final class Vrr {
         return new String[]{"/system/bin/service", "call", "oplusscreenmode", "4", "i32", on ? "1" : "0", "i32", "3"};
     }
 
+    // ------------------------------------------------------------------ per-app rate & actual active mode
+
+    /**
+     * Package names that may be passed to the shell: dot-separated Java identifiers, starting with a letter,
+     * at most 128 characters. No space, semicolon, quote, slash, dollar, backtick, newline or leading digit can
+     * pass, so nothing of the value can be read as a shell token even before ProcessBuilder's argv array is used.
+     */
+    static boolean validPackage(String p) {
+        return p != null && p.length() <= PACKAGE_MAX && p.matches(PACKAGE_PATTERN);
+    }
+
+    static boolean validRateId(int id) {
+        return id == RATE_OFF || id == RATE_90 || id == RATE_60 || id == RATE_120 || id == RATE_144 || id == RATE_165;
+    }
+
+    /** Parses a decimal rateId string; -1 when it is not one of the ColorOS ids. */
+    static int parseRateId(String s) {
+        if (s == null) return -1;
+        switch (s) {
+            case "0": return RATE_OFF;
+            case "1": return RATE_90;
+            case "2": return RATE_60;
+            case "3": return RATE_120;
+            case "4": return RATE_144;
+            case "7": return RATE_165;
+            default: return -1;
+        }
+    }
+
+    /** Hz for a ColorOS rateId (1=90, 2=60, 3=120, 4=144, 7=165); 0 for anything else (including 0 = release). */
+    static int rateHz(int id) {
+        switch (id) {
+            case RATE_90: return 90;
+            case RATE_60: return 60;
+            case RATE_120: return 120;
+            case RATE_144: return 144;
+            case RATE_165: return 165;
+            default: return 0;
+        }
+    }
+
+    /** ColorOS rateId for a Hz value, or -1 when the ladder has no such step. */
+    static int rateIdForHz(int hz) {
+        switch (hz) {
+            case 90: return RATE_90;
+            case 60: return RATE_60;
+            case 120: return RATE_120;
+            case 144: return RATE_144;
+            case 165: return RATE_165;
+            default: return -1;
+        }
+    }
+
+    /**
+     * argv for `service call oplusscreenmode 12 s16 &#60;pkg&#62; i32 &#60;rateId&#62;` (no shell, no user text
+     * outside the allowlist). null when the package or the rate id is not allowed.
+     */
+    static String[] perAppArgv(String pkg, int rateId) {
+        if (!validPackage(pkg) || !validRateId(rateId)) return null;
+        return new String[]{"/system/bin/service", "call", "oplusscreenmode", String.valueOf(TX_APP_RATE), "s16", pkg, "i32", String.valueOf(rateId)};
+    }
+
+    static String[] perAppArgv(String pkg, String rateId) {
+        final int id = parseRateId(rateId);
+        return id < 0 ? null : perAppArgv(pkg, id);
+    }
+
+    /** argv for `cmd display get-active-mode 0`: the mode the display is really running now. */
+    static String[] activeModeArgv() {
+        return new String[]{"/system/bin/cmd", "display", "get-active-mode", "0"};
+    }
+
+    /** The actual active display mode as `cmd display get-active-mode 0` prints it. */
+    static final class ActiveMode {
+        boolean parsed;
+        int id = -1, width = -1, height = -1;
+        float hz = -1f;
+        String raw = "";
+
+        /** "120.00 Hz (Mode ID 1) 1680x2520" when parsed; the raw text (shortened) or "" otherwise. */
+        String text() {
+            if (!parsed) return raw;
+            final StringBuilder b = new StringBuilder();
+            b.append(String.format(java.util.Locale.ROOT, "%.2f Hz", hz));
+            if (id >= 0) b.append(" (Mode ID ").append(id).append(')');
+            if (width > 0 && height > 0) b.append(' ').append(width).append('x').append(height);
+            return b.toString();
+        }
+    }
+
+    /**
+     * Parses `Mode ID: 5, Resolution: 1216x2640, Refresh Rate: 165.00 Hz` (dsk66625's verified ColorOS 17
+     * format) and, as a fallback, a `Mode{id=1, width=1680, height=2520, refreshRate=120.0}` dump.
+     * Anything that does not state a sane refresh rate (0 &lt; hz &lt;= 1000) is left unparsed.
+     */
+    static ActiveMode parseActiveMode(String out) {
+        final ActiveMode m = new ActiveMode();
+        if (out == null) return m;
+        final String s = out.trim();
+        if (s.isEmpty()) return m;
+        m.raw = s.length() > 200 ? s.substring(0, 200) : s;
+        java.util.regex.Matcher x = java.util.regex.Pattern.compile("Mode\\s*ID\\s*:\\s*(\\d{1,5})").matcher(s);
+        if (x.find()) m.id = Integer.parseInt(x.group(1));
+        x = java.util.regex.Pattern.compile("Refresh\\s*Rate\\s*:\\s*(\\d{1,3}(?:\\.\\d{1,4})?)\\s*Hz").matcher(s);
+        if (x.find()) m.hz = parseHz(x.group(1));
+        x = java.util.regex.Pattern.compile("Resolution\\s*:\\s*(\\d{1,5})\\s*x\\s*(\\d{1,5})").matcher(s);
+        if (x.find()) {
+            m.width = Integer.parseInt(x.group(1));
+            m.height = Integer.parseInt(x.group(2));
+        }
+        if (m.hz <= 0f) {
+            x = java.util.regex.Pattern.compile("id=(\\d{1,5})").matcher(s);
+            if (x.find()) m.id = Integer.parseInt(x.group(1));
+            x = java.util.regex.Pattern.compile("refreshRate=([0-9]{1,3}(?:\\.[0-9]{1,4})?)").matcher(s);
+            if (x.find()) m.hz = parseHz(x.group(1));
+            x = java.util.regex.Pattern.compile("width=(\\d{1,5})").matcher(s);
+            if (x.find()) m.width = Integer.parseInt(x.group(1));
+            x = java.util.regex.Pattern.compile("height=(\\d{1,5})").matcher(s);
+            if (x.find()) m.height = Integer.parseInt(x.group(1));
+        }
+        if (m.hz > 0f && m.hz <= 1000f) {
+            m.parsed = true;
+        } else {
+            m.hz = -1f;
+        }
+        return m;
+    }
+
+    private static float parseHz(String s) {
+        try {
+            return Float.parseFloat(s);
+        } catch (NumberFormatException e) {
+            return -1f;
+        }
+    }
+
+    /**
+     * The boolean a `service call` returns: `Result: Parcel( 00000000 00000001 '........')` is TRUE,
+     * the same with 00000000 in the second word is FALSE. null when the output cannot be read that way.
+     */
+    static Boolean serviceResult(String out) {
+        if (out == null) return null;
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("Result\\s*:\\s*Parcel\\((.*?)\\)", java.util.regex.Pattern.DOTALL).matcher(out);
+        if (!m.find()) return null;
+        final java.util.regex.Matcher h = java.util.regex.Pattern.compile("(?<![0-9a-fA-F])([0-9a-fA-F]{8})(?![0-9a-fA-F])").matcher(m.group(1));
+        int n = 0;
+        while (h.find()) {
+            if (++n == 2) {
+                final String w = h.group(1);
+                if (w.equalsIgnoreCase("00000000")) return Boolean.FALSE;
+                if (w.equalsIgnoreCase("00000001")) return Boolean.TRUE;
+                return null;
+            }
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------------ settings backup JSON
 
     static final class Config {
         String theme = "system", language = "system";
-        boolean updatePopup = true, autoRevote = true;
+        boolean updatePopup = true, autoRevote = true, peakOne = false;
         int revoteCooldownSec = 20;
         int forcePadFloorFps = 0;
         int peakRefreshRate = 0, minRefreshRate = 0, userRefreshRate = 0;
@@ -499,25 +670,47 @@ final class Vrr {
         Config config = new Config();
     }
 
+    /** Control characters (C0 and C1), lone or paired surrogates: none belongs in a settings string. */
     private static boolean control(String s) {
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
-            if (c < 0x20 || c == 0x7f) return true;
+            if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) return true;
         }
         return false;
     }
 
+    /**
+     * A whole number field. Negative values, decimals, exponents and anything that does not fit an int are
+     * reported by name (negative / overflow / not_integer) instead of being parsed loosely.
+     */
     private static int integer(Node n, String field, int min, int max, Backup out) {
-        if (n.kind != 'n' || !n.num.matches("-?[0-9]{1,4}")) {
+        if (n.kind != 'n') {
             out.error = "field:" + field + ":not_integer";
             return 0;
         }
-        final int v = Integer.parseInt(n.num);
+        final String t = n.num;
+        if (t.startsWith("-")) {
+            out.error = "field:" + field + (t.matches("-[0-9]{1,18}") ? ":negative" : ":not_integer");
+            return 0;
+        }
+        if (!t.matches("[0-9]+")) {
+            out.error = "field:" + field + ":not_integer";
+            return 0;
+        }
+        if (t.matches("0[0-9]+") || t.matches("[0-9]{11,}")) {
+            out.error = "field:" + field + ":overflow";
+            return 0;
+        }
+        final long v = Long.parseLong(t);
+        if (v > Integer.MAX_VALUE) {
+            out.error = "field:" + field + ":overflow";
+            return 0;
+        }
         if (v < min || v > max) {
             out.error = "field:" + field + ":range";
             return 0;
         }
-        return v;
+        return (int) v;
     }
 
     private static boolean bool(Node n, String field, Backup out) {
@@ -544,6 +737,14 @@ final class Vrr {
 
     private static final String[] FIELDS = {"schema", "app", "package", "theme", "language", "updatePopup", "autoRevote",
             "revoteCooldownSec", "forcePadFloorFps", "peakRefreshRate", "minRefreshRate", "userRefreshRate", "oplusCustomizeScreenRefreshRate"};
+    /** Added in 0.0.2: optional, so a backup written by 0.0.1 still restores (as false). */
+    private static final String PEAK_ONE = "peakOne";
+
+    private static boolean knownField(String k) {
+        if (PEAK_ONE.equals(k)) return true;
+        for (String f : FIELDS) if (f.equals(k)) return true;
+        return false;
+    }
 
     /** Parses a settings backup with per-field strict checks; anything unexpected is refused whole. */
     static Backup parseBackup(String json) {
@@ -568,8 +769,8 @@ final class Vrr {
             return out;
         }
         for (String k : root.obj.keySet()) {
-            if (!Arrays.asList(FIELDS).contains(k)) {
-                out.error = "unknown_field:" + (control(k) ? "?" : k);
+            if (!knownField(k)) {
+                out.error = "unknown_field:" + (control(k) || k.length() > 64 ? "?" : k);
                 return out;
             }
         }
@@ -621,6 +822,10 @@ final class Vrr {
         }
         c.oplusCustomizeScreenRefreshRate = integer(root.obj.get("oplusCustomizeScreenRefreshRate"), "oplusCustomizeScreenRefreshRate", 0, 7, out);
         if (!out.error.isEmpty()) return out;
+        if (root.obj.containsKey(PEAK_ONE)) {
+            c.peakOne = bool(root.obj.get(PEAK_ONE), PEAK_ONE, out);
+            if (!out.error.isEmpty()) return out;
+        }
         out.ok = true;
         return out;
     }
@@ -630,6 +835,10 @@ final class Vrr {
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
             if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c == '\n') b.append("\\n");
+            else if (c == '\r') b.append("\\r");
+            else if (c == '\t') b.append("\\t");
+            else if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) b.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
             else b.append(c);
         }
         return b.append('"').toString();
@@ -649,7 +858,8 @@ final class Vrr {
                 + "  \"peakRefreshRate\": " + c.peakRefreshRate + ",\n"
                 + "  \"minRefreshRate\": " + c.minRefreshRate + ",\n"
                 + "  \"userRefreshRate\": " + c.userRefreshRate + ",\n"
-                + "  \"oplusCustomizeScreenRefreshRate\": " + c.oplusCustomizeScreenRefreshRate + "\n"
+                + "  \"oplusCustomizeScreenRefreshRate\": " + c.oplusCustomizeScreenRefreshRate + ",\n"
+                + "  \"peakOne\": " + c.peakOne + "\n"
                 + "}";
     }
 
@@ -679,13 +889,18 @@ final class Vrr {
     static String mask(String s) {
         if (s == null) return "";
         String t = s;
+        // PEM private keys: the whole block, or from an unterminated BEGIN to the end of the text.
+        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
+        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
         t = t.replaceAll("(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[email]");
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]{8,}=*", "Bearer [token]");
-        t = t.replaceAll("(?i)\\b(serial(?:no|number)?|imei|meid|android_id|ssid|bssid|wifi(?:[_ ]?(?:name|ssid|mac))?|token|password|passwd|secret|api[_ ]?key|access[_ ]?key)\\b(\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|\\S+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
+        t = t.replaceAll("(?i)\\b(?:set-)?cookie\\s*:\\s*[^\\r\\n]+", "Cookie: [masked]");
+        // key=value / key: value, including lowerCamelCase and snake_case names (apiKey, accessToken, clientSecret).
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:token|secret|password|passwd|pwd|api[_ ]?key|access[_ ]?key|private[_ ]?key|secret[_ ]?key|session[_ ]?id|cookie|authorization|serial(?:no|number)?|imei|meid|android[_ ]?id|ssid|bssid|wifi(?:[_ ]?(?:name|ssid|mac))?))\\b(\\s*[:=]\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|\\S+)", "$1$2[masked]");
         t = t.replaceAll("(?<!\\d)\\d{15,17}(?!\\d)", "[number]"); // IMEI-like long digit runs
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
         t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
@@ -731,7 +946,12 @@ final class Vrr {
                 ":: 5) temporary root (su): mount state, apply check, restore",
                 "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
                 "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json'\" | findstr /I \"touch_idle hw_enable sw_enable touch_frame_change\"",
-                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"");
+                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"",
+                ":: 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
+                "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
+                "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
+                ":: 7) actual active display mode",
+                "adb shell \"cmd display get-active-mode 0\"");
     }
 
     static String powershellText() {
@@ -753,7 +973,12 @@ final class Vrr {
                 "# 5) temporary root (su): mount state, apply check, restore",
                 "adb shell 'su -c \"nsenter -t 1 -m mount | grep oplus_vrr_config\"'",
                 "adb shell 'su -c \"nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json\"' | Select-String -Pattern 'touch_idle','hw_enable','sw_enable','touch_frame_change'",
-                "adb shell 'su -c \"nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json\"'");
+                "adb shell 'su -c \"nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json\"'",
+                "# 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
+                "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 3'",
+                "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 0'",
+                "# 7) actual active display mode",
+                "adb shell 'cmd display get-active-mode 0'");
     }
 
     static String shellText() {
@@ -775,7 +1000,12 @@ final class Vrr {
                 "# 5) temporary root (su): mount state, apply check, restore",
                 "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
                 "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json' | grep -E 'touch_idle|hw_enable|sw_enable|touch_frame_change'\"",
-                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"");
+                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"",
+                "# 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
+                "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
+                "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
+                "# 7) actual active display mode",
+                "adb shell \"cmd display get-active-mode 0\"");
     }
 
     private Vrr() {

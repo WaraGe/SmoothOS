@@ -1,5 +1,32 @@
 # 변경 내역
 
+## 0.0.2 (2026-12-28)
+
+`v0.0.1` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 2). 해외 ColorOS 17 실측 자료에서 확인된 **비루팅 앱별 주사율 지정**과 **실제 활성 모드 검증**, **최고 주사율 특수값 1 전략**을 추가하고 앱 자체 감사에서 찾은 버그를 고쳤습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**
+
+### 새 기능 (해외 ColorOS 17 검증 자료 반영)
+
+- **비루팅 앱별 주사율 지정 — `oplusscreenmode` 트랜잭션 12 (requestGameRefreshRate):** `service call oplusscreenmode 12 s16 <pkg> i32 <rateId>`(해제 `i32 0`). `rateId`는 Hz 순서가 아니라 **1=90Hz, 2=60Hz, 3=120Hz, 4=144Hz, 7=165Hz**입니다(출처: `dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot`).
+  - 패키지명은 엄격한 allowlist(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`, 최대 128자)로 검사해 셸/인젝션 문자를 완전히 막고 `ProcessBuilder` argv 배열로 실행합니다.
+  - **120Hz 페이지 → 접이식 “앱별 주사율 지정 (비루팅)”** 섹션: 보간 대상 앱(홈에서 고른 게임) 체크박스 + 직접 패키지 입력 + `120Hz`/`144Hz`/`90Hz`/`기본(해제)` 칩 + 선택 앱 일괄 적용/해제.
+  - ColorOS `oplusscreenmode`는 시스템 메모리 상태라 **재부팅하면 초기화**됨을 앱에 정직하게 안내하고, 마지막 요청을 “지정됨(재부팅 시 초기화)”로 표시합니다.
+- **실제 활성 디스플레이 모드 검증 — `cmd display get-active-mode 0`:** 결과를 파싱해 **`120.00 Hz (Mode ID 1) 1680x2520`**처럼 표시합니다. 120Hz 투표·앱별 지정·설정 적용 직후 자동으로 다시 읽고, **투표 결과와 실제 활성 주사율을 분리**합니다(`120Hz 투표 보냄 ≠ 실제 120Hz 적용됨`). 진단 요약에도 포함됩니다.
+- **최고 주사율 특수값(`1`) 전략 토글 (비루팅 선택 옵션, 기본 OFF):** `peak_refresh_rate=1`, `min_refresh_rate=1`(출처: `Kangmori/Hz120Switch`). ColorOS 17의 `SettingsObserver`가 `120.00001`/`0`으로 되돌릴 수 있음을 명시하고, 적용 전 원래값 백업 + 적용 후 `cmd display get-active-mode 0`로 실제 확인 + 끄면 원래값만 복원합니다.
+- **자체 발굴 개선 (`web_search` 1회):** `service call` 반환값(`Result: Parcel( 00000000 00000001 ... )`)을 해석해 시스템이 요청을 받아들였는지(1)/거부했는지(0) 표시하고, `OplusRefreshRateCore` 우선순위(일반 창 0 < MEMC 투표 70 < 발열 80 < 전환 애니메이션 90 < AOD 121)·`overridePeakRefreshRateIfNeed`(투표 후 peak 자동 상향)·`setAppOverrideRefreshRate`(권한 필요)·`requestRefreshRateWithToken`(트랜잭션 13, 토큰이 호출자 종료에 묶임)을 조사해 `docs/COLOROS.md`·`THIRD_PARTY.md`·README에 기록했습니다.
+
+### 보안·파서·UX 자체 감사 수정
+
+- **진단 마스킹(`Vrr.mask`) 보강:** PEM 개인키 블록(미종결 포함), lowerCamelCase/`snake_case` 비밀키(`apiKey`, `accessToken`, `clientSecret`, `mToken` 등), `Bearer`/`Basic` 인증, `Cookie`/`Set-Cookie` 헤더, 따옴표로 감싼 공백 포함 비밀 값을 가립니다. 정상 진단 줄(`mTimeOut=3500`, `peak_refresh_rate: 120.00001`, `ConfigSource=...`)은 그대로 둡니다.
+- **백업 JSON 검증 보강:** 음수(별도 `negative`), int/long 초과(`overflow`), 소수·지수(`not_integer`), C0/C1 제어문자, 서로게이트(단독·짝)를 거부하고, 내보내기의 문자열 이스케이프(`q`)도 제어문자·서로게이트를 `\uXXXX`로 안전하게 씁니다. 새 필드 `peakOne`은 **선택 항목**이라 v0.0.1 백업도 그대로 복원됩니다(없으면 false).
+- **자동 업데이트(`Update`, `News`) 검증 보강:** 태그는 실제 문자열만 받고 `"v"`, `"vv"`, `""`, 비문자열 숫자(`1e999` 포함), 접미사·5자리 이상 숫자·64자 초과를 거부합니다. 버전 비교는 오버플로 없이 임의 길이 숫자를 비교하고 `null`/비숫자 구간을 안전하게 처리합니다. 에셋은 정확한 `SmoothOS-<tag>.apk`만 고르고, 다운로드 URL·리다이렉트는 GitHub의 https 호스트만 허용합니다. `User-Agent`는 `SmoothOS/0.0.2`이며 manifest·README·CHANGELOG와 일치합니다.
+- **360dp/태블릿 가로모드 UX:** 버튼 줄을 `Ui.actions()`로 바꿔 480dp 미만에서는 세로로 쌓아 긴 라벨이 잘리지 않게 했고, 4개 칩(120Hz/144Hz/90Hz/기본)은 14sp로 줄였습니다. 설정값을 읽지 못했을 때(`?`) 입력칸이 `0`을 보여 주고, `vrrLastProblem`이 실제로 기록되도록 했습니다.
+- **문서·테스트:** `docs/COLOROS.md`, `THIRD_PARTY.md`, README 6개 언어, 앱 내 출처 문구(`Lang.SIX`)를 v0.0.2로 갱신했습니다. `VrrTest`(1,588검사)·`NewsTest`에 회귀 테스트를 추가하고 `tools/test.sh` 버전 검사에 `Update.VERSION`·`README*.md`·`versionCode 2`를 넣었습니다.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 앱별 주사율(트랜잭션 12)·`cmd display get-active-mode 0`·`peak/min=1` 전략·`service call` 반환값 해석은 해외 기기(OnePlus 15T 등) 실측 자료와 JVM 테스트만 근거로 합니다.
+- 앱별 지정과 전역 투표는 메모리 상태라 재부팅 시 초기화되고, 발열·AOD·TouchIdle이 더 우선할 수 있습니다.
+
 ## 0.0.1 (2026-12-28)
 
 **SmoothOS** 첫 정식 릴리스입니다. [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25(엔진 2)** 를 바탕으로 한 수정판(GPL-3.0-or-later + 출처 표시 예외)이고, 패키지명은 `dev.warage.smoothos`입니다. 아래 원본 변경 내역(0.25 이하)은 그대로 이어집니다.

@@ -49,6 +49,53 @@ public class NewsTest {
         is(News.newer("1.0", "0.99"), true);
         is(News.newer("0.18.5.1", "0.18.5"), true);
         is(News.newer("0.18.6", "0.18.5.1"), true);
+        // v0.0.2 audit: no overflow, no exception on odd version strings.
+        is(News.newer("999999999999999999999999.1", "0.1"), true);
+        is(News.newer("0.1", "999999999999999999999999.1"), false);
+        is(News.newer("0001.0002", "1.2"), false);
+        is(News.newer("1.2.0", "1.2"), false);
+        is(News.newer("1.2", "1.2.0"), false);
+        is(News.newer("", "1.0"), false);
+        is(News.newer("1.0", ""), true);
+        is(News.newer(null, "1.0"), false);
+        is(News.newer("1.0", null), false);
+        is(News.newer("1.x", "1.0"), false);
+        is(News.newer("1.x", "0.9"), true);
+        is(News.newer("1.-1", "1.0"), false);
+        is(News.newer("1.0.", "1.0"), false);
+        is(News.read(null, "general", "general", 2), null);
+        // v0.0.2 audit: release tag validation (Update.fetch uses News.tagVersion).
+        is(News.tagVersion("v0.0.2"), "0.0.2");
+        is(News.tagVersion("V1.2.3"), "1.2.3");
+        is(News.tagVersion("0.0.2"), "0.0.2");
+        is(News.tagVersion("v0.0"), "0.0");
+        is(News.tagVersion("v1.2.3.4"), "1.2.3.4");
+        is(News.tagVersion("v"), null);
+        is(News.tagVersion("V"), null);
+        is(News.tagVersion(""), null);
+        is(News.tagVersion("vv0.0.2"), null);
+        is(News.tagVersion("v v0.0.2"), null);
+        is(News.tagVersion(" v0.0.2"), null);
+        is(News.tagVersion("v0.0.2 "), null);
+        is(News.tagVersion("v0.0.2-beta"), null);
+        is(News.tagVersion("v0.0.2\n"), null);
+        is(News.tagVersion("v1"), null);
+        is(News.tagVersion("v1.2.3.4.5"), null);
+        is(News.tagVersion("v12345.0"), null);
+        is(News.tagVersion("v0.12345"), null);
+        is(News.tagVersion("v1e999"), null);
+        is(News.tagVersion("v0.0.2; reboot"), null);
+        is(News.tagVersion(Integer.valueOf(1)), null);
+        is(News.tagVersion(Double.valueOf(Double.POSITIVE_INFINITY)), null);
+        is(News.tagVersion(Boolean.TRUE), null);
+        is(News.tagVersion(new Object()), null);
+        is(News.tagVersion(null), null);
+        final StringBuilder veryLong = new StringBuilder("v");
+        while (veryLong.length() < 100) veryLong.append('1');
+        is(News.tagVersion(veryLong.toString()), null);
+        final StringBuilder parts = new StringBuilder("v1");
+        while (parts.length() < 80) parts.append(".1");
+        is(News.tagVersion(parts.toString()), null);
         if (a.length > 0) {  // what app/updates.py wrote
             final String[] w = a[1].split(",");
             try {

@@ -23,11 +23,18 @@ python3 - <<'PY'
 import re, sys
 from pathlib import Path
 manifest = re.search(r'android:versionName="([^"]+)"', Path('app/AndroidManifest.xml').read_text('utf-8'))[1]
+beta = int(re.search(r'android:versionCode="(\d+)"', Path('app/AndroidManifest.xml').read_text('utf-8'))[1])
 readme = re.search(r'지금 버전은 \*\*([^*]+)\*\*', Path('README.md').read_text('utf-8'))[1]
 changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_text('utf-8'), re.M)[1]
-if not manifest == readme == changelog:
-    sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}')
-print('version', manifest, 'agrees in manifest, README and CHANGELOG')
+updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
+if not manifest == readme == changelog == updater:
+    sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
+if beta != 2:
+    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 2)')
+for r in sorted(Path('.').glob('README*.md')):
+    if manifest not in r.read_text('utf-8'):
+        sys.exit(f'README missing version {manifest}: {r.name}')
+print('version', manifest, 'agrees in manifest, READMEs, CHANGELOG and Update.java')
 PY
 echo "== test build beside the app"
 python3 app/which.py

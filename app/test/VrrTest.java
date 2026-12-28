@@ -155,8 +155,7 @@ public class VrrTest {
         is(String.join(" ", Vrr.voteArgv(false)), "/system/bin/service call oplusscreenmode 4 i32 0 i32 3");
 
         // Quoting and command safety.
-        is(Vrr.shQuote("abc"), "'abc'");
-        is(Vrr.shQuote("a'b"), "'a'\\''b'");
+        is(Vrr.shQuote("abc"), "'abc'");        is(Vrr.shQuote("a'b"), "'a'\\''b'");
         boolean threw = false;
         try {
             Vrr.shQuote("a\0b");
@@ -176,6 +175,10 @@ public class VrrTest {
         final String cmd = Vrr.cmdText(), ps = Vrr.powershellText(), sh = Vrr.shellText();
         yes(cmd.contains("findstr /I \"TouchIdle mEnable mTimeOut mLowestRate\""), "CMD findstr present");
         yes(cmd.contains("adb shell \"service call oplusscreenmode 4 i32 1 i32 3\""), "CMD vote quote-safe");
+        yes(cmd.contains("adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\""), "CMD per-app rate");
+        yes(cmd.contains("adb shell \"cmd display get-active-mode 0\""), "CMD active mode");
+        yes(ps.contains("oplusscreenmode 12 s16 com.example.game i32 3") && ps.contains("cmd display get-active-mode 0"), "PowerShell per-app and active mode");
+        yes(sh.contains("oplusscreenmode 12 s16 com.example.game i32 0") && sh.contains("cmd display get-active-mode 0"), "shell per-app release and active mode");
         yes(cmd.contains("adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\""), "CMD mount check quote-safe");
         yes(cmd.contains("adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\""), "CMD restore");
         yes(ps.contains("Select-String"), "PowerShell present");
@@ -239,6 +242,48 @@ public class VrrTest {
         no(Vrr.parseBackup(json + " trailing").ok, "trailing");
         no(Vrr.parseBackup(json.replace("\"dark\"", "\"dark\", \"theme\": \"light\"")).ok, "duplicate");
         no(Vrr.parseBackup(json).ok == false, "valid still ok");
+        // v0.0.2: peakOne is optional so a 0.0.1 backup still restores as false; a wrong type is refused.
+        final Vrr.Config one = new Vrr.Config();
+        one.peakOne = true;
+        final Vrr.Backup ob = Vrr.parseBackup(Vrr.exportBackup(one));
+        yes(ob.ok, "peakOne roundtrip: " + ob.error);
+        is(ob.config.peakOne, true);
+        final String old = json.replace(",\n  \"peakOne\": false", "");
+        no(old.equals(json), "old backup really lacks peakOne");
+        final Vrr.Backup o = Vrr.parseBackup(old);
+        yes(o.ok, "0.0.1 backup without peakOne still ok: " + o.error);
+        is(o.config.peakOne, false);
+        no(Vrr.parseBackup(json.replace("\"peakOne\": false", "\"peakOne\": 1")).ok, "peakOne as number");
+        no(Vrr.parseBackup(json.replace("\"peakOne\": false", "\"peakOne\": \"true\"")).ok, "peakOne as string");
+        // Negative, overflow, leading zero and float/exponent numbers are named, never parsed loosely.
+        final Vrr.Backup neg = Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": -1"));
+        no(neg.ok, "negative refused");
+        is(neg.error, "field:peakRefreshRate:negative");
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": -0")).ok, "minus zero refused");
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": -2147483649")).ok, "negative overflow refused");
+        final Vrr.Backup ov = Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": 2147483648"));
+        no(ov.ok, "int overflow refused");
+        is(ov.error, "field:peakRefreshRate:overflow");
+        final Vrr.Backup ov2 = Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": 99999999999999999999"));
+        no(ov2.ok, "long overflow refused");
+        is(ov2.error, "field:peakRefreshRate:overflow");
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": 1e999")).ok, "1e999 refused in the JSON parser");
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": 1e2")).ok, "exponent refused as not integer");
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\": 120", "\"peakRefreshRate\": 120.0")).ok, "float refused");
+        // Surrogates and C1 controls are not text a settings field may carry.
+        no(Vrr.parseBackup(json.replace("\"dark\"", "\"\\ud800\"")).ok, "lone surrogate in theme");
+        no(Vrr.parseBackup(json.replace("\"dark\"", "\"dark\\ud83d\\ude00\"")).ok, "surrogate pair in theme");
+        no(Vrr.parseBackup(json.replace("\"dark\"", "\"dark\\u0085\"")).ok, "C1 control in theme");
+        final Vrr.Backup uf = Vrr.parseBackup(json.replace("\"theme\": \"dark\",", "\"them\\ud800e\": 1, \"theme\": \"dark\","));
+        no(uf.ok, "surrogate in unknown field name");
+        is(uf.error, "unknown_field:?");
+        // exportBackup escapes control characters, so a bad value can never break the JSON it is written into.
+        final Vrr.Config raw = new Vrr.Config();
+        raw.theme = "a\nb\"c\\d\u0001";
+        final String exported = Vrr.exportBackup(raw);
+        no(exported.contains("a\nb"), "newline escaped in export");
+        yes(exported.contains("a\\nb\\\"c\\\\d\\u0001"), "control escaped in export: " + exported);
+        no(Vrr.parseBackup(exported).ok, "bad theme still refused after roundtrip");
         final StringBuilder big = new StringBuilder(json);
         while (big.length() <= 65536) big.append(' ');
         no(Vrr.parseBackup(big.toString()).ok, "too long");
@@ -292,6 +337,129 @@ public class VrrTest {
         yes(m.contains("peak_refresh_rate: 120.00001"), "rate kept");
         is(Vrr.mask(null), "");
         is(Vrr.mask("plain text 120Hz"), "plain text 120Hz");
+
+        // v0.0.2 audit: PEM private keys, lowerCamelCase/snake_case secrets, Bearer/Basic, Cookie, quoted secrets.
+        final String more = "-----BEGIN RSA PRIVATE KEY-----\n"
+                + "MIIEowIBAAKCAQEA0123456789abcdef0123456789abcdef\n"
+                + "-----END RSA PRIVATE KEY-----\n"
+                + "apiKey=AIzaSyA1234567890abcdef refreshToken: ref_123456789 clientSecret=\"s3cr3t value\"\n"
+                + "Authorization: Basic dXNlcjpwYXNzd29yZA==\n"
+                + "Cookie: session=abc123; pref=ko\n"
+                + "Set-Cookie: sid=zzz999; Path=/; HttpOnly\n"
+                + "password=\"hunter two\" access_token='tok_abcdef123456' mToken=mtok999\n"
+                + "-----BEGIN PRIVATE KEY-----\nAAAAtruncated-without-end\n";
+        final String mm = Vrr.mask(more);
+        no(mm.contains("BEGIN RSA PRIVATE KEY"), "PEM header masked");
+        no(mm.contains("MIIEowIBAAKCAQEA"), "PEM body masked");
+        no(mm.contains("BEGIN PRIVATE KEY"), "unterminated PEM masked");
+        no(mm.contains("AAAAtruncated"), "unterminated PEM body masked");
+        no(mm.contains("AIzaSyA1234567890abcdef"), "apiKey masked");
+        no(mm.contains("ref_123456789"), "refreshToken masked");
+        no(mm.contains("s3cr3t value"), "quoted clientSecret masked");
+        yes(mm.contains("apiKey=[masked]") && mm.contains("refreshToken: [masked]"), "secret key names kept with masked values");
+        no(mm.contains("dXNlcjpwYXNzd29yZA"), "Basic auth masked");
+        no(mm.contains("abc123"), "Cookie header masked");
+        no(mm.contains("zzz999"), "Set-Cookie header masked");
+        no(mm.contains("hunter two"), "quoted password with space masked");
+        no(mm.contains("tok_abcdef123456"), "snake_case access_token masked");
+        no(mm.contains("mtok999"), "mToken masked");
+        // ordinary diagnostic lines stay as they were
+        yes(Vrr.mask("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false").equals("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false"), "normal diagnostics kept");
+    }
+
+    private static void perApp() {
+        // Strict package allowlist: dot-separated identifiers, starting with a letter, at most 128 chars.
+        yes(Vrr.validPackage("com.example.game"), "normal package");
+        yes(Vrr.validPackage("com.oplus.games"), "oplus package");
+        yes(Vrr.validPackage("a.b_c.D9"), "underscores and digits in segments");
+        no(Vrr.validPackage(null), "null package");
+        no(Vrr.validPackage(""), "empty package");
+        no(Vrr.validPackage("com"), "single segment");
+        no(Vrr.validPackage("com."), "trailing dot");
+        no(Vrr.validPackage(".com.x"), "leading dot");
+        no(Vrr.validPackage("com..x"), "empty segment");
+        no(Vrr.validPackage("1com.x"), "leading digit");
+        no(Vrr.validPackage("com.x; rm -rf /"), "semicolon refused");
+        no(Vrr.validPackage("com.x && reboot"), "ampersand refused");
+        no(Vrr.validPackage("com.x$(reboot)"), "substitution refused");
+        no(Vrr.validPackage("com.x`id`"), "backtick refused");
+        no(Vrr.validPackage("com.x'\""), "quotes refused");
+        no(Vrr.validPackage("com.x\n"), "newline refused");
+        no(Vrr.validPackage("com.x/y"), "slash refused");
+        no(Vrr.validPackage("com.x y"), "space refused");
+        no(Vrr.validPackage("com.x\u0000"), "NUL refused");
+        no(Vrr.validPackage("한글.패키지"), "non-ASCII refused");
+        final StringBuilder longName = new StringBuilder("com.a");
+        while (longName.length() < 129) longName.append('b');
+        no(Vrr.validPackage(longName.toString()), "over 128 refused");
+        yes(Vrr.validPackage(longName.substring(0, 128)), "exactly 128 accepted");
+
+        // rateId ladder: 1=90, 2=60, 3=120, 4=144, 7=165, 0=release (not in Hz order).
+        is(Vrr.rateHz(1), 90);
+        is(Vrr.rateHz(2), 60);
+        is(Vrr.rateHz(3), 120);
+        is(Vrr.rateHz(4), 144);
+        is(Vrr.rateHz(7), 165);
+        is(Vrr.rateHz(0), 0);
+        is(Vrr.rateHz(5), 0);
+        is(Vrr.rateIdForHz(90), 1);
+        is(Vrr.rateIdForHz(60), 2);
+        is(Vrr.rateIdForHz(120), 3);
+        is(Vrr.rateIdForHz(144), 4);
+        is(Vrr.rateIdForHz(165), 7);
+        is(Vrr.rateIdForHz(50), -1);
+        yes(Vrr.validRateId(0) && Vrr.validRateId(1) && Vrr.validRateId(2) && Vrr.validRateId(3) && Vrr.validRateId(4) && Vrr.validRateId(7), "allowed rate ids");
+        no(Vrr.validRateId(5) || Vrr.validRateId(6) || Vrr.validRateId(8) || Vrr.validRateId(-1), "unknown rate ids refused");
+        is(Vrr.parseRateId("3"), 3);
+        is(Vrr.parseRateId("0"), 0);
+        is(Vrr.parseRateId("7"), 7);
+        is(Vrr.parseRateId("03"), -1);
+        is(Vrr.parseRateId("8"), -1);
+        is(Vrr.parseRateId(null), -1);
+
+        final String[] argv = Vrr.perAppArgv("com.example.game", Vrr.RATE_120);
+        yes(argv != null, "per-app argv");
+        is(String.join(" ", argv), "/system/bin/service call oplusscreenmode 12 s16 com.example.game i32 3");
+        is(String.join(" ", Vrr.perAppArgv("com.example.game", "0")), "/system/bin/service call oplusscreenmode 12 s16 com.example.game i32 0");
+        is(String.join(" ", Vrr.perAppArgv("com.example.game", Vrr.RATE_165)), "/system/bin/service call oplusscreenmode 12 s16 com.example.game i32 7");
+        yes(Vrr.perAppArgv("com.x;reboot", 3) == null, "bad package gives no argv");
+        yes(Vrr.perAppArgv("com.example.game", 5) == null, "bad rate gives no argv");
+        yes(Vrr.perAppArgv("com.example.game", "9") == null, "bad rate string gives no argv");
+        yes(Vrr.perAppArgv(null, 3) == null, "null package gives no argv");
+        is(String.join(" ", Vrr.activeModeArgv()), "/system/bin/cmd display get-active-mode 0");
+
+        // `cmd display get-active-mode 0` as dsk66625 shows it.
+        final Vrr.ActiveMode m = Vrr.parseActiveMode("Mode ID: 5, Resolution: 1216x2640, Refresh Rate: 165.00 Hz\n");
+        yes(m.parsed, "active mode parsed");
+        is(m.id, 5);
+        is(m.width, 1216);
+        is(m.height, 2640);
+        is(m.hz, 165.0f);
+        is(m.text(), "165.00 Hz (Mode ID 5) 1216x2640");
+        final Vrr.ActiveMode opd = Vrr.parseActiveMode("Mode ID: 1, Resolution: 1680x2520, Refresh Rate: 120.00 Hz");
+        is(opd.text(), "120.00 Hz (Mode ID 1) 1680x2520");
+        final Vrr.ActiveMode alt = Vrr.parseActiveMode("Display 0: Mode{id=2, width=1080, height=2344, refreshRate=90.0}");
+        yes(alt.parsed, "fallback dump parsed");
+        is(alt.id, 2);
+        is(alt.hz, 90.0f);
+        is(alt.width, 1080);
+        is(alt.height, 2344);
+        no(Vrr.parseActiveMode("").parsed, "empty active mode");
+        no(Vrr.parseActiveMode(null).parsed, "null active mode");
+        no(Vrr.parseActiveMode("error: permission denied").parsed, "error text not parsed");
+        final Vrr.ActiveMode weird = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 9999.00 Hz");
+        no(weird.parsed, "absurd rate not parsed");
+        no(Vrr.parseActiveMode("Refresh Rate: 0.00 Hz").parsed, "zero rate not parsed");
+        is(Vrr.parseActiveMode("error: unknown").text(), "error: unknown");
+
+        // The boolean `service call` returns: second word of Result: Parcel( ... ).
+        is(Vrr.serviceResult("Result: Parcel( 00000000 00000001 '........')"), Boolean.TRUE);
+        is(Vrr.serviceResult("Result: Parcel(\n  00000000 00000001 '........')"), Boolean.TRUE);
+        is(Vrr.serviceResult("Result: Parcel( 00000000 00000000 '........')"), Boolean.FALSE);
+        is(Vrr.serviceResult("Result: Parcel( 00000000 00000002 '........')"), null);
+        is(Vrr.serviceResult("Error: not found"), null);
+        is(Vrr.serviceResult(null), null);
+        is(Vrr.serviceResult("Result: Parcel()"), null);
     }
 
     private static void languages() {
@@ -324,6 +492,14 @@ public class VrrTest {
         Lang.set("en");
         yes(Lang.f("s_cooldown_option", 20).contains("20"), "f formats");
         yes(Lang.f("s_revote_stats", 3, "now").contains("3") && Lang.f("s_revote_stats", 3, "now").contains("now"), "f two args");
+        yes(Lang.f("s_app_applied", 2, "120Hz").contains("2") && Lang.f("s_app_applied", 2, "120Hz").contains("120Hz"), "f per-app summary");
+        yes(Lang.f("s_app_assigned", "120Hz").contains("120Hz"), "f assigned");
+        // v0.0.2 credit text names the right version in all six languages
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            yes(Lang.s("s_credit_text").contains("v0.0.2"), "credit version 0.0.2 in " + code);
+            no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
+        }
         Lang.set("system");
     }
 
@@ -335,6 +511,7 @@ public class VrrTest {
         backup();
         revote();
         mask();
+        perApp();
         System.out.println("vrr ok (" + checks + " checks)");
     }
 }

@@ -123,6 +123,32 @@ final class Ui {
         return c;
     }
 
+    /**
+     * Buttons side by side when the screen is at least 480 dp wide, and one under another on a 360 dp phone so that
+     * long labels wrap instead of being cut off at the edge. Buttons put into a stacked row fill its width.
+     */
+    static LinearLayout actions(Context a, LinearLayout into) {
+        final LinearLayout c = new LinearLayout(a);
+        final boolean beside = a.getResources().getConfiguration().screenWidthDp >= 480;
+        c.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        c.setBaselineAligned(false);
+        if (beside) {
+            c.setGravity(Gravity.CENTER_VERTICAL);
+            c.setTag("row");
+        } else {
+            c.setTag("stack");
+        }
+        into.addView(c, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return c;
+    }
+
+    /** Space to the left of a button in a row; nothing when the buttons are stacked one under another. */
+    static void sep(View v, float d) {
+        final android.view.ViewParent p = v.getParent();
+        if (p instanceof LinearLayout && ((LinearLayout) p).getOrientation() == LinearLayout.HORIZONTAL)
+            ((LinearLayout.LayoutParams) v.getLayoutParams()).leftMargin = dp(v, d);
+    }
+
     static LinearLayout column(Context a) {
         final LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
@@ -176,6 +202,17 @@ final class Ui {
         look(b, primary);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         l.topMargin = into.getOrientation() == LinearLayout.VERTICAL ? dp(a, 12) : 0;  // in a line, the line has the space above
+        if (into.getOrientation() == LinearLayout.VERTICAL && "stack".equals(into.getTag())) {
+            l.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            b.setMinimumWidth(0);
+            b.setMinWidth(0);
+        } else if (into.getOrientation() == LinearLayout.HORIZONTAL && "row".equals(into.getTag())) {
+            // share the row equally and wrap the label inside the half instead of being cut off at the edge
+            l.width = 0;
+            l.weight = 1;
+            b.setMinimumWidth(0);
+            b.setMinWidth(0);
+        }
         into.addView(b, l);
         return b;
     }
@@ -221,6 +258,11 @@ final class Ui {
 
     /** One of a few, side by side. The ids are `first`, `first` + 1 and so on, in the given order. */
     static RadioGroup choice(Context a, LinearLayout into, int first, String... names) {
+        return choice(a, into, first, 16f, names);
+    }
+
+    /** Same, with a smaller text size for four chips on a 360 dp screen. */
+    static RadioGroup choice(Context a, LinearLayout into, int first, float textSp, String... names) {
         final RadioGroup g = new RadioGroup(a);
         g.setOrientation(LinearLayout.HORIZONTAL);
         g.setBackground(shape(a, CARD, 12, 0));
@@ -232,7 +274,7 @@ final class Ui {
             r.setText(names[i]);
             r.setButtonDrawable(null);
             r.setGravity(Gravity.CENTER);
-            r.setTextSize(16);
+            r.setTextSize(textSp);
             r.setMinHeight(dp(a, 48));
             r.setPadding(p, p, p, p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));

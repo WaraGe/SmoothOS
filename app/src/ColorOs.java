@@ -50,6 +50,7 @@ final class ColorOs {
     static volatile String diag = "";
     static volatile String diagAt = "";
     static volatile float hz, maxHz;
+    static volatile Vrr.ActiveMode activeMode = new Vrr.ActiveMode();
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
 
@@ -188,6 +189,29 @@ final class ColorOs {
         return r.ok() ? r.out : "";
     }
 
+    /**
+     * The mode the display is really running now: `cmd display get-active-mode 0` through the helper (adb shell),
+     * through su, or directly. A vote or a per-app request only says the system took the request; this is what
+     * the panel is actually showing (TouchIdle, heat and app policy can still lower it).
+     */
+    static Vrr.ActiveMode readActiveMode() {
+        String out = "";
+        if (Link.alive()) {
+            final Bundle b = Link.shell(Vrr.OP_ACTIVE_MODE, null, null);
+            if (b != null && b.getInt("exit", -1) == 0) out = b.getString("out", "");
+        }
+        if (out.trim().isEmpty()) {
+            R r = exec(Vrr.activeModeArgv(), null, 10);
+            if (!r.ok() || r.out.trim().isEmpty()) {
+                if (checkRoot(false)) r = su("cmd display get-active-mode 0", null, 10);
+            }
+            out = r.ok() ? r.out : "";
+        }
+        final Vrr.ActiveMode m = Vrr.parseActiveMode(out);
+        activeMode = m;
+        return m;
+    }
+
     static String readSetting(Context c, String key) {
         try {
             final String ns = Vrr.namespaceOf(key);
@@ -315,7 +339,7 @@ final class ColorOs {
                 final int exit = b.getInt("exit", -1);
                 if (exit == 0) {
                     noteVote();
-                    return new Result(true, Lang.s("s_vote_sent"), false);
+                    return voteResult(on, Vrr.serviceResult(b.getString("out", "")));
                 }
                 why = b.getString("out", "") + " " + b.getString("err", "");
             }
@@ -324,11 +348,105 @@ final class ColorOs {
             final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
             if (r.ok()) {
                 noteVote();
-                return new Result(true, Lang.s("s_vote_sent"), false);
+                return voteResult(on, Vrr.serviceResult(r.out));
             }
             why = r.text();
         }
         return new Result(false, why.trim().isEmpty() ? Lang.s("s_vote_need") : Lang.s("s_vote_bad") + why.trim(), false);
+    }
+
+    /** Says whether the system took the vote (the boolean `service call` returned) and what mode the display really uses now. */
+    private static Result voteResult(boolean on, Boolean accepted) {
+        final Vrr.ActiveMode m = readActiveMode();
+        final StringBuilder b = new StringBuilder(Lang.s(on ? "s_vote_sent" : "s_vote_cleared"));
+        if (accepted != null) b.append(' ').append(accepted ? Lang.s("s_request_accepted") : Lang.s("s_request_rejected"));
+        b.append(" · ").append(Lang.s("s_actual_short")).append(": ").append(m.parsed ? m.text() : Lang.s("s_unknown"));
+        return new Result(!Boolean.FALSE.equals(accepted), b.toString(), false);
+    }
+
+    // ------------------------------------------------------------------ per-app refresh rate (no root, ColorOS 17)
+
+    private static final String PREF_APP_RATE = "appRate.";
+
+    /** What was last asked for each package (reference only: the system keeps it in memory and a reboot clears it). */
+    static Map<String, Integer> appRates(Context c) {
+        final Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet()) {
+            if (e.getKey() == null || !e.getKey().startsWith(PREF_APP_RATE)) continue;
+            final String pkg = e.getKey().substring(PREF_APP_RATE.length());
+            if (!Vrr.validPackage(pkg) || !(e.getValue() instanceof Integer)) continue;
+            final int id = (Integer) e.getValue();
+            if (id == Vrr.RATE_OFF || !Vrr.validRateId(id)) continue;
+            out.put(pkg, id);
+        }
+        return out;
+    }
+
+    /**
+     * Sends `service call oplusscreenmode 12 s16 &#60;pkg&#62; i32 &#60;rateId&#62;` (rateId 0 releases) through the helper
+     * or su, then reads `cmd display get-active-mode 0` to say what the display is really running.
+     */
+    static Result appRate(Context c, String pkg, int rateId) {
+        busy = true;
+        try {
+            if (!Vrr.validPackage(pkg)) return new Result(false, Lang.s("s_invalid_package") + pkg, false);
+            if (!Vrr.validRateId(rateId)) return new Result(false, Lang.s("s_app_rate_bad") + rateId, false);
+            String why = "";
+            if (Link.alive()) {
+                final Bundle b = Link.shell(Vrr.OP_APP_RATE, pkg, String.valueOf(rateId));
+                if (b != null) {
+                    if (b.getInt("exit", -1) == 0) return appRateResult(c, pkg, rateId, Vrr.serviceResult(b.getString("out", "")));
+                    why = b.getString("out", "") + " " + b.getString("err", "");
+                }
+            }
+            if (checkRoot(false)) {
+                final String[] argv = Vrr.perAppArgv(pkg, rateId);
+                if (argv != null) {
+                    final StringBuilder cmd = new StringBuilder();
+                    for (String a : argv) {
+                        if (cmd.length() > 0) cmd.append(' ');
+                        cmd.append(Vrr.shQuote(a));
+                    }
+                    final R r = su(cmd.toString(), null, 10);
+                    if (r.ok()) return appRateResult(c, pkg, rateId, Vrr.serviceResult(r.out));
+                    why = r.text();
+                }
+            }
+            if (why.trim().isEmpty()) return new Result(false, Lang.s("s_vote_need"), false);
+            return new Result(false, Lang.s("s_app_rate_bad") + why.trim(), false);
+        } finally {
+            busy = false;
+        }
+    }
+
+    private static Result appRateResult(Context c, String pkg, int rateId, Boolean accepted) {
+        if (accepted == null || accepted) {  // a refused request is not kept as an assignment
+            if (rateId == Vrr.RATE_OFF) prefs(c).edit().remove(PREF_APP_RATE + pkg).apply();
+            else prefs(c).edit().putInt(PREF_APP_RATE + pkg, rateId).apply();
+        }
+        final Vrr.ActiveMode m = readActiveMode();
+        final String target = rateId == Vrr.RATE_OFF ? Lang.s("s_app_rate_off") : Vrr.rateHz(rateId) + "Hz";
+        final StringBuilder b = new StringBuilder(Lang.f("s_app_rate_sent", pkg, target));
+        if (accepted != null) b.append(' ').append(accepted ? Lang.s("s_request_accepted") : Lang.s("s_request_rejected"));
+        b.append(" · ").append(Lang.s("s_actual_short")).append(": ").append(m.parsed ? m.text() : Lang.s("s_unknown"));
+        return new Result(!Boolean.FALSE.equals(accepted), b.toString(), false);
+    }
+
+    /** Applies one rate to several packages, then reports the actual active mode once. */
+    static Result appRates(Context c, java.util.Collection<String> pkgs, int rateId) {
+        if (pkgs.isEmpty()) return new Result(false, Lang.s("s_app_no_target"), false);
+        int ok = 0;
+        final StringBuilder bad = new StringBuilder();
+        for (String pkg : pkgs) {
+            final Result r = appRate(c, pkg, rateId);
+            if (r.ok) ++ok;
+            else bad.append('\n').append(pkg).append(": ").append(r.message);
+        }
+        final Vrr.ActiveMode m = readActiveMode();
+        final String summary = rateId == Vrr.RATE_OFF ? Lang.f("s_app_cleared", ok) : Lang.f("s_app_applied", ok, Vrr.rateHz(rateId) + "Hz");
+        final String msg = summary + (bad.length() > 0 ? "\n" + Lang.s("s_app_rate_bad") + bad : "")
+                + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown"));
+        return new Result(ok > 0 && bad.length() == 0, msg, false);
     }
 
     private static void noteVote() {
@@ -347,10 +465,11 @@ final class ColorOs {
     /** Writes one validated setting through the helper (no root) or su. Returns "" or an error. */
     static String putSetting(Context c, String key, String value, boolean restore) {
         if (restore ? !Vrr.validStoredValue(key, value) : !Vrr.validSettingValue(key, value)) return Lang.s("s_invalid_value") + key;
+        String why = "";
         if (Link.alive()) {
             final Bundle b = Link.shell(restore ? Vrr.OP_SETTINGS_RESTORE : Vrr.OP_SETTINGS_PUT, key, value);
             if (b != null && b.getInt("exit", -1) == 0) return "";
-            if (b != null) return Lang.s("s_vote_bad") + b.getString("err", "") + " " + b.getString("out", "");
+            if (b != null) why = Lang.s("s_vote_bad") + b.getString("err", "") + " " + b.getString("out", "");
         }
         if (checkRoot(false)) {
             final String[] argv = restore ? Vrr.settingsRestoreArgv(key, value) : Vrr.settingsPutArgv(key, value);
@@ -364,7 +483,7 @@ final class ColorOs {
             if (r.ok()) return "";
             return Lang.s("s_vote_bad") + r.text();
         }
-        return Lang.s("s_vote_need");
+        return !why.isEmpty() ? why : Lang.s("s_vote_need");
     }
 
     /** Applies the five values after saving the device's originals once. `values` holds validated strings. */
@@ -382,14 +501,19 @@ final class ColorOs {
             if (!why.isEmpty()) return new Result(false, why, false);
             prefs(c).edit().putString(PREF_VAL + e.getKey(), e.getValue()).apply();
         }
-        return new Result(true, Lang.s("s_values_applied"), false);
+        final Vrr.ActiveMode m = readActiveMode();
+        return new Result(true, Lang.s("s_values_applied") + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
     }
 
     static Result restoreSettings(Context c) {
+        return restoreSettings(c, Vrr.SETTING_KEYS);
+    }
+
+    static Result restoreSettings(Context c, String... keys) {
         final SharedPreferences p = prefs(c);
         boolean any = false;
         final StringBuilder bad = new StringBuilder();
-        for (String k : Vrr.SETTING_KEYS) {
+        for (String k : keys) {
             final String orig = p.getString(PREF_ORIG + k, null);
             if (orig == null) continue;
             any = true;
@@ -397,7 +521,40 @@ final class ColorOs {
             if (!why.isEmpty()) bad.append("\n").append(k).append(": ").append(why);
         }
         if (!any) return new Result(false, Lang.s("s_values_noorig"), false);
+        if (bad.length() == 0) readActiveMode();
         return new Result(bad.length() == 0, bad.length() == 0 ? Lang.s("s_values_restored") : Lang.s("s_vote_bad") + bad, false);
+    }
+
+    /**
+     * Kangmori/Hz120Switch's highest-tier special value: peak_refresh_rate=1 and min_refresh_rate=1 (some
+     * ColorOS 16/17 models take 1 as "the top rate"). The originals are saved through applySettings before
+     * anything is written; turning it off restores just those two. The actual active mode is read afterwards.
+     */
+    static Result applyPeakOne(Context c, boolean on) {
+        final SharedPreferences p = prefs(c);
+        final Vrr.ActiveMode m;
+        if (on) {
+            final Map<String, String> vals = new LinkedHashMap<>();
+            vals.put(Vrr.K_PEAK, "1");
+            vals.put(Vrr.K_MIN, "1");
+            final Result r = applySettings(c, vals);
+            if (!r.ok) return r;
+            p.edit().putBoolean("peakOne", true).apply();
+            return r;
+        }
+        final boolean saved = p.contains(PREF_ORIG + Vrr.K_PEAK) || p.contains(PREF_ORIG + Vrr.K_MIN);
+        Result r;
+        if (saved) {
+            r = restoreSettings(c, Vrr.K_PEAK, Vrr.K_MIN);
+        } else {
+            final Map<String, String> vals = new LinkedHashMap<>();
+            vals.put(Vrr.K_PEAK, "0");
+            vals.put(Vrr.K_MIN, "0");
+            r = applySettings(c, vals);
+        }
+        p.edit().putBoolean("peakOne", false).apply();
+        m = readActiveMode();
+        return new Result(r.ok, r.message + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
     }
 
     // ------------------------------------------------------------------ diagnostics
@@ -414,6 +571,7 @@ final class ColorOs {
         }
         final String dump = dumpsysVrr();
         vrr = Vrr.parseDumpsys(dump);
+        final Vrr.ActiveMode active = readActiveMode();
 
         String version = "?";
         try {
@@ -433,6 +591,16 @@ final class ColorOs {
         if (!ota.isEmpty()) b.append(", ota ").append(ota);
         b.append("\n");
         b.append(Lang.ko("- 현재 주사율: ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz / 최대 %.1f Hz", hz, maxHz)).append("\n");
+        b.append(Lang.ko("- 실제 활성 모드(cmd display get-active-mode 0): ")).append(active.parsed ? active.text() : (active.raw.isEmpty() ? Lang.ko("확인 불가") : Lang.ko("해석 불가: ") + active.raw)).append("\n");
+        final Map<String, Integer> rates = appRates(c);
+        if (rates.isEmpty()) {
+            b.append(Lang.ko("- 앱별 주사율 지정(마지막 요청): 없음\n"));
+        } else {
+            b.append(Lang.ko("- 앱별 주사율 지정(마지막 요청, 재부팅 시 시스템에서 초기화): "));
+            for (Map.Entry<String, Integer> e : rates.entrySet()) b.append(e.getKey()).append('=').append(Vrr.rateHz(e.getValue())).append("Hz ");
+            b.append("\n");
+        }
+        b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- TouchIdle 패치 마운트: ")).append(!rooted ? Lang.ko("확인 불가(비루팅)") : mnt ? Lang.ko("적용됨 (bind-mount)") : Lang.ko("미적용")).append("\n");
         if (!mountLine.isEmpty()) b.append(Lang.ko("  mount: ")).append(mountLine).append("\n");
         if (!visible.isEmpty()) {
@@ -502,6 +670,7 @@ final class ColorOs {
         if (!java.util.Arrays.asList(Vrr.LANGUAGES).contains(cfg.language)) cfg.language = "system";
         cfg.updatePopup = p.getBoolean("updatePopup", true);
         cfg.autoRevote = p.getBoolean("autoRevote", true);
+        cfg.peakOne = p.getBoolean("peakOne", false);
         cfg.revoteCooldownSec = Math.max(5, Math.min(600, p.getInt("revoteCooldownSec", 20)));
         cfg.forcePadFloorFps = intOr(readSetting(c, Vrr.K_FORCE_PAD), 0);
         cfg.peakRefreshRate = intOr(readSetting(c, Vrr.K_PEAK), 0);
@@ -527,12 +696,13 @@ final class ColorOs {
         final SharedPreferences.Editor e = prefs(c).edit();
         e.putString("theme", cfg.theme).putString("language", cfg.language)
                 .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
+                .putBoolean("peakOne", cfg.peakOne)
                 .putInt("revoteCooldownSec", cfg.revoteCooldownSec).apply();
         Lang.set(cfg.language);
         final Map<String, String> vals = new LinkedHashMap<>();
         vals.put(Vrr.K_FORCE_PAD, String.valueOf(cfg.forcePadFloorFps));
-        vals.put(Vrr.K_PEAK, String.valueOf(cfg.peakRefreshRate));
-        vals.put(Vrr.K_MIN, String.valueOf(cfg.minRefreshRate));
+        vals.put(Vrr.K_PEAK, cfg.peakOne ? "1" : String.valueOf(cfg.peakRefreshRate));
+        vals.put(Vrr.K_MIN, cfg.peakOne ? "1" : String.valueOf(cfg.minRefreshRate));
         vals.put(Vrr.K_USER, String.valueOf(cfg.userRefreshRate));
         vals.put(Vrr.K_OPLUS, String.valueOf(cfg.oplusCustomizeScreenRefreshRate));
         Link.send();
