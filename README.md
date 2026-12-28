@@ -7,8 +7,8 @@
 안드로이드 화면의 프레임 사이에 새 프레임을 넣어 주는 앱 **SmoothOS**입니다. 오픈소스 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25(엔진 2)** 를 바탕으로, OPPO Pad Mini **OPD2515 (ColorOS 17.0.1.201 CN01)** 의 **TouchIdle(OTI)** 정책 때문에 마지막 터치 후 2.5~3.5초가 지나면 SW 그리기만 60Hz로 떨어지는 문제를 **비루팅(순정)과 임시 루팅(su) 두 모드**에서 최대한 해결하도록 고친 수정판입니다.
 
 - 앱 이름: **SmoothOS** · 패키지: **`dev.warage.smoothos`** · 저장소: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 지금 버전은 **0.1.0** (versionCode 10)이고, 엔진 **2**가 들어 있습니다.
-- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.1.0.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
+- 지금 버전은 **0.1.1** (versionCode 11)이고, 엔진 **2**가 들어 있습니다.
+- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.1.1.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **실기기 검증 전입니다.** OPD2515 순정과 임시 루팅 어느 쪽에서도 아직 실기기로 확인하지 않았고, 코드·단위 테스트(JVM)만 통과했습니다. TouchIdle 해제·120Hz 투표·주사율 설정·자동 재투표·게임 어시스턴트 우회는 모두 기기에서 결과를 직접 확인해야 합니다. 앱 안에도 같은 한계를 표시합니다.
@@ -68,6 +68,9 @@
 - **자동 재투표 진동 방지 백오프 (v0.1.0):** 자동 재투표가 **30초 안에 2번** 몰리면 다음 자동 재투표를 **1분 → 2분 → 4분 → 8분**(최대 8분)으로 늦추는 `RevoteBackoff`를 추가했습니다. **120Hz가 60초 이상 안정 유지**(패널 최대의 75% 이상)되거나 사용자가 **[120Hz 투표]/[재투표 백오프 초기화]**를 누르면 단계가 풀립니다. NTP·수동 시계 변경으로 시계가 뒤로 가도 영구 차단되지 않게 처리했고, **120Hz 페이지·상태 줄·진단**에 정직한 단계와 다음 재시도 가능 시각을 6개 언어로 표시합니다. 기존 10분 8회·쿨다운·배터리 15% 한도는 그대로입니다.
 - **원탭 120Hz 상태 보고서 복사 (v0.1.0):** Doctor 7행·**마지막 점검 시각**·**최근 상태 변화(최대 5건)**·**투표/활성 모드/timestats FPS/재투표 백오프 상태**·**기기 환경(민감정보 없음)**을 깔끔한 평문 보고서 하나로 합쳐 원탭 복사합니다(`Vrr.stateReport`, `Vrr.mask` 필수 적용). 진단에는 자동 재투표 직후 주사율도 기록합니다.
 - **자체 발굴 (v0.1.0, `web_search` 1회 — 원리만 참고, 코드 미복사) + v0.1.0 감사:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) 0.23.5·0.24가 “되돌린 횟수와 그 직후의 주사율을 진단 기록에 남깁니다”라고 한 점을 반영해 `Broker`가 자동 재투표 다음 틱의 주사율(`lastRevoteHz`)을 기록하고 상태 줄·보고서·진단에 `직후 N Hz`로 표시합니다(0.24에서 ColorOS 120Hz 요청 실험 기능은 제외, 0.25가 2026-12-27 최신). 감사에서는 큰따옴표 JSON 키(`"password": ...`)·IPv6 zone ID·Amex 카드·하이픈 없는 유선 전화·Stripe webhook/PyPI/DigitalOcean 토큰·URL 쿼리 토큰 마스킹을 추가하고, 테스트 코드의 가짜 토큰 리터럴을 런타임 조합으로 바꿨습니다.
+- **120Hz Doctor 행별 원탭 상세 · 조치 다이얼로그 (v0.1.1):** Doctor 7행을 각각 탭하면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`가 열려 ① 현재 판정(`확인됨`/`주의·조치 필요`/`미확인`) ② 실제로 읽은 근거 ③ 용어 설명(Glossary) 연동 쉬운 한 줄 설명·주의점 ④ 그 행의 복사 전용 맞춤 명령(비루팅/임시 루팅(su) 구역 분리, allowlist 검증)을 보여 주고 **`[이 명령 복사]`** 버튼으로 명령을 복사합니다. 조치가 필요 없는 행은 읽기 전용 확인 명령을 보여 줍니다. 각 행은 리플·포커스 표시가 있는 탭 가능한 행이며 360dp·태블릿 가로에서 줄바꿈됩니다. 용어 설명에 **보간 도우미/임시 루팅(su)**과 **활성 디스플레이 모드** 2개를 추가해 7행 모두에 용어가 연결됩니다.
+- **통합 120Hz 상태 보고서 공유 (v0.1.1):** `[120Hz 상태 보고서 복사]` 옆에 **`[보고서 공유]`** 버튼을 추가했습니다. 같은 보고서를 항상 `Vrr.mask`로 마스킹한 뒤 `Intent.ACTION_SEND`(`text/plain`)로 Android 공유 시트에 넘기며, **새 권한·새 provider 없이** 공유할 앱이 없으면 클립보드에 복사합니다. 두 버튼은 `Ui.actions`로 태블릿 가로에서는 나란히, 360dp 폰에서는 위아래로 놓입니다.
+- **자체 발굴 (v0.1.1, `web_search` 1회 — 원리만 참고, 코드 미복사) + v0.1.1 감사:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG 0.23.3은 “유튜브처럼 화면 맨 앞의 앱이 주사율을 직접 요청하면, 앱이 화면을 120Hz로 맞춰 두어도 Android가 그 요청을 따라 60Hz나 30Hz로 내렸다”고 기록합니다(0.25가 최신). 반영: 활성 모드가 최대보다 낮을 때 Doctor 4번 행·보고서에 “맨 앞의 영상 앱이 스스로 낮은 주사율(예: 30fps 영상의 60Hz)을 요청했을 수도 있습니다 — 그 앱을 닫거나 앱별 주사율로 지정한 뒤 다시 확인하세요” 주의점을 6개 언어로 표시합니다. 감사에서는 `RevoteBackoff`의 이상 시계(`Long.MAX_VALUE`) 오버플로로 음수 대기가 생기던 문제, `Vrr.docDetailText` 범위 밖 행 오독, `docKeysSummary(null)`·`exportBackup` null 필드 NPE, `diffBackup` 제어문자, `stateReport` null 버전을 고치고, 마스킹에 Discord webhook URL·한국 사업자등록번호·긴 URL userinfo(1,024자)를 추가했습니다. **권한 9개 그대로, `.github/workflows` 추가 없음.**
 - **상태 변화 감지 · 최근 점검 변화 이력 (v0.0.9):** `120Hz Doctor`·진단이 끝날 때마다 주요 스냅샷(`boot_id`/부팅 시각, `TouchIdle mEnable`, `mount --bind`, `force_pad_floor_fps`, `peak_refresh_rate`, `min_refresh_rate`, 실제 활성 모드)을 이 기기에 **최대 16건**(`SharedPreferences`, 권한 추가 없음) 저장합니다. 직전 기록과 비교해 풀림·변경(`mEnable false → true`, `mount 유지 → 해제`, `floor 60 → 0`, `peak 120 → 60`, 활성 모드 하락, 재부팅 감지)이 있으면 **120Hz 페이지 맨 위에 변화 경고 배지**를 표시하고, 접이식 **최근 점검 변화 이력** 카드에서 최신순 기록과 **`[이력 비우기 (N건)]`**(불투명 `Ui.dialog`가 지울 개수를 표시)를 제공합니다. 같은 상태가 반복되면 새 줄 대신 시각만 갱신하고, 손상된 JSON·비정상 필드·8KB 경계 잘림은 완전한 항목만 살려 안전하게 복구합니다(실패해도 앱은 멈추지 않음).
 - **비루팅(순정) 실전 체크 3가지 (v0.0.9):** Doctor 카드 아래 접이식 안내에 ① 시스템 디스플레이 설정(화면 주사율 ‘높음’/‘자동’ — ‘표준/60Hz’면 투표도 무시) ② 게임 어시스턴트에 게임 등록 ③ 전역 120Hz 투표와 앱별 지정의 배타성(Doctor 6번 행 충돌 안내)을 6개 언어로 정리했습니다. 해외 기기·앱 보고 기반이며 OPD2515에서 모두 확인하지 못했다고 앱에 명시합니다.
 - **자체 발굴 (v0.0.9, `web_search` 1회 — 원리만 참고, 코드 미복사):** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG 0.23.5·0.24에서 OPD2515(Android 17)는 앱의 낮은 주사율 요청을 막는 설정을 넣자 화면이 120Hz로 돌아왔고, 30초 안에 6번 떨어지면 1·2·4·8분으로 쉬는 이유는 “자주 오르내리면 60Hz에 머무는 것보다 보기 나쁘다”는 관찰이 있었습니다. 반영: 자동 재투표 접기에 6개 언어 주의문(`s_autorevote_caution`: 잦은 되돌림은 오르내림이 더 눈에 띌 수 있고 10분 8회·쿨다운으로 제한하니 계속 떨어지면 쿨다운을 늘리라)을 추가했습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·릴리스 노트에 기록했습니다.
@@ -103,7 +106,7 @@
 
 ## 설치와 사용
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.1.0.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.1.1.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
 2. 보간을 쓰려면 앱의 **연결** 페이지에서 이 기기에 등록하거나(와이파이 + 무선 디버깅) 같은 기기의 adb로 연결합니다. 등록·자동 연결 방식은 원본 v0.25와 같고, **별도 Shizuku 앱은 필요 없습니다** (앱의 adb 셸 도우미가 같은 역할).
 3. **120Hz** 페이지에서:
    - 상태 배지(임시 루팅/비루팅)와 TouchIdle·마운트·현재 주사율을 확인합니다.
@@ -145,6 +148,7 @@ bash tools/test.sh
 - **v0.0.7 미검증:** `?` 용어 설명 버튼·접이식 용어 카드 배치(360dp·태블릿 가로), `[현재 상태 확인 4줄 복사]`·`[Doctor 조치 필요 항목만 복사]`의 클립보드 내용과 PowerShell/CMD 실제 실행, `PRIORITY_MEMC` 우선순위 양보·140레벨 강제 잠금 주의 표시는 OPD2515·PC에서 확인 전입니다. 우선순위 표와 “잠금 성공 표시에도 실제 60Hz” 사례는 해외 보고입니다.
 - **v0.0.8 미검증:** 백업 복원 Diff 미리보기 대화상자의 360dp·태블릿 가로 줄바꿈, 마지막 점검 시각 표시와 24시간 판정, What's New 배지 배치와 TalkBack 닫기 포커스 이동, 최고 미만 peak/min 안내 표시는 OPD2515에서 확인 전입니다. 90Hz 등 최고 미만 고정의 한계와 165Hz 유휴 33Hz 관찰은 해외 기기·앱 보고입니다.
 - **v0.1.0 미검증:** 자동 재투표 백오프(1→2→4→8분·안정 60초 해제·시계 역행 처리)의 실기기 효과, 원탭 120Hz 상태 보고서 복사와 백오프 상태 줄·초기화 버튼의 360dp·태블릿 가로 줄바꿈·TalkBack, `lastRevoteHz` 표시는 OPD2515에서 확인 전입니다. 백오프는 보간 프로그램(Broker)이 도는 동안에만 적용되며, 앱을 다시 열거나 보간을 끄면 상태가 초기화됩니다.
+- **v0.1.1 미검증:** Doctor 행 탭 다이얼로그(판정·근거·용어·복사 명령)의 360dp·태블릿 가로 레이아웃과 TalkBack, `[보고서 공유]`의 Android 공유 시트 동작·공유 대상 앱, 활성 모드 주의점 표시, 용어 2개 추가는 OPD2515 실기기에서 확인 전입니다.
 - **v0.0.9 미검증:** 변화 경고 배지·최근 점검 변화 이력 카드·이력 비우기 확인 창의 360dp·태블릿 가로 줄바꿈과 TalkBack, 비루팅 체크 3가지·자동 재투표 주의문 표시, 8KB 경계 복구 동작은 OPD2515 실기기에서 확인 전입니다. 스냅샷은 앱이 진단을 완료했을 때만 기록되며, 비루팅·`dumpsys` 실패 시 `mount`·`TouchIdle`은 미상으로 남아 변화 비교에서 빠집니다.
 - **비루팅:** TouchIdle JSON 자체는 끌 수 없습니다. `force_pad_floor_fps`는 유휴 하한을 최대 60Hz까지만 올립니다. ColorOS 17은 `peak_refresh_rate`/`min_refresh_rate`를 덮어쓸 수 있습니다.
 - **임시 루팅:** 완전 재부팅하면 bind-mount가 풀려 순정으로 돌아갑니다. 소프트 리부팅 중에는 화면이 10~20초 꺼질 수 있습니다. 키가 하나라도 없으면 적용을 거부합니다.
@@ -177,8 +181,9 @@ SmoothOS는 아직 OPD2515 실기기 확인 전이라 비어 있습니다. 원�
   - v0.0.7: 쉬운 용어 설명(? 버튼·6개 언어·한 줄 핵심+주의), Doctor 조치 필요 항목·현재 상태 4줄 맞춤 ADB 스크립트(복사 전용·비루팅/su 분리·allowlist 검증), PRIORITY_MEMC 우선순위 주의, 마스킹·잠금·UI 감사 수정.
   - v0.0.8: 백업 복원 Diff 미리보기·마지막 점검 시각·24시간 다시 확인 권장·1회성 What's New 배지, 최고 미만 설정 키 주의, 1MiB·versionCode 검증과 마스킹·브로커·기록 감사 수정.
   - v0.1.0: 자동 재투표 지수 백오프(1→2→4→8분·안정 60초 해제·수동 투표/초기화·시계 역행 안전), 원탭 120Hz 상태 보고서 복사, 직후 주사율 진단 기록(자체 발굴), 마스킹·테스트 토큰·UI 감사 수정.
+  - v0.1.1: Doctor 행별 원탭 상세/조치 다이얼로그(판정·근거·용어·복사 전용 명령), 보고서 공유(ACTION_SEND·마스킹·새 권한 없음), 용어 2개 추가(보간 도우미/임시 루팅·활성 모드), 활성 모드 주의점(자체 발굴), 감사 수정.
   - v0.0.9: Doctor 상태 변화 감지·최근 점검 변화 이력(최대 16건·8KB 안전 복구·이력 비우기), 비루팅 실전 체크 3가지, 자동 재투표 주의(자체 발굴), JSON 파서·마스킹·업데이트·브로커 감사 수정.
-  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.1.0(versionCode 10), 새 런처 아이콘(adaptive + legacy + round).
+  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.1.1(versionCode 11), 새 런처 아이콘(adaptive + legacy + round).
   - ColorOS 17 TouchIdle 해제: `oplus_vrr_config.json` 키 검사·비파괴 사본 패치·`nsenter -t 1 -m mount --bind`·소프트 리부팅·원탭 `umount` 복원·진단.
   - 비루팅 주사율 방어: 120Hz 투표, 보간 중 자동 재투표(쿨다운/배터리/횟수 제한), 5개 주사율 설정 읽기·적용·원상복구, 게임 어시스턴트 안내.
   - 6개 언어 추가 UI, 순수 화이트/블랙 테마(시스템/라이트/다크), 아코디언 설정, WaraGe/SmoothOS 자동 업데이트(진행률·재시도·기존 APK 보존·sha256), 진단 마스킹, 설정 백업/복원 JSON, CMD/PowerShell/Shell 명령 도우미.

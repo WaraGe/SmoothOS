@@ -1,5 +1,45 @@
 # 변경 내역
 
+## 0.1.1 (2026-12-28)
+
+`v0.1.0` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 11). **120Hz Doctor 행별 원탭 상세/조치 다이얼로그**, **통합 120Hz 상태 보고서 공유(`ACTION_SEND`)**, **자체 발굴 1건(맨 앞 앱이 스스로 요청하는 낮은 주사율 주의 — qoqoqi 0.23.3)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **120Hz Doctor 행별 원탭 상세/조치 다이얼로그 (`Vrr.docRowDialogText` · `Vrr.doctorRowFixText`, v0.1.1):**
+  - Doctor 카드의 **7행 각각을 탭**하면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`가 열립니다(행은 리플·포커스가 있는 탭 가능한 행, 안내 문구 `s_doc_tap_hint` 추가). 다이얼로그는 ① **현재 판정**(`확인됨`/`주의·조치 필요`/`미확인`) ② **실제로 읽은 근거**(카드와 같은 `Vrr.docDetailText`) ③ **쉬운 한 줄 설명·주의점**(Glossary 연동: 행에 매핑된 용어의 핵심·주의) ④ **그 행의 복사 전용 맞춤 명령**(비루팅/임시 루팅(su) 구역을 머리글로 분리, allowlist 검증)을 보여 주고, 하단 **`[이 명령 복사]`** 버튼이 화면에 보인 명령을 그대로 클립보드에 복사합니다.
+  - 조치가 필요 없는 행(`확인됨`/`미확인`)은 **읽기 전용 확인 명령**을 보여 줍니다(예: 1행 `su -c id`, 2행 `dumpsys oplus_vrr_service`, 4행 `cmd display get-active-mode 0`, 5행 설정 읽기, 7행 timestats). 조치가 필요한 행은 기존 `doctorFixText`와 **같은 행별 명령 생성기(`addWarnRowCommands`)**를 공유해 문구가 어긋나지 않습니다. 앱은 어떤 명령도 자동 실행하지 않습니다.
+  - **용어 설명 2개 추가:** `Glossary`에 **보간 도우미 / 임시 루팅(su)**(`helper`)와 **활성 디스플레이 모드**(`active_mode`)를 더해(총 10개, 6개 언어) 7행 모두에 최소 하나의 용어가 연결됩니다. 접이식 용어 설명 카드에도 함께 표시됩니다.
+- **통합 120Hz 상태 보고서 공유 (`ACTION_SEND`, 권한 추가 없음, v0.1.1):**
+  - Doctor 카드의 `[120Hz 상태 보고서 복사]` 옆에 **`[보고서 공유]`** 버튼을 추가했습니다. `Ui.actions`로 태블릿 가로에서는 나란히, 360dp 폰에서는 위아래로 놓이며 라벨은 줄바꿈됩니다.
+  - 같은 보고서(`Vrr.stateReport`)를 **항상 `Vrr.mask`로 마스킹한 뒤** `Intent.ACTION_SEND`(`text/plain`, 제목 `SmoothOS 120Hz 상태 보고서`)로 Android 공유 시트에 넘깁니다. **새 권한·새 FileProvider 없음**(텍스트 공유만 사용), 공유할 앱이 없으면 클립보드에 복사하고 토스트로 알립니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 맨 앞 앱이 스스로 요청하는 낮은 주사율 주의 (v0.1.1):**
+  - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.23.3**은 “유튜브처럼 화면 맨 앞의 앱이 주사율을 직접 요청하면, 앱이 화면을 120Hz로 맞춰 두어도 Android가 그 요청을 따라 60Hz나 30Hz로 내렸다(24fps 영상처럼 자리가 남으면 그대로 둠)”고 기록합니다(0.25가 2026-12-27 최신).
+  - 반영: 활성 모드가 패널 최대보다 낮아 Doctor 4번 행이 `주의`일 때, 근거 문장 뒤에 **“맨 앞의 영상 앱이 스스로 낮은 주사율(예: 30fps 영상의 60Hz)을 요청했을 수도 있습니다 — 그 앱을 닫거나 앱별 주사율로 지정한 뒤 다시 확인하세요.”**(`s_doc_r4_low_hint`, 6개 언어)를 붙여 TouchIdle과 다른 원인을 구분할 수 있게 했습니다. 이 문장은 카드·행 다이얼로그·상태 보고서에 모두 자동으로 들어갑니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - `RevoteBackoff`: **이상한 시계 오버플로 수정** — `now = Long.MAX_VALUE`에서 두 번째 `onRevote`가 `now + stepFor(stage)`를 넘겨 `until`이 **음수**가 되던 결함을 막았습니다. `onRevote`/`observe`/`noteBlocked` 모두 `sanitize` 뒤 `now <= 0 || now > MAX_TIME_MS`면 상태를 건드리지 않고 돌아가며, 그 뒤 정상 시계가 들어오면 백오프가 정상 동작합니다(회귀 테스트).
+  - `docDetailText`: **범위 밖 행(음수·7 이상)이 FPS 문구를 돌려주던 결함**을 `""`로 수정. `docKeysSummary(null)` NPE 방지.
+  - `q(String)`/`exportBackup`: 손으로 만든 `Config`의 null `theme`/`language`에서 NPE가 나던 문제를 빈 문자열로 내보내도록 수정. `diffBackup`의 앱 프리셋 미리보기 문구는 패키지명을 `clean()` 후 보여 제어문자가 미리보기를 깨지 않게 했습니다.
+  - `stateReport`: null 버전이 `"null"`로 찍히던 문제를 `clean`·`clip`으로 수정. `docDetailText`의 4번 행 `주의` 근거에 자체 발굴 주의점을 추가.
+  - `Vrr.mask` 보강: **Discord webhook URL**(`discord.com/api/webhooks/<id>/<token>`, ptb/canary 포함 → `[webhook]`), **한국 사업자등록번호**(`123-45-67890` → `[number]`), **긴 URL userinfo**(256자 제한 → 1,024자까지 마스킹)를 추가했습니다. 기존 시각·날짜·비율·패키지명·버전 보존 회귀 유지.
+  - 새 순수 함수: `doctorRowFixText`, `docRowDialogText`, `addWarnRowCommands`, `addCheckRowCommands`. `Vrr.VERSION_CODE = 11`.
+- **Update.java / AndroidManifest.xml / Lang.java / Glossary.java / MainActivity.java**
+  - `Update.VERSION = "0.1.1"`, manifest `versionCode 11` / `versionName 0.1.1`, `tools/test.sh` 기대 versionCode 11.
+  - `Lang`: v0.1.1 문구 16개 추가(6개 언어 — 행 탭 안내, 다이얼로그 4개 라벨·복사 버튼·복사 토스트, 4번 행 주의점, 보고서 공유 3개, 용어 2개×3문장), `s_whats_new_title/1/2/3`·`s_credit_text`를 v0.1.1로 갱신.
+  - `MainActivity`: Doctor 행 클릭(`showDoctorRow`)·`shareReport()`(ACTION_SEND + `Vrr.mask`, 실패 시 클립보드), Doctor 복사/공유를 `Ui.actions` 행으로 정리, 탭 안내 줄 추가. 순수 `#FFFFFF`/`#000000` 배경, 글꼴 배율 상한(1.25×/1.2×) 유지.
+  - `Glossary` 10개 용어(6개 언어)·`ColorOs`/`Broker`/`Shortcuts`/`SmoothOsTileService` 재점검에서 추가 결함 없음. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.**
+- **테스트:** `VrrTest.v011()` 추가 — Glossary 10개·7행 전부 용어 연결, `docDetailText` 범위 밖 행, 4번 행 주의점, 행 다이얼로그 6개 언어·7행(판정·근거·용어·명령 포함), `doctorRowFixText` 3스타일·7행(CRLF/CR, 비루팅/su 구분, 확인 명령·조치 명령, hostile 프리셋 미유출, null/범위 밖 행), `RevoteBackoff` 이상 시계 오버플로·이후 정상 동작, `exportBackup` null 필드·`diffBackup` 제어문자·`stateReport` null 버전, 마스킹 3종. ReDoS 적대 입력 70종(최대 160ms, "mask json key long"). **`VrrTest` 7,345검사.**
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. Doctor 행 탭 다이얼로그의 360dp·태블릿 가로 레이아웃과 TalkBack, `[보고서 공유]`의 Android 공유 시트 동작·공유 대상 앱, 활성 모드 주의점 표시, 용어 2개 추가는 기기 확인이 필요합니다.
+- 행 다이얼로그의 명령은 **복사 전용**이며 앱이 실행하지 않습니다. 확인 명령(비루팅/su)은 각 행의 실제 상태를 읽는 최소한의 명령만 보여 줍니다.
+- 보고서 공유는 `text/plain` 텍스트만 보냅니다(파일 첨부·FileProvider 없음). 마스킹은 `Vrr.mask` 규칙을 따르며, 규칙에 없는 형식의 비밀값은 남을 수 있습니다.
+- “맨 앞 앱이 스스로 낮은 주사율을 요청할 수 있다”는 점은 상류 qoqoqi CHANGELOG 0.23.3의 기록이며, OPD2515에서 유튜브 등으로 직접 재현하지 않았습니다.
+
 ## 0.1.0 (2026-12-28)
 
 `v0.0.9` 바로 위에 업데이트할 수 있는 마이너 버전 도약입니다(versionCode 10). **자동 재투표 진동 방지 지수 백오프(`RevoteBackoff`)**, **원탭 `120Hz 상태 보고서 복사` 통합**, **자체 발굴 1건(되돌린 직후 주사율 진단 기록 — qoqoqi 0.23.5)**, **보안·파서·UI/UX 마이너 마감 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**

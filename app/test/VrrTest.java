@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 10"), "export writes versionCode 10: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 11"), "export writes versionCode 11: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 10,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 10", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 11,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 11", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 10", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 11", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 10", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 11", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1260,8 +1260,8 @@ public class VrrTest {
     }
 
     private static void v007() {
-        // --- glossary: 8 terms, each with a name, a one-line core and a one-line caveat in all six languages
-        is(Glossary.IDS.length, 8);
+        // --- glossary: 10 terms (v0.1.1 added helper and active_mode), each with a name, a one-line core and a one-line caveat in all six languages
+        is(Glossary.IDS.length, 10);
         final java.util.HashSet<String> ids = new java.util.HashSet<>();
         for (String id : Glossary.IDS) yes(ids.add(id), "unique glossary id " + id);
         final java.util.HashSet<String> covered = new java.util.HashSet<>();
@@ -1281,7 +1281,8 @@ public class VrrTest {
         is(java.util.Arrays.toString(Glossary.termsForDocRow(4)), "[floor]");
         is(java.util.Arrays.toString(Glossary.termsForDocRow(5)), "[priority_memc, oplusscreenmode]");
         is(java.util.Arrays.toString(Glossary.termsForDocRow(6)), "[timestats]");
-        is(Glossary.termsForDocRow(0).length, 0);
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(0)), "[helper]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode]");
         is(Glossary.termsForDocRow(-1).length, 0);
         is(Glossary.termsForDocRow(99).length, 0);
         d1[0] = "mutated";
@@ -1633,8 +1634,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 10);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 10"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 11);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 11"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1647,7 +1648,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1969,8 +1970,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 10);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 10"), "versionCode 10 in export");
+        is(Vrr.VERSION_CODE, 11);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 11"), "versionCode 11 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1981,7 +1982,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names 0.1.0 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names 0.1.1 in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2192,12 +2193,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title is v0.1.0");
-        yes(Lang.s("s_credit_text").contains("v0.1.0"), "credit text names v0.1.0");
+        yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title is v0.1.1");
+        yes(Lang.s("s_credit_text").contains("v0.1.1"), "credit text names v0.1.1");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.0"), "credit text names v0.1.0 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names v0.1.0 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.1"), "credit text names v0.1.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names v0.1.1 in " + code);
         }
         Lang.set("system");
 
@@ -2338,6 +2339,209 @@ public class VrrTest {
     }
 
 
+    private static Vrr.Doctor warnDoctor() {
+        final Vrr.DoctorIn in = goodDoctor();
+        in.vrr = Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true adfr: false\nTouchIdleBean: TouchIdleBean{ mEnable=true, mTimeOut=3500, mLowestRate=60 }");
+        in.mounted = false;
+        in.pad = "999";
+        in.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz");
+        in.voteOn = true;
+        in.presets = 2;
+        in.fps = 60f;
+        return Vrr.evaluateDoctor(in);
+    }
+
+    private static void v011() {
+        // --- glossary now covers every Doctor row (helper and active_mode added in v0.1.1)
+        is(Glossary.IDS.length, 10);
+        for (int r = 0; r < Vrr.DOC_ROWS; ++r)
+            yes(Glossary.termsForDocRow(r).length > 0, "every Doctor row has a glossary term: row " + r);
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(0)), "[helper]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode]");
+        yes(Glossary.known("helper") && Glossary.known("active_mode"), "new glossary ids known");
+
+        // --- docDetailText: out-of-range row returns "" (used to land on the FPS text); docKeysSummary(null) safe
+        final Vrr.Doctor gd = Vrr.evaluateDoctor(goodDoctor());
+        is(Vrr.docDetailText(gd, -1, ""), "");
+        is(Vrr.docDetailText(gd, Vrr.DOC_ROWS, ""), "");
+        is(Vrr.docDetailText(gd, 99, ""), "");
+        is(Vrr.docKeysSummary(null), "");
+        yes(Vrr.docKeysSummary(gd).contains("touch_idle=false"), "keys summary lists the four keys");
+
+        // --- self discovery (qoqoqi 0.23.3): a lower active mode adds the foreground-app caution
+        Vrr.DoctorIn in = goodDoctor();
+        in.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz");
+        final Vrr.Doctor low = Vrr.evaluateDoctor(in);
+        is(low.state[Vrr.DOC_ACTIVE], Vrr.DOC_WARN);
+        yes(Vrr.docDetailText(low, Vrr.DOC_ACTIVE, "").contains(Lang.s("s_doc_r4_low_hint")), "row 4 warning carries the app-request hint");
+        yes(Vrr.docDetailText(low, Vrr.DOC_ACTIVE, "").contains(Lang.f("s_doc_r4_low", "60.00 Hz", "120 Hz")), "row 4 warning keeps the low-rate sentence");
+        no(Vrr.docDetailText(gd, Vrr.DOC_ACTIVE, "").contains(Lang.s("s_doc_r4_low_hint")), "row 4 OK has no caution");
+
+        // --- per-row dialog text: verdict, evidence, glossary and copy-only command in six languages
+        final java.util.TreeMap<String, Integer> presets = new java.util.TreeMap<>();
+        presets.put("com.example.game", Vrr.RATE_120);
+        final Vrr.Doctor warn = warnDoctor();
+        yes(warn.warnings >= 5, "warn Doctor has several warnings: " + warn.warnings);
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (int row = 0; row < Vrr.DOC_ROWS; ++row) {
+                final String dialog = Vrr.docRowDialogText(warn, row, "note", Vrr.SCRIPT_SH, presets);
+                yes(dialog.contains(Lang.s("s_doc_dialog_state")) && dialog.contains(Lang.s("s_doc_dialog_evidence"))
+                        && dialog.contains(Lang.s("s_doc_dialog_about")) && dialog.contains(Lang.s("s_doc_dialog_cmd")), "dialog sections row " + row + " in " + code);
+                yes(dialog.contains(Vrr.docStateText(warn.state[row])), "dialog verdict row " + row + " in " + code);
+                yes(dialog.contains(Vrr.docDetailText(warn, row, "note")), "dialog evidence row " + row + " in " + code);
+                for (String id : Glossary.termsForDocRow(row))
+                    yes(dialog.contains(Glossary.core(id)) && dialog.contains(Glossary.caveat(id)), "dialog glossary " + id + " in " + code);
+                yes(dialog.contains(Vrr.doctorRowFixText(warn, row, Vrr.SCRIPT_SH, presets)), "dialog carries the copy text row " + row + " in " + code);
+            }
+            for (String key : new String[]{"s_doc_tap_hint", "s_doc_dialog_state", "s_doc_dialog_evidence", "s_doc_dialog_about",
+                    "s_doc_dialog_cmd", "s_doc_dialog_copy", "s_doc_dialog_copied", "s_doc_r4_low_hint", "s_report_share",
+                    "s_report_share_subject", "s_report_share_none"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.1 key " + key + " in " + code);
+            }
+        }
+        Lang.set("ko");
+        is(Vrr.docRowDialogText(null, 0, "", Vrr.SCRIPT_SH, null), "");
+        is(Vrr.docRowDialogText(gd, -1, "", Vrr.SCRIPT_SH, null), "");
+        is(Vrr.docRowDialogText(gd, Vrr.DOC_ROWS, "", Vrr.SCRIPT_SH, null), "");
+
+        // --- doctorRowFixText: copy only, no-root / su separated, per-row commands, allowlist checked
+        for (int st = 0; st < Vrr.SCRIPT_STYLES; ++st) {
+            for (int row = 0; row < Vrr.DOC_ROWS; ++row) {
+                final String okRow = Vrr.doctorRowFixText(gd, row, st, presets);
+                yes(okRow.contains("COPY ONLY"), "row " + row + " copy-only header");
+                yes(okRow.startsWith((st == Vrr.SCRIPT_CMD ? ":: " : "# ") + "SmoothOS Doctor row " + (row + 1)), "row " + row + " header names the row");
+                final int atRoot = okRow.indexOf("TEMP ROOT (su)");
+                if (atRoot >= 0) no(okRow.substring(0, atRoot).contains("su -c"), "row " + row + " no su command in the no-root section");
+                if (st == Vrr.SCRIPT_CMD) {
+                    yes(okRow.contains("\r\n") && !okRow.replace("\r\n", "").contains("\n"), "row " + row + " CMD CRLF only");
+                } else {
+                    no(okRow.contains("\r"), "row " + row + " PS/SH has no CR");
+                }
+            }
+            // OK rows get read-only check commands
+            final String r1 = Vrr.doctorRowFixText(gd, Vrr.DOC_HELPER, st, null);
+            yes(r1.contains("su -c id") && r1.contains("TEMP ROOT (su)"), "helper check has a su id command");
+            final String r2 = Vrr.doctorRowFixText(gd, Vrr.DOC_TOUCH, st, null);
+            yes(r2.contains("dumpsys oplus_vrr_service") && !r2.contains("oplusscreenmode 4"), "touch check reads dumpsys only");
+            final String r3 = Vrr.doctorRowFixText(gd, Vrr.DOC_CONFIG, st, null);
+            yes(r3.contains("nsenter -t 1 -m mount | grep oplus_vrr_config") && r3.contains("TEMP ROOT (su)"), "config check uses su");
+            final String r4 = Vrr.doctorRowFixText(gd, Vrr.DOC_ACTIVE, st, null);
+            yes(r4.contains("cmd display get-active-mode 0"), "active check reads the mode");
+            final String r5 = Vrr.doctorRowFixText(gd, Vrr.DOC_SETTINGS, st, null);
+            yes(r5.contains("force_pad_floor_fps") && r5.contains("peak_refresh_rate") && r5.contains("min_refresh_rate"), "settings check reads the keys");
+            final String r7 = Vrr.doctorRowFixText(gd, Vrr.DOC_FPS, st, null);
+            yes(r7.contains("SurfaceFlinger --timestats -enable") && r7.contains("-dump -clear") && r7.contains("-disable"), "fps check uses timestats");
+            // a warning row gets its fix commands (the same wording as the fix sheet)
+            final String w2 = Vrr.doctorRowFixText(warn, Vrr.DOC_TOUCH, st, presets);
+            yes(w2.contains("service call oplusscreenmode 4 i32 1 i32 3"), "touch warning sends the vote");
+            final int cut = w2.indexOf("TEMP ROOT (su)");
+            yes(cut > 0, "touch warning has an su section");
+            no(w2.substring(0, cut).contains("su -c"), "touch warning: no su in the no-root section");
+            yes(w2.substring(cut).contains("su -c") && w2.substring(cut).contains("nsenter -t 1 -m mount | grep oplus_vrr_config"), "touch warning: su section verifies the mount");
+            final String w4 = Vrr.doctorRowFixText(warn, Vrr.DOC_ACTIVE, st, presets);
+            yes(w4.contains("cmd display get-active-mode 0") && w4.contains("service call oplusscreenmode 4 i32 1 i32 3") && w4.contains("s16 com.example.game i32 3"), "active warning reads, votes and re-applies valid presets");
+            final String w1ok = Vrr.doctorRowFixText(warn, Vrr.DOC_HELPER, st, null);
+            yes(w1ok.contains("su -c id"), "helper row in OK state shows the check command");
+            final Vrr.DoctorIn hin = goodDoctor();
+            hin.helperAlive = false;
+            hin.rootOk = false;
+            final String w1 = Vrr.doctorRowFixText(Vrr.evaluateDoctor(hin), Vrr.DOC_HELPER, st, null);
+            boolean helperCmd = false;
+            for (String line : w1.split(st == Vrr.SCRIPT_CMD ? "\r\n" : "\n"))
+                if (!line.startsWith(st == Vrr.SCRIPT_CMD ? "::" : "#") && !line.trim().isEmpty()) helperCmd = true;
+            no(helperCmd, "helper warning keeps guidance comments only (like the fix sheet)");
+            final String w7 = Vrr.doctorRowFixText(warn, Vrr.DOC_FPS, st, null);
+            yes(w7.contains("SurfaceFlinger --timestats -enable") && w7.contains("-dump -clear") && w7.contains("-disable"), "fps warning measures timestats");
+        }
+        // vote conflict row: validated presets only, hostile entries vanish
+        in = goodDoctor();
+        in.voteOn = true;
+        in.presets = 2;
+        final Vrr.Doctor voteWarn = Vrr.evaluateDoctor(in);
+        final java.util.TreeMap<String, Integer> evil = new java.util.TreeMap<>();
+        evil.put("com.example.release", Vrr.RATE_OFF);
+        evil.put("com.x; reboot", Vrr.RATE_120);
+        evil.put("com.example.game", Vrr.RATE_120);
+        final String w6 = Vrr.doctorRowFixText(voteWarn, Vrr.DOC_VOTE, Vrr.SCRIPT_SH, evil);
+        yes(w6.contains("service call oplusscreenmode 4 i32 0 i32 3") && w6.contains("s16 com.example.game i32 3"), "vote warning turns the vote off and re-applies valid presets");
+        no(w6.contains("reboot") || w6.contains("com.example.release") || w6.contains("com.x"), "hostile presets never reach the row command");
+        // null doctor / out-of-range row: bare header, never throws
+        yes(Vrr.doctorRowFixText(null, 0, Vrr.SCRIPT_SH, null).contains("COPY ONLY"), "null doctor row header");
+        no(Vrr.doctorRowFixText(null, 0, Vrr.SCRIPT_SH, null).contains("adb shell"), "null doctor row has no command");
+        no(Vrr.doctorRowFixText(gd, -1, Vrr.SCRIPT_SH, null).contains("adb shell"), "negative row has no command");
+        no(Vrr.doctorRowFixText(gd, 99, Vrr.SCRIPT_SH, null).contains("adb shell"), "row 99 has no command");
+
+        // --- audit: RevoteBackoff with an absurd clock never overflows or blocks, and a real clock still works after
+        final Vrr.RevoteBackoff ab = new Vrr.RevoteBackoff();
+        ab.onRevote(Long.MAX_VALUE);
+        ab.onRevote(Long.MAX_VALUE);
+        final Vrr.RevoteBackoff.State as = ab.snapshot(Long.MAX_VALUE);
+        is(as.stage, 0);
+        is(as.until, 0L);
+        no(ab.waiting(Long.MAX_VALUE), "absurd clock is never blocked");
+        ab.observe(true, true, 120f, 120f, Long.MAX_VALUE);
+        is(ab.stage(Long.MAX_VALUE), 0);
+        ab.noteBlocked(Long.MAX_VALUE);
+        ab.onRevote(0);
+        ab.onRevote(-5);
+        ab.onRevote(Long.MIN_VALUE);
+        is(ab.snapshot(0).stage, 0);
+        is(ab.until(0), 0L);
+        final long b0 = 4_000_000_000L;
+        ab.onRevote(b0);
+        ab.onRevote(b0 + 1_000L);
+        is(ab.stage(b0 + 1_000L), 1);
+        is(ab.until(b0 + 1_000L), b0 + 1_000L + 60_000L);
+
+        // --- audit: exportBackup and diffBackup handle null fields and control characters
+        final Vrr.Config nullCfg = new Vrr.Config();
+        nullCfg.theme = null;
+        nullCfg.language = null;
+        final String exported = Vrr.exportBackup(nullCfg);
+        yes(exported.contains("\"theme\": \"\"") && exported.contains("\"language\": \"\""), "null theme/language export as empty strings");
+        no(Vrr.parseBackup(exported).ok, "empty theme is refused on restore");
+        final Vrr.Config inc = new Vrr.Config();
+        inc.appRates.put("com.ev\u0001il", Vrr.RATE_120);
+        final Vrr.Diff diff = Vrr.diffBackup(new Vrr.Config(), inc);
+        is(diff.appAdded, 1);
+        is(diff.appNotes.get(0).indexOf('\u0001'), -1);
+        yes(diff.appNotes.get(0).contains("com.ev il"), "control characters are cleaned in the preview: " + diff.appNotes.get(0));
+        yes(Vrr.diffBackup(null, null).noChange(), "null configs compare equal");
+
+        // --- audit: stateReport with a null version never prints null
+        final Vrr.StatusIn nin = new Vrr.StatusIn();
+        nin.version = null;
+        nin.now = 1000L;
+        final String nr = Vrr.stateReport(nin);
+        no(nr.contains("null"), "null version is not printed");
+        yes(nr.startsWith(Lang.f("s_report_title", "")), "null version gives an empty version field");
+
+        // --- audit: mask additions (Discord webhook, Korean business number, long URL userinfo)
+        final String hook = Vrr.mask("https://discord.com/api/webhooks/123456789012345678/" + "A".repeat(60));
+        is(hook, "[webhook]");
+        final String hook2 = Vrr.mask("see https://ptb.discordapp.com/api/webhooks/123456789012345678/abcDEF_1234567890 tail");
+        no(hook2.contains("123456789012345678") || hook2.contains("abcDEF"), "Discord ptb webhook masked: " + hook2);
+        is(hook2, "see [webhook] tail");
+        final String biz = Vrr.mask("biz 123-45-67890 end");
+        no(biz.contains("123-45-67890"), "business number masked");
+        yes(biz.startsWith("biz [number]") && biz.endsWith(" end"), "text around the business number kept: " + biz);
+        final String longUser = Vrr.mask("https://" + "u".repeat(400) + "@host.example/x");
+        no(longUser.contains("uuuu"), "long URL userinfo masked: " + longUser);
+        yes(longUser.endsWith("@host.example/x"), "host after the userinfo kept: " + longUser);
+        final String keep = "date 2026-12-28 ver 0.1.1 ratio 16:9 range 120.00 Hz";
+        is(Vrr.mask(keep), keep);
+    }
+
+    private static java.util.Map<String, Integer> hostilePresets(int n) {
+        final java.util.HashMap<String, Integer> m = new java.util.HashMap<>();
+        for (int i = 0; i < n; ++i) {
+            m.put(i % 2 == 0 ? "com.example.game" + i : "com.bad; id" + i, i % 2 == 0 ? Vrr.RATE_120 : 5);
+        }
+        return m;
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -2351,7 +2555,8 @@ public class VrrTest {
                 "evaluateDoctor huge settings", "mask URL userinfo long", "mask PGP markers", "mask pass value long",
                 "mask SendGrid long", "mask xapp long", "mask RRN long", "mask bcrypt long",
                 "mask json key long", "mask json pairs repeated", "mask ipv6 zone long", "mask whsec long",
-                "mask pypi long", "mask url query long", "mask landline long", "mask amex long"};
+                "mask pypi long", "mask url query long", "mask landline long", "mask amex long",
+                "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -2434,7 +2639,21 @@ public class VrrTest {
                 () -> Vrr.mask("pypi-" + a200),
                 () -> Vrr.mask("?token=" + a200 + "&x=1"),
                 () -> Vrr.mask("0212345678".repeat(20000)),
-                () -> Vrr.mask("3782 822463 10005 ".repeat(10000))};
+                () -> Vrr.mask("3782 822463 10005 ".repeat(10000)),
+                () -> Vrr.mask("https://discord.com/api/webhooks/1234567890/" + a200),
+                () -> Vrr.mask("https://" + a200 + "@host/x"),
+                () -> Vrr.mask("123-45-".repeat(30000) + "67890"),
+                () -> Vrr.doctorRowFixText(warnDoctor(), 5, Vrr.SCRIPT_SH, hostilePresets(2000)),
+                () -> {
+                    final Vrr.DoctorIn hi = new Vrr.DoctorIn();
+                    hi.pad = a200; hi.peak = a200; hi.min = a200;
+                    hi.rootChecked = true; hi.rootOk = true; hi.helperAlive = true; hi.keysOk = true;
+                    hi.mountKnown = true; hi.mounted = false;
+                    hi.vrr = Vrr.parseDumpsys("TouchIdleBean{ mEnable=true }"); hi.dumpOk = true;
+                    hi.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz"); hi.maxHz = 120f;
+                    hi.timestatsParsed = true; hi.fps = 60f; hi.voteOn = true; hi.presets = 2;
+                    Vrr.docRowDialogText(Vrr.evaluateDoctor(hi), 5, "", Vrr.SCRIPT_SH, hostilePresets(500));
+                }};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -2480,6 +2699,7 @@ public class VrrTest {
         v008();
         v009();
         v010();
+        v011();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

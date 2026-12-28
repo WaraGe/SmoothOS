@@ -10,15 +10,17 @@ package dev.warage.smoothos;
 final class Glossary {
     /** Terms in the order of the glossary card. */
     static final String[] IDS = {
-            "touchidle", "adfr", "oplusscreenmode", "floor", "priority_memc", "bind_mount", "timestats", "soft_reboot"
+            "touchidle", "adfr", "oplusscreenmode", "floor", "priority_memc", "bind_mount", "timestats", "soft_reboot",
+            // v0.1.1: every Doctor row now has at least one plain-language term (rows 1 and 4 used to have none).
+            "helper", "active_mode"
     };
 
     /** Terms shown beside each 120Hz Doctor row; the index is Vrr.DOC_HELPER .. Vrr.DOC_FPS. */
     private static final String[][] DOC_TERMS = {
-            {},                                   // DOC_HELPER
+            {"helper"},                           // DOC_HELPER (v0.1.1)
             {"touchidle", "adfr"},                // DOC_TOUCH
             {"bind_mount"},                       // DOC_CONFIG
-            {},                                   // DOC_ACTIVE
+            {"active_mode"},                      // DOC_ACTIVE (v0.1.1)
             {"floor"},                            // DOC_SETTINGS
             {"priority_memc", "oplusscreenmode"}, // DOC_VOTE
             {"timestats"}                         // DOC_FPS

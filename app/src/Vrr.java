@@ -74,7 +74,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 10;
+    static final int VERSION_CODE = 11;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1238,6 +1238,7 @@ final class Vrr {
     }
 
     private static String q(String s) {
+        if (s == null) return "\"\"";  // v0.1.1 audit: a null field in a hand-built Config must not throw from exportBackup
         final StringBuilder b = new StringBuilder("\"");
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
@@ -1343,15 +1344,17 @@ final class Vrr {
             final Integer a = cur.appRates == null ? null : cur.appRates.get(pkg);
             final Integer b = in.appRates == null ? null : in.appRates.get(pkg);
             final String note;
+            // v0.1.1 audit: clean before showing, so a control character in a hand-built Config cannot break the preview
+            final String shown = clip(clean(pkg), 80);
             if (a == null && b != null) {
                 ++d.appAdded;
-                note = "+ " + clip(pkg, 80) + " (" + rateHz(b) + "Hz)";
+                note = "+ " + shown + " (" + rateHz(b) + "Hz)";
             } else if (a != null && b == null) {
                 ++d.appRemoved;
-                note = "- " + clip(pkg, 80) + " (" + rateHz(a) + "Hz)";
+                note = "- " + shown + " (" + rateHz(a) + "Hz)";
             } else if (a != null && !a.equals(b)) {
                 ++d.appChanged;
-                note = "~ " + clip(pkg, 80) + " (" + rateHz(a) + "Hz → " + rateHz(b) + "Hz)";
+                note = "~ " + shown + " (" + rateHz(a) + "Hz → " + rateHz(b) + "Hz)";
             } else {
                 continue;
             }
@@ -1785,6 +1788,7 @@ final class Vrr {
 
     /** "touch_idle=false hw_enable=false ..." from the Doctor's four values. */
     static String docKeysSummary(Doctor d) {
+        if (d == null) return "";  // v0.1.1 audit: null Doctor never throws
         final StringBuilder b = new StringBuilder();
         for (int i = 0; i < PATCH_KEYS.length; ++i) {
             if (b.length() > 0) b.append(' ');
@@ -1795,7 +1799,7 @@ final class Vrr {
 
     /** The evidence text under one Doctor row (shared by the card and the report). */
     static String docDetailText(Doctor d, int row, String timestatsNote) {
-        if (d == null) return "";
+        if (d == null || row < 0 || row >= DOC_ROWS) return "";  // v0.1.1 audit: an out-of-range row used to land on the FPS text
         switch (row) {
             case DOC_HELPER:
                 if (d.helperAlive && d.rooted) return Lang.s("s_doc_r1_both");
@@ -1822,7 +1826,7 @@ final class Vrr {
                 if (!d.activeParsed) return Lang.s("s_doc_r4_unknown");
                 final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
                 final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
-                if (d.state[DOC_ACTIVE] == DOC_WARN) return Lang.f("s_doc_r4_low", act, max);
+                if (d.state[DOC_ACTIVE] == DOC_WARN) return Lang.f("s_doc_r4_low", act, max) + " · " + Lang.s("s_doc_r4_low_hint");
                 if (d.state[DOC_ACTIVE] == DOC_UNKNOWN) return Lang.f("s_doc_r4_nomax", act);
                 return Lang.f("s_doc_r4_ok", act, max);
             }
@@ -1881,7 +1885,7 @@ final class Vrr {
     static String stateReport(StatusIn in) {
         final StringBuilder b = new StringBuilder();
         if (in == null) in = new StatusIn();
-        b.append(Lang.f("s_report_title", in.version)).append('\n');
+        b.append(Lang.f("s_report_title", clip(clean(in.version), 24))).append('\n');
         if (in.device != null && !in.device.isEmpty())
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
         final long last = in.lastCheckAt;
@@ -2081,6 +2085,7 @@ final class Vrr {
         /** Notes that an eligible retry was held back, so the next real vote counts as a relapse. */
         synchronized void noteBlocked(long now) {
             sanitize(now);
+            if (now <= 0 || now > MAX_TIME_MS) return;  // v0.1.1 audit: an absurd clock never touches the state
             if (until > 0 && now < until) waited = true;
         }
 
@@ -2090,6 +2095,7 @@ final class Vrr {
          */
         synchronized void observe(boolean running, boolean screenOn, float curHz, float maxHz, long now) {
             sanitize(now);
+            if (now <= 0 || now > MAX_TIME_MS) return;  // v0.1.1 audit: an absurd clock never starts or clears a stage
             final boolean stable = running && screenOn && !Float.isNaN(curHz) && !Float.isNaN(maxHz)
                     && maxHz >= 90f && maxHz <= 1000f && curHz > 0f && curHz >= maxHz * 0.75f;
             if (!stable) {
@@ -2111,6 +2117,8 @@ final class Vrr {
          */
         synchronized void onRevote(long now) {
             sanitize(now);
+            // v0.1.1 audit: with now = Long.MAX_VALUE, now + stepFor(stage) overflowed to a negative hold; refuse the record
+            if (now <= 0 || now > MAX_TIME_MS) return;
             int n = 0;
             for (int i = 0; i < recentCount; ++i)
                 if (recent[i] <= now && now - recent[i] <= WINDOW_MS) recent[n++] = recent[i];
@@ -2358,7 +2366,8 @@ final class Vrr {
         t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
         t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
         // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
-        t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,256}@", "$1[masked]@");
+        // v0.1.1 audit: a userinfo longer than 256 characters used to slip past completely.
+        t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,1024}@", "$1[masked]@");
         // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
         t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
@@ -2385,6 +2394,9 @@ final class Vrr {
         t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
         t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
         t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
+        // v0.1.1 audit: Discord webhook URLs (id + secret token) and Korean business registration numbers.
+        t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
+        t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
         // Whole header lines first, so a credential after a space is not left behind.
         t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         // v0.1.0 audit: tokens in URL query strings (?token=..., &access_token=..., &sig=...).
@@ -2571,60 +2583,7 @@ final class Vrr {
             if (d.state[r] != DOC_WARN) continue;
             if (names.length() > 0) names.append("; ");
             names.append(r + 1).append(' ').append(DOCTOR_ROW_LABELS[r]);
-            switch (r) {
-                case DOC_HELPER:
-                    noRoot.add(comment(st, "1. helper/su: connect the interpolation helper in the app (Connect tab -> Connect now) or grant temporary root (su)."));
-                    break;
-                case DOC_TOUCH:
-                    noRoot.add(comment(st, "2. TouchIdle is on: without root, send the 120 Hz vote and leave refresh-rate defence on."));
-                    noRoot.add(lineVote(st, true));
-                    su.add(comment(st, "2. TouchIdle (temporary root): apply TouchIdle unlock in the app (TouchIdle unlock fold), then verify the mount and the four keys."));
-                    su.add(lineSuMount(st));
-                    su.add(lineSuConfig(st));
-                    break;
-                case DOC_CONFIG:
-                    noRoot.add(comment(st, "3. oplus_vrr_config.json keys/mount: only temporary root (su) can inspect or fix them — see the su section."));
-                    su.add(comment(st, "3. oplus_vrr_config.json keys/mount: check the bind-mount and the four keys; apply TouchIdle unlock in the app if it is not mounted."));
-                    su.add(lineSuMount(st));
-                    su.add(lineSuConfig(st));
-                    break;
-                case DOC_ACTIVE:
-                    noRoot.add(comment(st, "4. active mode is below the panel maximum: read the active mode, send the 120 Hz vote, and re-apply the saved presets below."));
-                    noRoot.add(lineActive(st));
-                    noRoot.add(lineVote(st, true));
-                    addPresetCommands(st, noRoot, presets);
-                    break;
-                case DOC_SETTINGS: {
-                    noRoot.add(comment(st, "5. refresh-rate settings: read them, then apply only the safe resets below that match the warning."));
-                    final java.util.LinkedHashSet<String> fix = new java.util.LinkedHashSet<>();
-                    fix.add(lineSettingsRead(st));
-                    if (!padDisplayOk(d.pad)) fix.add(adbShell(st, "settings put global force_pad_floor_fps 0"));
-                    if (!rateDisplayOk(d.peak)) fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
-                    if (!rateDisplayOk(d.min)) fix.add(adbShell(st, "settings delete system min_refresh_rate"));
-                    if (d.settingsNotes.contains("peak_low")) {
-                        final int hz = Float.isNaN(d.maxHz) ? -1 : Math.round(d.maxHz);
-                        if (hz >= 90 && hz <= 165) fix.add(adbShell(st, "settings put system peak_refresh_rate " + hz));
-                        else fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
-                    }
-                    if (d.settingsNotes.contains("min_high") || d.settingsNotes.contains("min_above"))
-                        fix.add(adbShell(st, "settings put system min_refresh_rate 0"));
-                    noRoot.addAll(fix);
-                    break;
-                }
-                case DOC_VOTE:
-                    noRoot.add(comment(st, "6. the global 120 Hz vote conflicts with saved app presets: turn the vote off, then re-apply the saved presets (validated)."));
-                    noRoot.add(lineVote(st, false));
-                    addPresetCommands(st, noRoot, presets);
-                    break;
-                case DOC_FPS:
-                    noRoot.add(comment(st, "7. displayed FPS: measure again with SurfaceFlinger timestats (enable, read & clear, then disable)."));
-                    noRoot.add(lineTimestatsEnable(st));
-                    noRoot.add(lineTimestatsDump(st));
-                    noRoot.add(lineTimestatsDisable(st));
-                    break;
-                default:
-                    break;
-            }
+            addWarnRowCommands(d, r, st, presets, noRoot, su);
         }
         out.add(comment(st, "Needs action: " + names));
         if (!noRoot.isEmpty()) {
@@ -2636,6 +2595,147 @@ final class Vrr {
             out.addAll(su);
         }
         return String.join(nl, out);
+    }
+
+    /** v0.1.1: the copy-only commands for one Doctor row that needs action (shared by the fix sheet and the row dialog). */
+    private static void addWarnRowCommands(Vrr.Doctor d, int r, int st, Map<String, Integer> presets, List<String> noRoot, List<String> su) {
+        switch (r) {
+            case DOC_HELPER:
+                noRoot.add(comment(st, "1. helper/su: connect the interpolation helper in the app (Connect tab -> Connect now) or grant temporary root (su)."));
+                break;
+            case DOC_TOUCH:
+                noRoot.add(comment(st, "2. TouchIdle is on: without root, send the 120 Hz vote and leave refresh-rate defence on."));
+                noRoot.add(lineVote(st, true));
+                su.add(comment(st, "2. TouchIdle (temporary root): apply TouchIdle unlock in the app (TouchIdle unlock fold), then verify the mount and the four keys."));
+                su.add(lineSuMount(st));
+                su.add(lineSuConfig(st));
+                break;
+            case DOC_CONFIG:
+                noRoot.add(comment(st, "3. oplus_vrr_config.json keys/mount: only temporary root (su) can inspect or fix them — see the su section."));
+                su.add(comment(st, "3. oplus_vrr_config.json keys/mount: check the bind-mount and the four keys; apply TouchIdle unlock in the app if it is not mounted."));
+                su.add(lineSuMount(st));
+                su.add(lineSuConfig(st));
+                break;
+            case DOC_ACTIVE:
+                noRoot.add(comment(st, "4. active mode is below the panel maximum: read the active mode, send the 120 Hz vote, and re-apply the saved presets below."));
+                noRoot.add(lineActive(st));
+                noRoot.add(lineVote(st, true));
+                addPresetCommands(st, noRoot, presets);
+                break;
+            case DOC_SETTINGS: {
+                noRoot.add(comment(st, "5. refresh-rate settings: read them, then apply only the safe resets below that match the warning."));
+                final java.util.LinkedHashSet<String> fix = new java.util.LinkedHashSet<>();
+                fix.add(lineSettingsRead(st));
+                if (!padDisplayOk(d.pad)) fix.add(adbShell(st, "settings put global force_pad_floor_fps 0"));
+                if (!rateDisplayOk(d.peak)) fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
+                if (!rateDisplayOk(d.min)) fix.add(adbShell(st, "settings delete system min_refresh_rate"));
+                if (d.settingsNotes.contains("peak_low")) {
+                    final int hz = Float.isNaN(d.maxHz) ? -1 : Math.round(d.maxHz);
+                    if (hz >= 90 && hz <= 165) fix.add(adbShell(st, "settings put system peak_refresh_rate " + hz));
+                    else fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
+                }
+                if (d.settingsNotes.contains("min_high") || d.settingsNotes.contains("min_above"))
+                    fix.add(adbShell(st, "settings put system min_refresh_rate 0"));
+                noRoot.addAll(fix);
+                break;
+            }
+            case DOC_VOTE:
+                noRoot.add(comment(st, "6. the global 120 Hz vote conflicts with saved app presets: turn the vote off, then re-apply the saved presets (validated)."));
+                noRoot.add(lineVote(st, false));
+                addPresetCommands(st, noRoot, presets);
+                break;
+            case DOC_FPS:
+                noRoot.add(comment(st, "7. displayed FPS: measure again with SurfaceFlinger timestats (enable, read & clear, then disable)."));
+                noRoot.add(lineTimestatsEnable(st));
+                noRoot.add(lineTimestatsDump(st));
+                noRoot.add(lineTimestatsDisable(st));
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** v0.1.1: read-only check commands for a Doctor row that is not warning (OK or unconfirmed). Copy only. */
+    private static void addCheckRowCommands(int row, int st, Map<String, Integer> presets, List<String> noRoot, List<String> su) {
+        switch (row) {
+            case DOC_HELPER:
+                noRoot.add(comment(st, "1. helper/su: connect the interpolation helper in the app (Connect tab -> Connect now)."));
+                su.add(comment(st, "1. temporary root (su): allow SmoothOS in KernelSU, then check that su answers."));
+                su.add(adbShell(st, "su -c id"));
+                break;
+            case DOC_TOUCH:
+                noRoot.add(lineTouch(st));
+                break;
+            case DOC_CONFIG:
+                noRoot.add(comment(st, "3. oplus_vrr_config.json keys/mount can only be read with temporary root (su) - see the su section."));
+                su.add(lineSuMount(st));
+                su.add(lineSuConfig(st));
+                break;
+            case DOC_ACTIVE:
+                noRoot.add(lineActive(st));
+                break;
+            case DOC_SETTINGS:
+                noRoot.add(lineSettingsRead(st));
+                break;
+            case DOC_VOTE:
+                noRoot.add(comment(st, "6. global vote vs app presets: the app shows the vote it last sent; saved presets (validated) are listed below."));
+                addPresetCommands(st, noRoot, presets);
+                break;
+            case DOC_FPS:
+                noRoot.add(lineTimestatsEnable(st));
+                noRoot.add(lineTimestatsDump(st));
+                noRoot.add(lineTimestatsDisable(st));
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * v0.1.1: the copy-only command text for ONE Doctor row (the row detail dialog's [Copy this command] button).
+     * A row that needs action gets its fix commands (same text as the fix sheet); an OK or unconfirmed row gets
+     * read-only check commands. No-root and temporary-root (su) commands are in clearly separate sections.
+     */
+    static String doctorRowFixText(Vrr.Doctor d, int row, int style, Map<String, Integer> presets) {
+        final int st = scriptStyle(style);
+        final String nl = st == SCRIPT_CMD ? "\r\n" : "\n";
+        final List<String> out = new ArrayList<>();
+        out.add(comment(st, "SmoothOS Doctor row " + (row + 1) + " — COPY ONLY (nothing runs automatically)"));
+        if (d == null || row < 0 || row >= DOC_ROWS) return String.join(nl, out);
+        final List<String> noRoot = new ArrayList<>(), su = new ArrayList<>();
+        if (d.state[row] == DOC_WARN) addWarnRowCommands(d, row, st, presets, noRoot, su);
+        else addCheckRowCommands(row, st, presets, noRoot, su);
+        if (!noRoot.isEmpty()) {
+            out.add(comment(st, sectionNoRoot()));
+            out.addAll(noRoot);
+        }
+        if (!su.isEmpty()) {
+            out.add(comment(st, sectionSu()));
+            out.addAll(su);
+        }
+        return String.join(nl, out);
+    }
+
+    /**
+     * v0.1.1: everything the per-row Doctor dialog shows in one pure-Java text: the verdict, the evidence that was
+     * really read, the plain-language explanation and caution from the Glossary, and the copy-only command.
+     */
+    static String docRowDialogText(Vrr.Doctor d, int row, String timestatsNote, int style, Map<String, Integer> presets) {
+        if (d == null || row < 0 || row >= DOC_ROWS) return "";
+        final StringBuilder b = new StringBuilder();
+        b.append(Lang.s("s_doc_dialog_state")).append(": ").append(docStateText(d.state[row])).append('\n');
+        b.append(Lang.s("s_doc_dialog_evidence")).append(": ").append(docDetailText(d, row, timestatsNote)).append('\n');
+        final String[] terms = Glossary.termsForDocRow(row);
+        if (terms.length > 0) {
+            b.append('\n').append(Lang.s("s_doc_dialog_about")).append('\n');
+            for (String id : terms) {
+                b.append("• ").append(Glossary.name(id)).append(" — ").append(Glossary.core(id)).append('\n');
+                b.append("   ").append(Lang.s("s_glossary_caveat")).append(": ").append(Glossary.caveat(id)).append('\n');
+            }
+        }
+        b.append('\n').append(Lang.s("s_doc_dialog_cmd")).append('\n');
+        b.append(doctorRowFixText(d, row, style, presets));
+        return b.toString();
     }
 
     /** The commands a user can paste into Windows CMD (findstr, quote-safe), PowerShell, or bash. */

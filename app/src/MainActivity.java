@@ -113,8 +113,8 @@ public class MainActivity extends Activity {
     private LinearLayout smoothRebootBanner;
     private Switch smoothRebootNotice;
     // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
-    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty, smoothDocLast, smoothSubTopNote;
-    private Button smoothDocCopy, smoothAppSearchClear, smoothPresetClear;
+    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty, smoothDocLast, smoothSubTopNote, smoothDocTapHint;
+    private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
     private RadioGroup smoothDocFilter;
@@ -476,6 +476,8 @@ public class MainActivity extends Activity {
         doc.addView(smoothDocFirst);
         Ui.gap(smoothDocFirst, 8);
         smoothDocCounts = Ui.note(this, doc, "", 2);
+        // v0.1.1: each Doctor row opens its own detail/action dialog when tapped.
+        smoothDocTapHint = Ui.note(this, doc, Lang.s("s_doc_tap_hint"), 4);
         // v0.0.8: last Doctor/diagnostics check time, with a recheck hint after 24 hours or when never checked.
         smoothDocLast = Ui.note(this, doc, "", 2);
         smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 14f, Lang.s("s_doc_all"), Lang.s("s_doc_action"));
@@ -487,12 +489,25 @@ public class MainActivity extends Activity {
         smoothDocFilter.check(DOC_FILTER + docFilterSel);
         // v0.1.0: one-tap unified 120Hz status report (Doctor 7 rows, last check, up to 5 recent changes,
         // vote / active mode / timestats FPS / re-vote back-off, device environment); always masked before copy.
-        smoothDocCopy = Ui.button(this, doc, Lang.s("s_report_copy"), false);
+        // v0.1.1: [Share report] beside it (ACTION_SEND text/plain, masked, no new permission); Ui.actions puts
+        // them side by side on a tablet and one under the other on a 360 dp phone.
+        final LinearLayout docActions = Ui.actions(this, doc);
+        Ui.gap(docActions, 12);
+        smoothDocCopy = Ui.button(this, docActions, Lang.s("s_report_copy"), false);
         smoothDocCopy.setOnClickListener(v -> copy(Lang.s("s_report_copied"), Vrr.mask(statusReport())));
+        smoothDocShare = Ui.button(this, docActions, Lang.s("s_report_share"), false);
+        Ui.sep(smoothDocShare, 8);
+        smoothDocShare.setOnClickListener(v -> shareReport());
         for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
+            final int row = i;
             final LinearLayout r = Ui.column(this);
+            r.setClickable(true);
+            r.setFocusable(true);
+            r.setBackground(Ui.press(this, 0, 0, 10));
+            final int rp = Ui.dp(this, 8);
+            r.setPadding(rp, rp, rp, rp);
             doc.addView(r);
-            Ui.gap(r, 12);
+            Ui.gap(r, 4);
             docRow[i] = r;
             docTitle[i] = Ui.bold(this, "", 14, Ui.TEXT);
             // v0.0.7: compact ? buttons next to the unfamiliar terms of this Doctor row.
@@ -500,6 +515,7 @@ public class MainActivity extends Activity {
             docDetail[i] = Ui.text(this, "", 13, Ui.DIM);
             r.addView(docDetail[i]);
             Ui.gap(docDetail[i], 2);
+            r.setOnClickListener(v -> showDoctorRow(row));
         }
         smoothDocEmpty = Ui.note(this, doc, Lang.s("s_doc_empty"), 8);
         smoothDocEmpty.setVisibility(View.GONE);
@@ -1213,6 +1229,9 @@ public class MainActivity extends Activity {
             final String mark = d.state[i] == Vrr.DOC_OK ? "\u2713" : d.state[i] == Vrr.DOC_WARN ? "!" : "?";
             Ui.say(docTitle[i], mark + "  " + Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]));
             Ui.say(docDetail[i], docDetailText(i, d));
+            // v0.1.1: the whole row is one tappable item; say what tapping opens and what was read.
+            docRow[i].setContentDescription(Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]) + ". "
+                    + docDetailText(i, d) + ". " + Lang.s("s_doc_tap_hint"));
         }
         Ui.show(smoothDocEmpty, docFilterSel == 1 && visible == 0);
     }
@@ -1253,6 +1272,34 @@ public class MainActivity extends Activity {
     /** The text [120Hz 상태 보고서 복사] puts on the clipboard (masked by the caller). */
     private String statusReport() {
         return Vrr.stateReport(reportInputs());
+    }
+
+    /** v0.1.1: sends the masked 120Hz status report to another app (ACTION_SEND text/plain; no new permission). */
+    private void shareReport() {
+        final String report = Vrr.mask(statusReport());
+        final Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, Lang.s("s_report_share_subject"))
+                .putExtra(Intent.EXTRA_TEXT, report);
+        try {
+            startActivity(Intent.createChooser(send, Lang.s("s_report_share")));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            copy(Lang.s("s_report_share_none"), report);  // no share target: keep the report on the clipboard
+        }
+    }
+
+    /**
+     * v0.1.1: one-tap Doctor row detail: current verdict, what was really read, the Glossary explanation and
+     * caution, and the copy-only command for this row ([이 명령 복사] copies exactly the text shown).
+     */
+    private void showDoctorRow(int row) {
+        final Vrr.Doctor d = ColorOs.doctor;
+        if (d == null || row < 0 || row >= Vrr.DOC_ROWS) return;
+        final Map<String, Integer> presets = ColorOs.appRates(this);
+        final String cmd = Vrr.doctorRowFixText(d, row, smoothCmdSel, presets);
+        final String body = Vrr.docRowDialogText(d, row, ColorOs.timestatsNote, smoothCmdSel, presets);
+        final String title = Lang.s("s_doc_r" + (row + 1)) + " · " + Vrr.docStateText(d.state[row]);
+        Ui.dialog(this, title, body, Lang.s("s_doc_dialog_copy"), () -> copy(Lang.s("s_doc_dialog_copied"), cmd), Lang.s("s_close"));
     }
 
     /** The one-tap re-apply at the top of the 120Hz page. Asks first when the global 120 Hz vote is on. */
