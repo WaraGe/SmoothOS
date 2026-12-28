@@ -59,7 +59,7 @@ public class SmoothOsTileService extends TileService {
                 } catch (RuntimeException ignored) {
                 }
             }
-            finish(r, !can);
+            finish(r, r == null || !r.ok);  // v0.0.7 audit: a failed vote after su was granted must open the app with the reason
         }, "smoothos-tile-vote").start();
     }
 

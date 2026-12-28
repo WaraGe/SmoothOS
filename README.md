@@ -7,8 +7,8 @@
 안드로이드 화면의 프레임 사이에 새 프레임을 넣어 주는 앱 **SmoothOS**입니다. 오픈소스 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25(엔진 2)** 를 바탕으로, OPPO Pad Mini **OPD2515 (ColorOS 17.0.1.201 CN01)** 의 **TouchIdle(OTI)** 정책 때문에 마지막 터치 후 2.5~3.5초가 지나면 SW 그리기만 60Hz로 떨어지는 문제를 **비루팅(순정)과 임시 루팅(su) 두 모드**에서 최대한 해결하도록 고친 수정판입니다.
 
 - 앱 이름: **SmoothOS** · 패키지: **`dev.warage.smoothos`** · 저장소: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 지금 버전은 **0.0.6** (versionCode 6)이고, 엔진 **2**가 들어 있습니다.
-- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.0.6.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
+- 지금 버전은 **0.0.7** (versionCode 7)이고, 엔진 **2**가 들어 있습니다.
+- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.0.7.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **실기기 검증 전입니다.** OPD2515 순정과 임시 루팅 어느 쪽에서도 아직 실기기로 확인하지 않았고, 코드·단위 테스트(JVM)만 통과했습니다. TouchIdle 해제·120Hz 투표·주사율 설정·자동 재투표·게임 어시스턴트 우회는 모두 기기에서 결과를 직접 확인해야 합니다. 앱 안에도 같은 한계를 표시합니다.
@@ -53,11 +53,15 @@
 - **표시 주사율 검증·진단 (v0.0.4):** 진단 요약에 `dumpsys SurfaceFlinger --timestats -dump -clear`의 `displayRefreshRate`(실제 표시 fps)를 추가하고, 명령 3탭에 `dumpsys display` 투표 조회와 SurfaceFlinger timestats 명령을 추가했습니다. 업데이트 확인은 응답이 5초 없으면 한 번 더 시도하고 실패 이유를 진단에 남깁니다(원본 v0.25 방식).
 - **실제 표시 FPS 측정 UI (v0.0.5):** 120Hz 페이지의 **실제 표시 FPS 측정 (SurfaceFlinger timestats)** 접기에서 **`[측정 시작]`**(`--timestats -enable`) → **`[측정 결과 보기]`**(`-dump -clear` 파싱, 카운터 초기화) → **`[측정 끄기]`**(`-disable`)를 원탭으로 합니다. **투표 상태 · 활성 모드(get-active-mode) · 실제 표시 FPS(timestats)** 를 나란히 보여 주고, 표시 fps를 활성 모드와 비교해 `일치 / 활성 모드보다 낮음(TouchIdle SW 강등·정지 화면 의심) / 다름 / 최대에 가까움 / 최대보다 낮음 / 판정 불가`로 정직하게 판정합니다. 도우미·su가 없거나 timestats가 꺼져 있으면 크래시 없이 이유를 표시합니다.
 - **추가 참고 자료 (v0.0.6):** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)의 ADFR 3.0 하드웨어 1Hz 강하 문서와 “실제 물리 `Display.Mode`로 검증” 원칙, [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)의 `oplus_vrr_config.json` 키 목록(`adfr_enable`), [미코 OPPO Find N6 글](https://meeco.kr/mini/42550604)(TouchIdle이 화이트리스트 앱 외 2.5초 후 60Hz 고정, 게임 어시스턴트 추가 앱은 화이트리스트라는 제보)을 원리만 참고해 ADFR 주의 표시와 문서를 보강했습니다. 코드는 복사하지 않았습니다.
+- **추가 참고 자료 (v0.0.7):** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0(70레벨 vs 140레벨 강제 잠금·발열/AOD 무시 경고·물리 Display.Mode 검증), [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)(PRIORITY_MEMC 70·발열 80·애니메이션 90·AOD 121·지문 130·RATING_TEST 140), [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)(50Hz 하한). 원리만 참고했고 코드는 복사하지 않았습니다.
 - **홈 화면 앱 바로가기 + 재부팅 후 프리셋 안내 (v0.0.5):** 앱 아이콘을 길게 눌러 **`120Hz 페이지 열기`**, 저장된 프리셋이 있으면 **`앱 프리셋 재적용 (N개)`**, **`진단 요약 복사`** 바로가기(동적, 6개 언어)를 씁니다. `RECEIVE_BOOT_COMPLETED` 권한을 새로 추가하지 않고, 기본 OFF 설정을 켰을 때만 앱을 열 때 커널 `boot_id`(대체: 부팅 시각 비교)로 재부팅을 감지해 120Hz 페이지 위에 **"기기가 다시 켜졌습니다. 저장한 앱 프리셋(N개)을 다시 적용할까요?"** 배너([다시 적용]/[닫기])를 띄웁니다.
 - **v0.0.5 보안·파서·리소스 심층 감사:** `ColorOs.exec` 출력을 스레드 안전·상한(512KB) 싱크로 바꾸고 타임아웃/인터럽트 시 `destroyForcibly`로 자식을 확실히 종료, `Broker.shell`은 stderr를 stdout에 합쳐 교착을 막고 상한 싱크·실패 시 강제 종료, `Broker.ask` 출력 256KB 상한·스트림 close, `revoke`/시작 appops의 무한 `waitFor` 제거. 모든 ColorOS 동작의 바쁨 잠금을 `AtomicBoolean`으로 바꿔 경합을 막고, `appRates` 일괄 적용이 잠금을 한 번만 잡게 함. `Vrr.parseTimestats` 소수 6자리 경계(120.1234567 오독 방지), JSON 패치/검사 1MB 상한, `force_pad_floor_fps` 내보내기 정규화(0/60, 기기값 30 등으로 백업 왕복 실패하던 결함), `Update.follow` 예외 시 연결 해제, JSON null의 `"null"` 문자열 처리, `readDisplay` NaN 방지, 거부된 투표를 재투표 한도에 세지 않음.
 - **120Hz Doctor 상태 점검 카드 (v0.0.6):** 120Hz 페이지 맨 위에 7항목 신호등식 점검 카드를 추가했습니다 — ① 보간 도우미/임시 루팅(su) 연결 ② `TouchIdleBean.mEnable` 실제 값(`dumpsys oplus_vrr_service`) ③ `oplus_vrr_config.json` 4키·`mount --bind` ④ 실제 활성 디스플레이 모드(`cmd display get-active-mode 0`) ⑤ 시스템 설정(`force_pad_floor_fps`/`peak_refresh_rate`/`min_refresh_rate`) ⑥ 전역 투표(`voteOn`) vs 앱별 프리셋 충돌 ⑦ 실제 표시 FPS(`SurfaceFlinger --timestats`, 활성 시). 각 행은 실제로 읽은 근거로만 `확인됨`/`주의·조치 필요`/`미확인`으로 분류하며, 부분 읽기(`TouchIdleBean`에 `mEnable` 없음 등)·`?`·권한 없음은 절대 `확인됨`으로 처리하지 않습니다. 맨 위 **`먼저 할 일`** 한 줄 가이드, **`[전체 / 조치 필요]`** 필터 칩, **`[점검 결과 복사]`**(`Vrr.mask` 마스킹) 버튼이 있고, ADFR(`adfr: true`)가 켜져 있으면 하드웨어 1Hz 강하 가능성을 함께 표시합니다.
 - **앱별 프리셋 목록 검색 · 전체 초기화 (v0.0.6):** 앱별 주사율 접기의 목록은 홈에서 고른 게임과 저장된 프리셋의 패키지를 모두 보여 주며, **검색 칸**으로 패키지명·앱 이름을 빠르게 거릅니다(유니코드/전각 공백 접기·대소문자 무시, 0건이면 **`[검색 초기화]`**). **`저장된 프리셋 전체 초기화 (N개)`** 버튼은 불투명 확인 창에 지울 개수를 보여 주고, 앱별 지정(`appRate.*`)만 지우며 전역 120Hz 투표·자동 재투표·주사율 설정값·테마는 그대로 둡니다.
 - **v0.0.6 보안·파서·UI/UX 심층 감사:** 기기 시계가 뒤로 간 경우(NTP·수동 변경) `Vrr.shouldRevote`가 재투표를 영구히 막던 문제 수정, `Vrr.exportBackup`이 잘못된 프리셋·128개 초과를 걸러 항상 자체 `parseBackup`으로 왕복되게 수정, `Vrr.clip`이 이모지 프록시 쌍 중간을 잘라 외톨이 서로게이트를 만들던 문제 수정(`Vrr.clipCodePoints` 추가, 바로가기 짧은 라벨 10 코드포인트 상한·실패 시 1분 재시도), 마스킹 누락 보강(하이픈 MAC·18~20자리 ICCID류·`SERIAL_NUMBER`/`ICCID` 키), `ColorOs.diagnose`가 바쁨 잠금 안에서 돌고 루팅이 풀린 뒤 남던 이전 마운트/키 캐시를 비움, `applySettings`가 읽기 실패 `"?"`를 원래값으로 저장하던 문제·`applyPeakOne` 실패 시 스위치만 꺼지던 문제 수정, `readActiveMode`·`readDisplay`가 부분/실패 읽기에서도 다른 경로로 재시도하고 오래된 지원 주사율을 비움, `Broker`의 `set(null)`·null `chosen` NPE·`mode` allowlist·반쪽 엔진 버퍼 잔존·`engine.cer` 항목 null·`revoke` 메인 스레드 블로킹(별도 스레드)·`moved()` 프로세스 누수 수정, `Update.install`이 저장된 버전·URL을 다시 검증(경로 문자·비GitHub 호스트 차단), `SmoothOsTileService`가 su 상태를 아직 확인하지 않았을 때 백그라운드로 확인 후 투표, 앱 바로가기 재적용 확인창 문구 수정.
+- **쉬운 용어 설명 · 맞춤 ADB 스크립트 (v0.0.7):** 120Hz 페이지와 Doctor에서 `TouchIdle`·`ADFR`·`oplusscreenmode`·`force_pad_floor_fps`·`PRIORITY_MEMC`·`mount --bind`·`timestats`·`소프트 리부팅` 옆의 컴팩트 `?` 버튼(48dp)과 접이식 **쉬운 용어 설명** 카드가 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`로 **한 줄 핵심 + 한 줄 주의점**을 6개 언어로 보여 줍니다. 명령 3탭(CMD·PowerShell·Shell)에는 **`[현재 상태 확인 4줄 복사]`**와 **`[Doctor 조치 필요 항목만 복사]`**를 추가했습니다 — **복사 전용(자동 실행 없음)**, **비루팅(순정)용**과 **임시 루팅(su)용** 두 구역을 머리글로 분리, 패키지명·rateId·설정값은 allowlist 검증(주입 문자는 통째로 제외)입니다.
+- **자체 발굴 (v0.0.7):** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0과 [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)의 우선순위 표에서 `PRIORITY_MEMC`(70)가 발열(80)·전환 애니메이션(90)·AOD(121)·지문(130)에 양보하며, 해외 앱의 140레벨 강제 잠금(`enterPSModeOnRateWithToken`)은 발열·AOD 보호를 무시하고 “잠금 성공 표시에도 실제 60Hz” 사례가 있음을 확인해 투표 안내·용어 설명·문서에 반영했습니다(SmoothOS는 140레벨을 쓰지 않고 실제 활성 모드로 확인). 원리만 참고했고 코드는 복사하지 않았습니다.
+- **v0.0.7 보안·파서·UI/UX 심층 감사:** Doctor 설정 행 `force_pad_floor_fps` 허용 범위(0~120) 검사·`peak=min=1` 특수값 분기 pad 검사 누락 수정, 마스킹 보강(URL 자격 증명·AWS 키 ID·PGP 개인키 블록·`pass=`), `exportBackup(null)` 방어, `ColorOs`의 `vote`/`softReboot`/`timestatsToggle`/`applySettings`/`restoreSettings`/`applyPeakOne`/`importConfig` 바쁨 잠금 추가·`readSetting` 알 수 없는 키 차단·`refreshDoctor` 스냅샷, `Broker` `unpack()` 디렉터리 항목·`revoke`/`moved()` 프로세스 정리·`curHz`/`maxHz` 오염·`hud()` `substring(4)`·`session` null 방어, `Update` `why` 잔존·비443 포트 거부·`install` busy 고착·`installed()` 예외·메모 절단, `Shortcuts` 백오프·타일 투표 실패 시 앱 열기, `MainActivity` 회전·폭 변경 재구성·null 패키지 방어.
 - **최고 주사율 특수값 1 전략 (v0.0.2, 기본 OFF):** `peak_refresh_rate=1`, `min_refresh_rate=1`을 일부 ColorOS 16/17 기종의 최고 주사율 특수값으로 쓰는 옵션(Kangmori/Hz120Switch). 켜기 전 원래값을 백업하고 켠 뒤 실제 활성 모드로 확인하며, 끄면 원래값만 복원합니다. ColorOS 17의 `SettingsObserver`가 `120.00001`/`0`으로 되돌릴 수 있음을 앱에 명시합니다.
 - **자동 재투표:** 보간 중 화면이 켜져 있을 때 현재 주사율이 패널 최대치의 75% 아래로 떨어지면 쿨다운 뒤 투표를 다시 보냅니다. 쿨다운 10/20/60/120초, 배터리 15% 미만(충전 중 제외), 10분에 8회를 넘으면 멈춥니다. 감지·투표는 `Broker`(adb 셸 권한) 안에서 돌아 앱이 뒤에 있어도 동작합니다.
 - **주사율 설정값:**
@@ -89,7 +93,7 @@
 
 ## 설치와 사용
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.0.6.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.0.7.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
 2. 보간을 쓰려면 앱의 **연결** 페이지에서 이 기기에 등록하거나(와이파이 + 무선 디버깅) 같은 기기의 adb로 연결합니다. 등록·자동 연결 방식은 원본 v0.25와 같고, **별도 Shizuku 앱은 필요 없습니다** (앱의 adb 셸 도우미가 같은 역할).
 3. **120Hz** 페이지에서:
    - 상태 배지(임시 루팅/비루팅)와 TouchIdle·마운트·현재 주사율을 확인합니다.
@@ -128,6 +132,7 @@ bash tools/test.sh
 - **v0.0.4 미검증:** 앱별 프리셋 원탭 재적용과 앱별 성공/거부 요약, `dumpsys SurfaceFlinger --timestats`의 `displayRefreshRate` 출력 형식, 업데이트 리다이렉트 allowlist 동작, 42종 ReDoS 회귀 테스트는 OPD2515 실기기에서 확인 전입니다.
 - **v0.0.5 미검증:** 실제 표시 FPS 측정 UI([측정 시작]→[결과 보기]→[끄기])와 timestats `-enable`/`-disable` 동작·`displayRefreshRate` 출력 형식, 홈 화면 앱 바로가기 표시·동작, 재부팅 후 배너(`boot_id` 비교), 새 `fpsVerdict` 판정은 OPD2515 실기기에서 확인 전입니다.
 - **v0.0.6 미검증:** 120Hz Doctor 카드의 7항목 분류·`먼저 할 일` 가이드·필터·마스킹 복사, 목록 검색(유니코드 공백 접기)과 프리셋 전체 초기화, ADFR(`adfr`) 표시는 OPD2515 실기기에서 확인 전입니다.
+- **v0.0.7 미검증:** `?` 용어 설명 버튼·접이식 용어 카드 배치(360dp·태블릿 가로), `[현재 상태 확인 4줄 복사]`·`[Doctor 조치 필요 항목만 복사]`의 클립보드 내용과 PowerShell/CMD 실제 실행, `PRIORITY_MEMC` 우선순위 양보·140레벨 강제 잠금 주의 표시는 OPD2515·PC에서 확인 전입니다. 우선순위 표와 “잠금 성공 표시에도 실제 60Hz” 사례는 해외 보고입니다.
 - **비루팅:** TouchIdle JSON 자체는 끌 수 없습니다. `force_pad_floor_fps`는 유휴 하한을 최대 60Hz까지만 올립니다. ColorOS 17은 `peak_refresh_rate`/`min_refresh_rate`를 덮어쓸 수 있습니다.
 - **임시 루팅:** 완전 재부팅하면 bind-mount가 풀려 순정으로 돌아갑니다. 소프트 리부팅 중에는 화면이 10~20초 꺼질 수 있습니다. 키가 하나라도 없으면 적용을 거부합니다.
 - **업데이트:** GitHub API를 인증 없이 호출하므로 요청이 많으면 일시적으로 403이 날 수 있습니다(재시도 안내).
@@ -156,7 +161,8 @@ SmoothOS는 아직 OPD2515 실기기 확인 전이라 비어 있습니다. 원�
   - v0.0.4: 앱별 주사율 프리셋 영속 저장·120Hz 페이지 상단 원탭 재적용(앱별 성공/거부 요약, 전역 투표 경고), 백업 JSON `appRates` 선택 필드(최대 128개 검증), SurfaceFlinger timestats 표시 주사율 진단과 명령 3탭 보강, 업데이트 5초 재시도·실패 이유 진단·리다이렉트 allowlist·임시 파일 정리, ReDoS 선형화(따옴표 비밀값 정규식·serviceResult)와 회귀 테스트, 단색 팔레트 정리.
   - v0.0.5: 120Hz 페이지 실제 표시 FPS 측정 UI(timestats 시작·결과 보기·끄기, 투표·활성 모드·실제 표시 FPS 3자 대조·판정), 홈 화면 앱 바로가기 3종, 새 권한 없이 `boot_id` 비교로 띄우는 재부팅 후 프리셋 재적용 배너(기본 OFF), `exec`/`Broker.shell`/`ask` 스트림·타임아웃·stderr·바쁨 잠금 감사 수정, timestats 소수 경계·JSON 1MB 상한·`force_pad_floor_fps` 내보내기 정규화, `Update.follow` 연결 해제 누수 수정.
   - v0.0.6: 120Hz Doctor 원탭 상태 점검 카드(7항목 신호등·먼저 할 일·전체/조치 필요 필터·마스킹 복사), 앱별 프리셋 목록 검색·전체 초기화, ADFR 표시, 시계 역행·서로게이트·마스킹 누락·진단 잠금·브로커 누수 감사 수정.
-  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.0.6(versionCode 6), 새 런처 아이콘(adaptive + legacy + round).
+  - v0.0.7: 쉬운 용어 설명(? 버튼·6개 언어·한 줄 핵심+주의), Doctor 조치 필요 항목·현재 상태 4줄 맞춤 ADB 스크립트(복사 전용·비루팅/su 분리·allowlist 검증), PRIORITY_MEMC 우선순위 주의, 마스킹·잠금·UI 감사 수정.
+  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.0.7(versionCode 7), 새 런처 아이콘(adaptive + legacy + round).
   - ColorOS 17 TouchIdle 해제: `oplus_vrr_config.json` 키 검사·비파괴 사본 패치·`nsenter -t 1 -m mount --bind`·소프트 리부팅·원탭 `umount` 복원·진단.
   - 비루팅 주사율 방어: 120Hz 투표, 보간 중 자동 재투표(쿨다운/배터리/횟수 제한), 5개 주사율 설정 읽기·적용·원상복구, 게임 어시스턴트 안내.
   - 6개 언어 추가 UI, 순수 화이트/블랙 테마(시스템/라이트/다크), 아코디언 설정, WaraGe/SmoothOS 자동 업데이트(진행률·재시도·기존 APK 보존·sha256), 진단 마스킹, 설정 백업/복원 JSON, CMD/PowerShell/Shell 명령 도우미.

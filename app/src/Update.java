@@ -40,7 +40,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.6";
+    static final String VERSION = "0.0.7";
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;
@@ -98,9 +98,11 @@ public class Update extends JobService {
 
     static String installed(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
+            final String v = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
+            return v == null || v.isEmpty() ? VERSION : v;
         } catch (PackageManager.NameNotFoundException e) {
-            throw new IllegalStateException(e);
+            // v0.0.7 audit: never throw from the once-a-second UI refresh.
+            return VERSION;
         }
     }
 
@@ -177,6 +179,7 @@ public class Update extends JobService {
 
     private static String fetch(Context c, int wait) {
         HttpURLConnection h = null;
+        why = "";  // v0.0.7 audit: a failed first attempt must not leave a stale reason after the retry succeeds
         try {
             h = follow(API, wait);
             final int code = h.getResponseCode();
@@ -218,7 +221,7 @@ public class Update extends JobService {
             if ("null".equals(notes)) notes = "";
             final String page = o.optString("html_url", RELEASES + "tag/v" + tag);
             prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
-                    .putString("latestNotes", notes.length() > 4000 ? notes.substring(0, 4000) : notes)
+                    .putString("latestNotes", notes.length() > 4000 ? Vrr.clip(notes, 4000) : notes)
                     .putString("latestPage", page.startsWith("https://github.com/") ? page : RELEASES + "tag/v" + tag).apply();
             return "ok";
         } catch (Exception e) {
@@ -241,6 +244,8 @@ public class Update extends JobService {
             final java.net.URI u = new java.net.URI(s);
             final String host = u.getHost();
             if (host == null || u.getUserInfo() != null) return null;
+            final int port = u.getPort();
+            if (port != -1 && port != 443) return null;  // v0.0.7 audit: only the default https port
             final String h = host.toLowerCase(java.util.Locale.ROOT);
             if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
             return s;
@@ -296,13 +301,14 @@ public class Update extends JobService {
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             final File dir = new File(app.getCacheDir(), "updates");
-            dir.mkdirs();
             final File apk = new File(dir, "SmoothOS-" + v + ".apk");
             final File prev = new File(dir, "SmoothOS-" + v + ".apk.prev");
             final File part = new File(dir, "SmoothOS-" + v + ".apk.part");
-            cleanup(dir, apk.getName(), prev.getName(), part.getName());
             boolean ok = false;
             try {
+                // v0.0.7 audit: directory setup and cleanup are inside the guarded block too, so busy is never left true.
+                dir.mkdirs();
+                cleanup(dir, apk.getName(), prev.getName(), part.getName());
                 // v0.0.6 audit: check the stored addresses again before fetching (they came from an allowlisted release,
                 // but the download path must not trust a stored value blindly).
                 final String url = downloadUrl(prefs(app).getString("latestApkUrl", ""));
@@ -444,7 +450,7 @@ public class Update extends JobService {
                 } catch (RuntimeException ignored) {
                 }
             }
-            problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + e.getMessage() + ")";
+            problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + (e.getMessage() == null ? String.valueOf(e) : e.getMessage()) + ")";
             busy = false;
             progress = -1;
         }
@@ -482,8 +488,10 @@ public class Update extends JobService {
             waitingUntil = 0;
             busy = false;
             progress = -1;
-            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
-                problem = t("설치하지 못했습니다. (", "Could not install. (") + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
+            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                final String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                problem = t("설치하지 못했습니다. (", "Could not install. (") + (msg == null ? "" : msg) + ")";
+            }
         }
     }
 }

@@ -1203,6 +1203,7 @@ final class Vrr {
     }
 
     static String exportBackup(Config c) {
+        if (c == null) c = new Config();
         final StringBuilder b = new StringBuilder();
         b.append("{\n")
                 .append("  \"schema\": ").append(SCHEMA).append(",\n")
@@ -1376,31 +1377,36 @@ final class Vrr {
         final boolean readable = !"?".equals(d.pad) && !"?".equals(d.peak) && !"?".equals(d.min);
         d.specialOne = "1".equals(d.peak) && "1".equals(d.min);
         boolean bad = false;
-        if (d.specialOne) {
-            d.settingsNotes.add("special_one");
-        } else if (readable) {
-            if (!"null".equals(d.pad) && !d.pad.matches("[0-9]{1,3}")) {
+        if (readable) {
+            // v0.0.7 audit: force_pad_floor_fps was only checked as 1-3 digits, so an out-of-range value such as 999
+            // counted as fine, and the peak=min=1 special branch skipped the pad check altogether.
+            final boolean padOk = "null".equals(d.pad) || (d.pad.matches("[0-9]{1,3}") && Integer.parseInt(d.pad) <= 120);
+            if (!padOk) {
                 if (!d.settingsNotes.contains("bad_value")) d.settingsNotes.add("bad_value");
                 bad = true;
             }
-            final boolean peakUnset = "null".equals(d.peak), minUnset = "null".equals(d.min);
-            final boolean peakNum = !peakUnset && d.peak.matches(NUM_OR_UNSET), minNum = !minUnset && d.min.matches(NUM_OR_UNSET);
-            final double pk = peakNum ? Double.parseDouble(d.peak) : -1, mn = minNum ? Double.parseDouble(d.min) : -1;
-            if ((!peakNum && !peakUnset) || (!minNum && !minUnset) || pk > 165 || mn > 165) {
-                if (!d.settingsNotes.contains("bad_value")) d.settingsNotes.add("bad_value");
-                bad = true;
-            }
-            if (peakNum && pk > 0 && !Float.isNaN(in.maxHz) && in.maxHz >= 90f && in.maxHz <= 1000f && pk < in.maxHz * 0.9f) {
-                d.settingsNotes.add("peak_low");
-                bad = true;
-            }
-            if (minNum && mn > 60) {
-                d.settingsNotes.add("min_high");
-                bad = true;
-            }
-            if (peakNum && minNum && pk > 0 && mn > 0 && mn > pk) {
-                d.settingsNotes.add("min_above");
-                bad = true;
+            if (d.specialOne) {
+                d.settingsNotes.add("special_one");
+            } else {
+                final boolean peakUnset = "null".equals(d.peak), minUnset = "null".equals(d.min);
+                final boolean peakNum = !peakUnset && d.peak.matches(NUM_OR_UNSET), minNum = !minUnset && d.min.matches(NUM_OR_UNSET);
+                final double pk = peakNum ? Double.parseDouble(d.peak) : -1, mn = minNum ? Double.parseDouble(d.min) : -1;
+                if ((!peakNum && !peakUnset) || (!minNum && !minUnset) || pk > 165 || mn > 165) {
+                    if (!d.settingsNotes.contains("bad_value")) d.settingsNotes.add("bad_value");
+                    bad = true;
+                }
+                if (peakNum && pk > 0 && !Float.isNaN(in.maxHz) && in.maxHz >= 90f && in.maxHz <= 1000f && pk < in.maxHz * 0.9f) {
+                    d.settingsNotes.add("peak_low");
+                    bad = true;
+                }
+                if (minNum && mn > 60) {
+                    d.settingsNotes.add("min_high");
+                    bad = true;
+                }
+                if (peakNum && minNum && pk > 0 && mn > 0 && mn > pk) {
+                    d.settingsNotes.add("min_above");
+                    bad = true;
+                }
             }
         }
         if (bad) d.state[DOC_SETTINGS] = DOC_WARN;
@@ -1452,10 +1458,15 @@ final class Vrr {
         // from an unterminated BEGIN to the end of the text (over-masking is safer than leaving a key).
         t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
         t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
+        // v0.0.7 audit: PGP private key blocks ("PRIVATE KEY BLOCK") were missed by the PEM pattern.
+        t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN ).)*?-----END PGP PRIVATE KEY BLOCK-----", "[private-key]");
+        t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*", "[private-key]");
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
         // v0.0.6 audit: dash-separated MACs too.
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
+        // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
+        t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,256}@", "$1[masked]@");
         // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
         t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
@@ -1463,6 +1474,7 @@ final class Vrr {
         t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
         t = t.replaceAll("(?i)\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "[token]");
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
+        t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
         t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
         // Whole header lines first, so a credential after a space is not left behind.
@@ -1470,7 +1482,7 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
         // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
         // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
         t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
@@ -1497,10 +1509,229 @@ final class Vrr {
         return s.matches(".*[;&|`$<>\\\"'\\r\\n\\t\\x00].*") || s.contains("$(") || s.contains("..");
     }
 
+    // ------------------------------------------------------------------ v0.0.7: copy-only status / Doctor scripts
+
+    static final int SCRIPT_CMD = 0, SCRIPT_PS = 1, SCRIPT_SH = 2;
+    static final int SCRIPT_STYLES = 3;
+
+    private static int scriptStyle(int style) {
+        return style == SCRIPT_PS || style == SCRIPT_SH ? style : SCRIPT_CMD;
+    }
+
+    private static String comment(int style, String text) {
+        return (scriptStyle(style) == SCRIPT_CMD ? ":: " : "# ") + text;
+    }
+
+    /** `adb shell` line in the chosen style. The device command is a constant of this app or allowlisted tokens. */
+    private static String adbShell(int style, String device) {
+        return scriptStyle(style) == SCRIPT_PS ? "adb shell '" + device + "'" : "adb shell \"" + device + "\"";
+    }
+
+    private static final String CONFIG_PATH = "/my_product/etc/oplus_vrr_config.json";
+    private static final String SETTINGS_READ_DEVICE =
+            "settings get global force_pad_floor_fps; settings get system peak_refresh_rate; settings get system min_refresh_rate";
+    private static final String KEY_PATTERN = "touch_idle|hw_enable|sw_enable|touch_frame_change";
+    /** Section headers come from Lang (6 languages) so the copy-pasted script matches the UI language. */
+    static String sectionNoRoot() {
+        return Lang.s("s_cmd_section_no_root");
+    }
+
+    static String sectionSu() {
+        return Lang.s("s_cmd_section_su");
+    }
+    private static final String[] DOCTOR_ROW_LABELS = {
+            "helper/su link", "TouchIdle (mEnable)", "oplus_vrr_config.json keys/mount",
+            "active display mode", "refresh-rate settings", "global vote vs app presets", "displayed FPS (timestats)"
+    };
+
+    private static String lineTouch(int style) {
+        final int st = scriptStyle(style);
+        if (st == SCRIPT_CMD) return "adb shell \"dumpsys oplus_vrr_service\" | findstr /I \"TouchIdle mEnable mTimeOut mLowestRate adfr\"";
+        if (st == SCRIPT_PS) return "adb shell 'dumpsys oplus_vrr_service' | Select-String -Pattern 'TouchIdle','mEnable','mTimeOut','mLowestRate','adfr'";
+        return adbShell(st, "dumpsys oplus_vrr_service | grep -E 'TouchIdle|mEnable|mTimeOut|mLowestRate|adfr'");
+    }
+
+    private static String lineKeys(int style) {
+        final int st = scriptStyle(style);
+        if (st == SCRIPT_PS) return "adb shell 'grep -E \"" + KEY_PATTERN + "\" " + CONFIG_PATH + "'";
+        return adbShell(st, "grep -E '" + KEY_PATTERN + "' " + CONFIG_PATH);
+    }
+
+    private static String lineActive(int style) {
+        return adbShell(style, "cmd display get-active-mode 0");
+    }
+
+    private static String lineSettingsRead(int style) {
+        return adbShell(style, SETTINGS_READ_DEVICE);
+    }
+
+    private static String lineVote(int style, boolean on) {
+        return adbShell(style, "service call oplusscreenmode 4 i32 " + (on ? 1 : 0) + " i32 3");
+    }
+
+    /** Per-app reapply line; null when the package or rate is not on the allowlist (never emitted). */
+    private static String linePerApp(int style, String pkg, int rateId) {
+        if (!validPreset(pkg, rateId) || looksLikeInjection(pkg)) return null;
+        return adbShell(style, "service call oplusscreenmode 12 s16 " + pkg + " i32 " + rateId);
+    }
+
+    private static String lineTimestatsEnable(int style) {
+        return adbShell(style, "dumpsys SurfaceFlinger --timestats -enable");
+    }
+
+    private static String lineTimestatsDump(int style) {
+        final int st = scriptStyle(style);
+        if (st == SCRIPT_CMD) return "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear\" | findstr /I \"displayRefreshRate\"";
+        if (st == SCRIPT_PS) return "adb shell 'dumpsys SurfaceFlinger --timestats -dump -clear' | Select-String -Pattern 'displayRefreshRate'";
+        return adbShell(st, "dumpsys SurfaceFlinger --timestats -dump -clear | grep -m 4 -i displayRefreshRate");
+    }
+
+    private static String lineTimestatsDisable(int style) {
+        return adbShell(style, "dumpsys SurfaceFlinger --timestats -disable");
+    }
+
+    private static String lineSuMount(int style) {
+        if (scriptStyle(style) == SCRIPT_PS) return "adb shell 'su -c \"nsenter -t 1 -m mount | grep oplus_vrr_config\"'";
+        return "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"";
+    }
+
+    private static String lineSuConfig(int style) {
+        final int st = scriptStyle(style);
+        if (st == SCRIPT_CMD) return "adb shell \"su -c 'nsenter -t 1 -m cat " + CONFIG_PATH + "'\" | findstr /I \"touch_idle hw_enable sw_enable touch_frame_change\"";
+        if (st == SCRIPT_PS) return "adb shell 'su -c \"nsenter -t 1 -m cat " + CONFIG_PATH + "\"' | Select-String -Pattern 'touch_idle','hw_enable','sw_enable','touch_frame_change'";
+        return adbShell(st, "su -c 'nsenter -t 1 -m cat " + CONFIG_PATH + "' | grep -E '" + KEY_PATTERN + "'");
+    }
+
+    /**
+     * v0.0.7: the four-line current status check in the chosen style (Windows CMD, PowerShell, Shell).
+     * Exactly four lines, constant text only: TouchIdle, the four config keys, active mode, settings.
+     */
+    static String statusCheckText(int style) {
+        final int st = scriptStyle(style);
+        final String[] lines = {lineTouch(st), lineKeys(st), lineActive(st), lineSettingsRead(st)};
+        return String.join(st == SCRIPT_CMD ? "\r\n" : "\n", lines);
+    }
+
+    private static boolean padDisplayOk(String v) {
+        if (v == null || "null".equals(v)) return true;
+        return v.matches("[0-9]{1,3}") && Integer.parseInt(v) <= 120;
+    }
+
+    private static boolean rateDisplayOk(String v) {
+        if (v == null || "null".equals(v)) return true;
+        return v.matches("(0|[1-9][0-9]{0,2})(\\.[0-9]{1,5})?") && Double.parseDouble(v) <= 165;
+    }
+
+    /** Appends one reapply line per allowlisted preset (sorted, capped at APP_PRESET_MAX). Invalid entries vanish. */
+    private static void addPresetCommands(int style, List<String> into, Map<String, Integer> presets) {
+        if (presets == null || presets.isEmpty()) return;
+        final java.util.TreeMap<String, Integer> sorted = new java.util.TreeMap<>();
+        for (Map.Entry<String, Integer> e : presets.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) sorted.put(e.getKey(), e.getValue());
+        }
+        int n = 0;
+        for (Map.Entry<String, Integer> e : sorted.entrySet()) {
+            if (n >= APP_PRESET_MAX) break;
+            final String line = linePerApp(style, e.getKey(), e.getValue());
+            if (line == null) continue;
+            if (n++ == 0) into.add(comment(style, "saved app presets (allowlist-checked; rateId 1=90 2=60 3=120 4=144 7=165)"));
+            into.add(line);
+        }
+    }
+
+    /**
+     * v0.0.7: copy-only fix sheet for the Doctor rows that need action (DOC_WARN). Nothing here is ever executed
+     * by the app. No-root (stock) and temporary-root (su) commands sit in clearly separate sections, and every
+     * package name or value that enters a command is checked against the allowlists first (invalid entries are
+     * omitted, so shell metacharacters can never reach a command).
+     */
+    static String doctorFixText(Vrr.Doctor d, int style, Map<String, Integer> presets) {
+        final int st = scriptStyle(style);
+        final String nl = st == SCRIPT_CMD ? "\r\n" : "\n";
+        final List<String> out = new ArrayList<>();
+        out.add(comment(st, "SmoothOS Doctor fix sheet — COPY ONLY (nothing runs automatically)"));
+        if (d == null || d.warnings == 0) {
+            out.add(comment(st, "No Doctor warning — nothing needs action."));
+            return String.join(nl, out);
+        }
+        final List<String> noRoot = new ArrayList<>(), su = new ArrayList<>();
+        final StringBuilder names = new StringBuilder();
+        for (int r = 0; r < DOC_ROWS; ++r) {
+            if (d.state[r] != DOC_WARN) continue;
+            if (names.length() > 0) names.append("; ");
+            names.append(r + 1).append(' ').append(DOCTOR_ROW_LABELS[r]);
+            switch (r) {
+                case DOC_HELPER:
+                    noRoot.add(comment(st, "1. helper/su: connect the interpolation helper in the app (Connect tab -> Connect now) or grant temporary root (su)."));
+                    break;
+                case DOC_TOUCH:
+                    noRoot.add(comment(st, "2. TouchIdle is on: without root, send the 120 Hz vote and leave refresh-rate defence on."));
+                    noRoot.add(lineVote(st, true));
+                    su.add(comment(st, "2. TouchIdle (temporary root): apply TouchIdle unlock in the app (TouchIdle unlock fold), then verify the mount and the four keys."));
+                    su.add(lineSuMount(st));
+                    su.add(lineSuConfig(st));
+                    break;
+                case DOC_CONFIG:
+                    noRoot.add(comment(st, "3. oplus_vrr_config.json keys/mount: only temporary root (su) can inspect or fix them — see the su section."));
+                    su.add(comment(st, "3. oplus_vrr_config.json keys/mount: check the bind-mount and the four keys; apply TouchIdle unlock in the app if it is not mounted."));
+                    su.add(lineSuMount(st));
+                    su.add(lineSuConfig(st));
+                    break;
+                case DOC_ACTIVE:
+                    noRoot.add(comment(st, "4. active mode is below the panel maximum: read the active mode, send the 120 Hz vote, and re-apply the saved presets below."));
+                    noRoot.add(lineActive(st));
+                    noRoot.add(lineVote(st, true));
+                    addPresetCommands(st, noRoot, presets);
+                    break;
+                case DOC_SETTINGS: {
+                    noRoot.add(comment(st, "5. refresh-rate settings: read them, then apply only the safe resets below that match the warning."));
+                    final java.util.LinkedHashSet<String> fix = new java.util.LinkedHashSet<>();
+                    fix.add(lineSettingsRead(st));
+                    if (!padDisplayOk(d.pad)) fix.add(adbShell(st, "settings put global force_pad_floor_fps 0"));
+                    if (!rateDisplayOk(d.peak)) fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
+                    if (!rateDisplayOk(d.min)) fix.add(adbShell(st, "settings delete system min_refresh_rate"));
+                    if (d.settingsNotes.contains("peak_low")) {
+                        final int hz = Float.isNaN(d.maxHz) ? -1 : Math.round(d.maxHz);
+                        if (hz >= 90 && hz <= 165) fix.add(adbShell(st, "settings put system peak_refresh_rate " + hz));
+                        else fix.add(adbShell(st, "settings delete system peak_refresh_rate"));
+                    }
+                    if (d.settingsNotes.contains("min_high") || d.settingsNotes.contains("min_above"))
+                        fix.add(adbShell(st, "settings put system min_refresh_rate 0"));
+                    noRoot.addAll(fix);
+                    break;
+                }
+                case DOC_VOTE:
+                    noRoot.add(comment(st, "6. the global 120 Hz vote conflicts with saved app presets: turn the vote off, then re-apply the saved presets (validated)."));
+                    noRoot.add(lineVote(st, false));
+                    addPresetCommands(st, noRoot, presets);
+                    break;
+                case DOC_FPS:
+                    noRoot.add(comment(st, "7. displayed FPS: measure again with SurfaceFlinger timestats (enable, read & clear, then disable)."));
+                    noRoot.add(lineTimestatsEnable(st));
+                    noRoot.add(lineTimestatsDump(st));
+                    noRoot.add(lineTimestatsDisable(st));
+                    break;
+                default:
+                    break;
+            }
+        }
+        out.add(comment(st, "Needs action: " + names));
+        if (!noRoot.isEmpty()) {
+            out.add(comment(st, sectionNoRoot()));
+            out.addAll(noRoot);
+        }
+        if (!su.isEmpty()) {
+            out.add(comment(st, sectionSu()));
+            out.addAll(su);
+        }
+        return String.join(nl, out);
+    }
+
     /** The commands a user can paste into Windows CMD (findstr, quote-safe), PowerShell, or bash. */
     static String cmdText() {
         return String.join("\r\n",
                 ":: SmoothOS - Windows CMD (findstr, quote-safe)",
+                ":: " + sectionNoRoot(),
                 ":: 1) TouchIdle state",
                 "adb shell \"dumpsys oplus_vrr_service\" | findstr /I \"TouchIdle mEnable mTimeOut mLowestRate\"",
                 ":: 2) VRR config keys",
@@ -1514,10 +1745,6 @@ final class Vrr {
                 "adb shell \"settings get system min_refresh_rate\"",
                 "adb shell \"settings get system user_refresh_rate\"",
                 "adb shell \"settings get secure oplus_customize_screen_refresh_rate\"",
-                ":: 5) temporary root (su): mount state, apply check, restore",
-                "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
-                "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json'\" | findstr /I \"touch_idle hw_enable sw_enable touch_frame_change\"",
-                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"",
                 ":: 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
@@ -1527,12 +1754,18 @@ final class Vrr {
                 "adb shell \"dumpsys display\" | findstr /I \"mActiveModeId mDefaultModeId PRIORITY_\"",
                 ":: 9) SurfaceFlinger timestats (real displayed refresh rate)",
                 "adb shell \"dumpsys SurfaceFlinger --timestats -enable\"",
-                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear\" | findstr /I \"displayRefreshRate\"");
+                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear\" | findstr /I \"displayRefreshRate\"",
+                ":: " + sectionSu(),
+                ":: 5) temporary root (su): mount state, apply check, restore",
+                "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
+                "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json'\" | findstr /I \"touch_idle hw_enable sw_enable touch_frame_change\"",
+                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"");
     }
 
     static String powershellText() {
         return String.join("\n",
                 "# SmoothOS - PowerShell",
+                "# " + sectionNoRoot(),
                 "# 1) TouchIdle state",
                 "adb shell 'dumpsys oplus_vrr_service' | Select-String -Pattern 'TouchIdle','mEnable','mTimeOut','mLowestRate'",
                 "# 2) VRR config keys",
@@ -1546,10 +1779,6 @@ final class Vrr {
                 "adb shell 'settings get system min_refresh_rate'",
                 "adb shell 'settings get system user_refresh_rate'",
                 "adb shell 'settings get secure oplus_customize_screen_refresh_rate'",
-                "# 5) temporary root (su): mount state, apply check, restore",
-                "adb shell 'su -c \"nsenter -t 1 -m mount | grep oplus_vrr_config\"'",
-                "adb shell 'su -c \"nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json\"' | Select-String -Pattern 'touch_idle','hw_enable','sw_enable','touch_frame_change'",
-                "adb shell 'su -c \"nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json\"'",
                 "# 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
                 "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 3'",
                 "adb shell 'service call oplusscreenmode 12 s16 com.example.game i32 0'",
@@ -1559,12 +1788,18 @@ final class Vrr {
                 "adb shell 'dumpsys display' | Select-String -Pattern 'mActiveModeId','mDefaultModeId','PRIORITY_'",
                 "# 9) SurfaceFlinger timestats (real displayed refresh rate)",
                 "adb shell 'dumpsys SurfaceFlinger --timestats -enable'",
-                "adb shell 'dumpsys SurfaceFlinger --timestats -dump -clear' | Select-String -Pattern 'displayRefreshRate'");
+                "adb shell 'dumpsys SurfaceFlinger --timestats -dump -clear' | Select-String -Pattern 'displayRefreshRate'",
+                "# " + sectionSu(),
+                "# 5) temporary root (su): mount state, apply check, restore",
+                "adb shell 'su -c \"nsenter -t 1 -m mount | grep oplus_vrr_config\"'",
+                "adb shell 'su -c \"nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json\"' | Select-String -Pattern 'touch_idle','hw_enable','sw_enable','touch_frame_change'",
+                "adb shell 'su -c \"nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json\"'");
     }
 
     static String shellText() {
         return String.join("\n",
                 "# SmoothOS - bash / zsh / Linux / macOS / Android shell",
+                "# " + sectionNoRoot(),
                 "# 1) TouchIdle state",
                 "adb shell \"dumpsys oplus_vrr_service | grep -E 'TouchIdle|mEnable|mTimeOut|mLowestRate'\"",
                 "# 2) VRR config keys",
@@ -1578,10 +1813,6 @@ final class Vrr {
                 "adb shell \"settings get system min_refresh_rate\"",
                 "adb shell \"settings get system user_refresh_rate\"",
                 "adb shell \"settings get secure oplus_customize_screen_refresh_rate\"",
-                "# 5) temporary root (su): mount state, apply check, restore",
-                "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
-                "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json' | grep -E 'touch_idle|hw_enable|sw_enable|touch_frame_change'\"",
-                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"",
                 "# 6) per-app rate (ColorOS 17 transaction 12: 1=90 2=60 3=120 4=144 7=165, 0=release)",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"",
                 "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 0\"",
@@ -1591,7 +1822,12 @@ final class Vrr {
                 "adb shell \"dumpsys display | grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_'\"",
                 "# 9) SurfaceFlinger timestats (real displayed refresh rate)",
                 "adb shell \"dumpsys SurfaceFlinger --timestats -enable\"",
-                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear | grep -m 4 -i displayRefreshRate\"");
+                "adb shell \"dumpsys SurfaceFlinger --timestats -dump -clear | grep -m 4 -i displayRefreshRate\"",
+                "# " + sectionSu(),
+                "# 5) temporary root (su): mount state, apply check, restore",
+                "adb shell \"su -c 'nsenter -t 1 -m mount | grep oplus_vrr_config'\"",
+                "adb shell \"su -c 'nsenter -t 1 -m cat /my_product/etc/oplus_vrr_config.json' | grep -E 'touch_idle|hw_enable|sw_enable|touch_frame_change'\"",
+                "adb shell \"su -c 'nsenter -t 1 -m umount /my_product/etc/oplus_vrr_config.json'\"");
     }
 
     private Vrr() {

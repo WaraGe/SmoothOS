@@ -39,9 +39,15 @@ final class Shortcuts {
             final String key = Lang.resolved() + "/" + n;
             if (key.equals(shown) || System.currentTimeMillis() < retryAt) return;
             final ShortcutManager sm = app.getSystemService(ShortcutManager.class);
-            if (sm == null) return;
+            if (sm == null) {
+                retryAt = System.currentTimeMillis() + 60_000L;  // v0.0.7 audit: back off instead of retrying every second
+                return;
+            }
             final int max = Math.min(3, sm.getMaxShortcutCountPerActivity());
-            if (max <= 0) return;
+            if (max <= 0) {
+                retryAt = System.currentTimeMillis() + 60_000L;
+                return;
+            }
             final List<ShortcutInfo> list = new ArrayList<>();
             add(app, list, "open120", Lang.s("s_sc_120_short"), Lang.s("s_sc_120"), Vrr.SC_SMOOTH);
             if (n > 0 && list.size() < max) add(app, list, "reapply", Lang.s("s_sc_reapply_short"), Lang.f("s_sc_reapply", n), Vrr.SC_REAPPLY);

@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.6이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
+이 문서는 SmoothOS v0.0.7이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -126,6 +126,20 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **자체 발굴(v0.0.6) — ADFR(`adfr`) 표시와 주의점:** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)는 ColorOS 17 LTPO에서 **ADFR 3.0 하드웨어 1Hz 정적 강하**를 Shizuku/루트로 끄는 선택 기능을 다루고, 자사 검증도 “실제 물리 `Display.Mode`로 확인”을 원칙으로 내세웁니다. [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)이 공개한 system_server 로그의 `oplus_vrr_config.json` 키 목록에는 `adfr_enable`이 있습니다. [미코 OPPO Find N6 글](https://meeco.kr/mini/42550604)은 TouchIdle이 화이트리스트 앱 외에는 터치 2.5초 후 60Hz로 고정하며 게임 어시스턴트에 추가한 앱은 화이트리스트에 들어간다는 제보를 담고 있습니다. SmoothOS는 **`adfr_enable`을 패치하지 않고**(v0.0.4 결정 유지) `dumpsys oplus_vrr_service`의 `adfr` 값을 진단 요약과 Doctor 2번 행에 표시해, TouchIdle 패치 뒤에도 정지 화면에서 하드웨어 1Hz 강하가 남을 수 있음을 정직하게 알립니다. OPD2515에서는 실기기 미검증이며 해외 보고를 그대로 옮긴 것입니다. 코드는 복사하지 않았습니다.
 - **v0.0.6 심층 감사 수정(요약):** `Vrr.shouldRevote` 시계 역행 시 영구 차단 수정, `Vrr.exportBackup` 잘못된/초과 프리셋 필터(왕복 보장), `Vrr.clip` 서로게이트 쌍 절단 방지·`Vrr.clipCodePoints`(바로가기 라벨 10/100 코드포인트), 마스킹 누락 보강(하이픈 MAC·18~20자리 ICCID류·`SERIAL_NUMBER`/`ICCID`), `ColorOs.diagnose` 바쁨 잠금·스테일 마운트/키 캐시 제거, `applySettings` `?` 원본 저장 거부, `applyPeakOne` 성공 시에만 플래그 해제, `readActiveMode`/`readDisplay` 폴백·스테일 지원 주사율 제거, `Broker` `set(null)`/null `chosen`/mode allowlist/반쪽 엔진 버퍼/`engine.cer` null/`revoke` 별도 스레드/`moved()` 스트림 누수, `Update.install` 버전·URL 재검증, `SmoothOsTileService` 첫 탭 su 백그라운드 확인, 바로가기 재적용 확인 문구.
 
+## 쉬운 용어 설명 · 맞춤 ADB 스크립트 · 우선순위 주의 (v0.0.7)
+
+- **쉬운 용어 설명 (`Glossary`, `?` 버튼, 6개 언어):** 120Hz 페이지와 120Hz Doctor에서 낯선 용어 옆의 컴팩트 `?` 버튼(48dp)과 접이식 **쉬운 용어 설명** 카드가 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`로 **한 줄 핵심 + 한 줄 주의점**을 보여 줍니다. 대상은 `TouchIdle`, `ADFR`, `oplusscreenmode`, `force_pad_floor_fps`, `PRIORITY_MEMC`, `mount --bind`, `timestats`, `소프트 리부팅` 8개입니다. Doctor 행별 매핑은 `Glossary.termsForDocRow`(2번 행 touchidle·adfr, 3번 bind_mount, 5번 floor, 6번 priority_memc·oplusscreenmode, 7번 timestats), 문구는 `Lang`의 `g_<id>_name/_core/_caveat`(6개 언어, 핵심·주의 한 줄)입니다.
+- **맞춤 ADB 확인·복구 스크립트 (Doctor 연동, 복사 전용):** 명령 3탭(Windows CMD·PowerShell·Shell)에 **`[현재 상태 확인 4줄 복사]`**(TouchIdle → 4키 → 실제 활성 모드 → 주사율 설정, 정확히 4줄)와 **`[Doctor 조치 필요 항목만 복사]`**(Doctor `DOC_WARN` 행만 명령으로 구성)를 추가했습니다.
+  - **복사 전용**(`Vrr.statusCheckText`, `Vrr.doctorFixText`)이며 앱·브로커·타일 어디에도 실행 경로가 없습니다.
+  - **비루팅(순정)용**과 **임시 루팅(su)용**을 `NO ROOT / 비루팅(순정)용 (adb shell only, no su)` · `TEMP ROOT (su) / 임시 루팅(su) 전용 (only if su is granted)` 머리글로 분리하고, `su -c` 명령은 su 구역에만 둡니다. 참고 명령 3종 텍스트도 같은 두 구역으로 재배치했습니다.
+  - 패키지명·rateId·설정값은 `Vrr.validPreset`/`validPackage`/`validRateId`/`validSettingValue`/`looksLikeInjection`으로 검증합니다. 설정값은 명령에 직접 들어가지 않고 검사 결과에 맞는 고정 명령만 출력하며(허용 범위 밖 pad → `settings put global force_pad_floor_fps 0`, 잘못된 peak/min → `settings delete ...`, `peak_low` → 최대 주사율 90~165 정수만 `peak_refresh_rate <hz>`), 저장 프리셋은 유효 항목만 `service call oplusscreenmode 12 s16 <pkg> i32 <rateId>`로 넣습니다. 주입 문자가 섞인 패키지는 건너뛰며, 유효 항목만 넣은 결과와 같음을 테스트로 고정했습니다.
+- **자체 발굴(v0.0.7, `web_search` 1회 — 원리만 참고, 코드 미복사) — `PRIORITY_MEMC` 우선순위와 140레벨 강제 잠금 주의:**
+  - [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0은 Oplus 계열에서 **70레벨(온도 친화, `PRIORITY_MEMC`) vs 140레벨 강제 잠금** 이중 전략을 쓰고, 140레벨은 발열·AOD 보호를 무시하는 위험이 있다고 적습니다. 또한 일부 ColorOS 16.1 기기(Find X8 Ultra)에서 “강제 잠금 120Hz 성공” 표시와 달리 실제 화면은 60Hz에 머문 사례가 있어 **실제 물리 `Display.Mode` 검증**을 원칙으로 내세웁니다.
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)의 `OplusRefreshRateCore` 우선순위 표: `PRIORITY_MEMC` 70 < 발열 80 < 전환 애니메이션 90 < `PRIORITY_LOWRATE_DISPLAY` 110 < AOD 121 < 지문 130 < `PRIORITY_RATING_TEST` 140(`enterPSModeOnRateWithToken`).
+  - [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch): TouchIdle이 50Hz까지 내려가면 120Hz의 정수배가 아니라 스크롤·애니메이션에 미세한 떨림이 생기며, `force_pad_floor_fps`로 60Hz 하한을 두는 이유.
+  - 반영: `PRIORITY_MEMC`·`force_pad_floor_fps` 용어 설명에 위 핵심·주의를 담고, 투표 안내 아래 `s_vote_priority_note`를 6개 언어로 추가했습니다 — “투표는 PRIORITY_MEMC(70)라 발열·전환 애니메이션·AOD·지문에 양보합니다. 해외 앱의 140레벨 강제 잠금(enterPSModeOnRateWithToken)은 발열·AOD 보호를 무시해 SmoothOS는 쓰지 않으며, 잠금 성공 표시와 달리 실제 모드가 60Hz에 머문 사례가 있어 실제 활성 모드로 확인합니다.”
+- **v0.0.7 심층 감사 수정(요약):** Doctor 설정 행 pad 허용 범위(0~120) 검사·`peak=min=1` 특수값 분기 pad 검사 누락 수정, 마스킹 누락 보강(URL 자격 증명·AWS 키 ID·PGP 개인키 블록·`pass=`), `exportBackup(null)` 방어, ColorOs `vote`/`softReboot`/`timestatsToggle`/`applySettings`/`restoreSettings`/`applyPeakOne`/`importConfig` 바쁨 잠금 추가·`readSetting` 알 수 없는 키 차단·`refreshDoctor` 스냅샷, Broker `unpack()` 디렉터리 항목·`revoke`/`moved()` 프로세스 정리·`curHz`/`maxHz` 오염·`hud()` `substring(4)`·`session` null 방어, Update `why` 잔존·비443 포트 거부·`install` busy 고착 방지·`installed()` 예외 제거·메모 절단, Shortcuts 백오프·타일 투표 실패 시 앱 열기, MainActivity 회전·폭 변경 재구성·`appLabel`/null 패키지 방어.
+
 ## 다이얼로그/화면에서 확인하는 것
 
 - `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다. (실제 스위치는 `mEnable`, `TouchIdle switch`는 기기 능력 표시)
@@ -146,6 +160,7 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - `oplus_vrr_config.json`의 `adfr_enable`은 패치하지 않으며, ADFR 3.0 정적 1Hz 강하는 OPD2515에서 확인하지 않았습니다.
 - v0.0.6의 120Hz Doctor 카드(7항목 분류·먼저 할 일 가이드·전체/조치 필요 필터·마스킹 복사), 목록 검색과 프리셋 전체 초기화, ADFR(`adfr`) 표시는 OPD2515에서 확인 전입니다.
 - v0.0.5의 실제 표시 FPS 측정 UI(`-enable`/`-dump -clear`/`-disable` 동작, `displayRefreshRate` 출력 형식, `fpsVerdict` 판정), 동적 바로가기 표시, 재부팅 배너(`boot_id` 비교)는 OPD2515에서 확인 전입니다.
+- v0.0.7의 `?` 용어 설명 버튼·접이식 용어 설명 카드 배치(360dp·태블릿 가로), `[현재 상태 확인 4줄 복사]`·`[Doctor 조치 필요 항목만 복사]`의 클립보드 내용과 PowerShell/CMD 실제 실행, `s_vote_priority_note` 표시는 OPD2515에서 확인 전입니다. 우선순위 70/140 표·140레벨 강제 잠금의 발열·AOD 무시·“잠금 성공 표시에도 실제 60Hz” 사례는 해외 기기·해외 앱 보고이며 OPD2515에서 같다고 단정하지 않습니다.
 - 재부팅 배너는 앱을 열 때만 동작하며 기본 OFF입니다. 부팅 직후 알림은 새 권한을 추가하지 않기 위해 넣지 않았습니다.
 
 ## 참고 자료
@@ -155,7 +170,8 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) — `oplusscreenmode` 4/12, rateId 표, `cmd display get-active-mode 0`, 투표 우선순위
 - [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) — 빌드별 `IOplusScreenMode` 트랜잭션 표(`tool/tx-tables.md`), 트랜잭션 13/25/17/18, `requestRefreshRateWithToken`, OnePlus 16 `rateId 8 = 185Hz`
 - [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) — `peak_refresh_rate`/`min_refresh_rate=1` 최고 주사율 특수값, `Display.getSupportedModes()` 지원 모드 선택, 타일, 전역 잠금과 앱별 고정의 상호 배타
-- [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고, SurfaceFlinger 기반 주사율 감시, ColorOS 16+ `peak_refresh_rate=1` 전략, ADFR 3.0 하드웨어 1Hz 강하 문서
+- [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고, SurfaceFlinger 기반 주사율 감시, ColorOS 16+ `peak_refresh_rate=1` 전략, ADFR 3.0 하드웨어 1Hz 강하, v2.0.0의 70레벨(`PRIORITY_MEMC`) vs 140레벨 강제 잠금 위험·실제 물리 `Display.Mode` 검증 원칙
 - [FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) — ColorOS 17 `oplusscreenmode` 무토큰 지속 투표·앱별 지정(同首页/自动/60/90/120/144Hz)·"방지 정지 강하" 설명 참고(코드 미사용)
 - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (0.25 업데이트 확인 5초 재시도·실패 이유 기록 · 0.23.5 ColorOS 120Hz 요청 실험 기능이 0.24에서 내려간 경위)
 - [미코 OPPO Find N6 글 (2026-11)](https://meeco.kr/mini/42550604) — TouchIdle이 화이트리스트 외 앱을 터치 2.5초 후 60Hz로 고정, 게임 어시스턴트 추가 앱은 화이트리스트라는 커뮤니티 제보 (v0.0.6)
+- v0.0.7 자체 발굴 출처: [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0(70/140레벨 전략·140레벨 발열/AOD 무시 경고·잠금 성공에도 실제 60Hz 사례·물리 `Display.Mode` 검증), [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)(`OplusRefreshRateCore` 우선순위 표: MEMC 70·발열 80·애니메이션 90·AOD 121·지문 130·RATING_TEST 140), [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)(50Hz 하한과 120Hz 정수배 아님). 원리만 참고했고 코드는 복사하지 않았습니다.

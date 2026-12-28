@@ -119,6 +119,7 @@ public class MainActivity extends Activity {
     private int docFilterSel = 0;
     private String appQuery = "";
     private boolean acting, rereading, copyDiagAfterReread;
+    private int cfgOrientation = -1, cfgWidthDp = -1;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
@@ -162,7 +163,10 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
-        if (Ui.wide(this) != wide) {
+        // v0.0.7 audit: rotating a tablet (or changing the width) within the same wide class must rebuild the rows,
+        // because roomy() and Ui.actions() orientation are decided at build time (otherwise labels stay stacked/clipped).
+        final int ori = c.orientation, wdp = c.screenWidthDp;
+        if (Ui.wide(this) != wide || ori != cfgOrientation || wdp != cfgWidthDp) {
             build();
             refresh();
         }
@@ -172,6 +176,8 @@ public class MainActivity extends Activity {
 
     private void build() {
         wide = Ui.wide(this);
+        cfgOrientation = getResources().getConfiguration().orientation;
+        cfgWidthDp = getResources().getConfiguration().screenWidthDp;
         shown = null;
         listed = null;
         frames = new Ui.Frames(this);
@@ -453,13 +459,18 @@ public class MainActivity extends Activity {
             Ui.gap(r, 12);
             docRow[i] = r;
             docTitle[i] = Ui.bold(this, "", 14, Ui.TEXT);
-            r.addView(docTitle[i]);
+            // v0.0.7: compact ? buttons next to the unfamiliar terms of this Doctor row.
+            helpRow(r, docTitle[i], 0, Glossary.termsForDocRow(i));
             docDetail[i] = Ui.text(this, "", 13, Ui.DIM);
             r.addView(docDetail[i]);
             Ui.gap(docDetail[i], 2);
         }
         smoothDocEmpty = Ui.note(this, doc, Lang.s("s_doc_empty"), 8);
         smoothDocEmpty.setVisibility(View.GONE);
+        // v0.0.7: collapsible plain-language glossary card (one-line core + one-line caveat, 6 languages).
+        final LinearLayout gloss = Ui.fold(this, in, Lang.s("s_glossary_fold"));
+        Ui.gap(gloss, 10);
+        for (String id : Glossary.IDS) addTerm(gloss, id);
         // v0.0.4: one-tap re-apply of the saved per-app refresh-rate presets (ColorOS clears them on reboot).
         smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), true);
         smoothPresetReapply.setOnClickListener(v -> reapplyPresets());
@@ -489,9 +500,9 @@ public class MainActivity extends Activity {
         smoothSu = Ui.text(this, "", 14, Ui.TEXT);
         in.addView(smoothSu); Ui.gap(smoothSu, 10);
         smoothTouch = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothTouch); Ui.gap(smoothTouch, 4);
+        helpRow(in, smoothTouch, 4, "touchidle", "adfr");
         smoothMount = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothMount); Ui.gap(smoothMount, 4);
+        helpRow(in, smoothMount, 4, "bind_mount");
         smoothRate = Ui.text(this, "", 14, Ui.TEXT);
         in.addView(smoothRate); Ui.gap(smoothRate, 4);
         smoothModes = Ui.text(this, "", 14, Ui.TEXT);
@@ -507,6 +518,7 @@ public class MainActivity extends Activity {
         final LinearLayout f1 = Ui.fold(this, in, Lang.s("s_touch_fold"));
         Ui.gap(f1, 10);
         Ui.note(this, f1, Lang.s("s_touch_how"), 4);
+        addTerm(f1, "soft_reboot");
         smoothKeys = Ui.text(this, "", 13, Ui.DIM);
         smoothKeys.setTypeface(Typeface.MONOSPACE);
         f1.addView(smoothKeys); Ui.gap(smoothKeys, 10);
@@ -532,6 +544,10 @@ public class MainActivity extends Activity {
         Ui.sep(smoothVoteOff, 8);
         smoothVoteOff.setOnClickListener(v -> act(() -> ColorOs.vote(getApplicationContext(), false)));
         Ui.note(this, f2, Lang.s("s_vote_note"), 2);
+        // v0.0.7 (self discovery): PRIORITY_MEMC 70 yields to heat/AOD; SmoothOS does not use the 140-level strong lock.
+        Ui.note(this, f2, Lang.s("s_vote_priority_note"), 2);
+        addTerm(f2, "priority_memc");
+        addTerm(f2, "oplusscreenmode");
         smoothAutoRevote = Ui.toggle(this, f2, Lang.s("s_auto_revote"), Lang.s("s_auto_revote_about"), Link.prefs.getBoolean("autoRevote", true));
         smoothAutoRevote.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
@@ -552,7 +568,7 @@ public class MainActivity extends Activity {
             refreshSmooth();
         });
         final TextView floorLabel = Ui.bold(this, Lang.s("s_force_floor"), 14, Ui.TEXT);
-        f2.addView(floorLabel); Ui.gap(floorLabel, 16);
+        helpRow(f2, floorLabel, 16, "floor");
         Ui.note(this, f2, Lang.s("s_force_floor_about"), 2);
         smoothFloor = Ui.choice(this, f2, FLOOR, "50Hz (0)", "60Hz (60)");
         smoothFloor.setOnCheckedChangeListener((g, id) -> {
@@ -608,6 +624,7 @@ public class MainActivity extends Activity {
         final LinearLayout f2b = Ui.fold(this, in, Lang.s("s_app_fold"));
         Ui.gap(f2b, 10);
         Ui.note(this, f2b, Lang.s("s_app_how"), 4);
+        addTerm(f2b, "oplusscreenmode");
         final TextView appListTitle = Ui.bold(this, Lang.s("s_app_list"), 14, Ui.TEXT);
         f2b.addView(appListTitle); Ui.gap(appListTitle, 8);
         // v0.0.6: quick search over the app list (package or app name; Unicode/full-width spaces folded)
@@ -682,6 +699,7 @@ public class MainActivity extends Activity {
         final LinearLayout f2c = Ui.fold(this, in, Lang.s("s_fps_fold"));
         Ui.gap(f2c, 10);
         Ui.note(this, f2c, Lang.s("s_fps_about"), 4);
+        addTerm(f2c, "timestats");
         smoothFpsVote = Ui.text(this, "", 14, Ui.TEXT);
         f2c.addView(smoothFpsVote); Ui.gap(smoothFpsVote, 12);
         smoothFpsActive = Ui.text(this, "", 14, Ui.TEXT);
@@ -742,6 +760,19 @@ public class MainActivity extends Activity {
         });
         smoothCmdCopy = Ui.button(this, f5, Lang.s("s_cmd_copy"), false);
         smoothCmdCopy.setOnClickListener(v -> copy(Lang.s("s_cmd_copied"), smoothCmds[smoothCmdSel]));
+        // v0.0.7: one-tap copy-only scripts in the selected tab's syntax (never executed by the app).
+        final Button smoothCmdStatusCopy = Ui.button(this, f5, Lang.s("s_cmd_status_copy"), false);
+        smoothCmdStatusCopy.setOnClickListener(v -> copy(Lang.s("s_cmd_copied"), Vrr.statusCheckText(smoothCmdSel)));
+        final Button smoothCmdFixCopy = Ui.button(this, f5, Lang.s("s_cmd_fix_copy"), false);
+        smoothCmdFixCopy.setOnClickListener(v -> {
+            final Vrr.Doctor d = ColorOs.doctor;
+            if (d == null || d.warnings == 0) {
+                Toast.makeText(this, Lang.s("s_doc_empty"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            copy(Lang.s("s_cmd_copied"), Vrr.doctorFixText(d, smoothCmdSel, ColorOs.appRates(this)));
+        });
+        Ui.note(this, f5, Lang.s("s_cmd_safe_about"), 4);
 
         // 6) Settings backup / restore JSON
         final LinearLayout f6 = Ui.fold(this, in, Lang.s("s_backup_fold"));
@@ -822,6 +853,63 @@ public class MainActivity extends Activity {
         smoothFilling = false;
     }
 
+    /** v0.0.7: compact 48 dp ? button that opens the opaque glossary dialog for one term. */
+    private Button helpButton(String id) {
+        final Button b = new Button(this);
+        b.setText("?");
+        b.setAllCaps(false);
+        Ui.size(b, 15, 1.2f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setMinHeight(Ui.dp(this, 48));
+        b.setMinimumHeight(Ui.dp(this, 48));
+        b.setMinWidth(Ui.dp(this, 48));
+        b.setMinimumWidth(Ui.dp(this, 48));
+        b.setPadding(0, 0, 0, 0);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        Ui.look(b, false);
+        b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
+        b.setOnClickListener(v -> Ui.dialog(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));
+        return b;
+    }
+
+    /** A text line with compact ? buttons beside it; the text takes the remaining width and wraps on 360 dp. */
+    private LinearLayout helpRow(LinearLayout into, TextView label, float above, String... termIds) {
+        final LinearLayout line = Ui.line(this);
+        into.addView(line);
+        Ui.gap(line, above);
+        line.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        for (String id : termIds) {
+            final Button b = helpButton(id);
+            final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48));
+            l.leftMargin = Ui.dp(this, 8);
+            line.addView(b, l);
+        }
+        return line;
+    }
+
+    /** A compact self-labelled glossary button (term name + ?), wrapped rather than clipped. */
+    private void addTerm(LinearLayout into, String id) {
+        final Button b = new Button(this);
+        b.setText(Glossary.name(id) + "  ?");
+        b.setAllCaps(false);
+        Ui.size(b, 14, 1.2f);
+        b.setMinHeight(Ui.dp(this, 48));
+        b.setMinimumHeight(Ui.dp(this, 48));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        b.setSingleLine(false);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        Ui.look(b, false);
+        b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
+        b.setOnClickListener(v -> Ui.dialog(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));
+        final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        l.topMargin = Ui.dp(this, 10);
+        into.addView(b, l);
+    }
+
     private EditText field(LinearLayout into, String label, String value) {
         final LinearLayout box = Ui.column(this);
         into.addView(box); Ui.gap(box, 12);
@@ -868,6 +956,8 @@ public class MainActivity extends Activity {
             return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)));
         } catch (PackageManager.NameNotFoundException e) {
             return pkg;
+        } catch (RuntimeException e) {  // v0.0.7 audit: a restricted package must not crash the app list
+            return pkg;
         }
     }
 
@@ -879,7 +969,8 @@ public class MainActivity extends Activity {
     private void fillAppList(Set<String> chosen) {
         if (smoothAppList == null) return;
         final Map<String, Integer> rates = ColorOs.appRates(this);
-        final Set<String> now = new TreeSet<>(chosen);
+        final Set<String> now = new TreeSet<>();
+        for (String p : chosen) if (p != null) now.add(p);  // v0.0.7 audit: never let a null package break the TreeSet
         now.addAll(rates.keySet());
         if (!now.equals(appListShown)) {
             appListShown = now;
@@ -1106,6 +1197,7 @@ public class MainActivity extends Activity {
             final ColorOs.Result got = r;
             main.post(() -> {
                 acting = false;
+                if (isFinishing() || isDestroyed()) return;
                 smoothMessage = got.message;
                 if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", Vrr.clip(got.message, 1000)).apply();
                 Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
@@ -1123,6 +1215,7 @@ public class MainActivity extends Activity {
             ColorOs.diagnose(getApplicationContext());
             main.post(() -> {
                 rereading = false;
+                if (isFinishing() || isDestroyed()) { copyDiagAfterReread = false; return; }
                 smoothMessage = "";
                 if (copyDiagAfterReread) {
                     copyDiagAfterReread = false;
@@ -1846,7 +1939,7 @@ public class MainActivity extends Activity {
             }
             final String notes = Link.prefs.getString("latestNotes", "");
             Ui.dialog(this, Lang.s("s_update_q"),
-                    Lang.f("s_update_new", v) + (notes.isEmpty() ? "" : "\n\n" + (notes.length() > 1200 ? notes.substring(0, 1200) + "…" : notes)),
+                    Lang.f("s_update_new", v) + (notes.isEmpty() ? "" : "\n\n" + (notes.length() > 1200 ? Vrr.clip(notes, 1200) : notes)),
                     Lang.s("s_update_now"), () -> {
                         Link.prefs.edit().putString("popupSeen", v).apply();
                         Update.install(getApplicationContext());

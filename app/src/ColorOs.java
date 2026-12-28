@@ -345,31 +345,38 @@ final class ColorOs {
 
     /** v0.0.5: turns timestats on/off through the helper (adb shell) or su, or says honestly why it could not. */
     private static Result timestatsToggle(boolean on) {
-        final String[] argv = on ? Vrr.timestatsEnableArgv() : Vrr.timestatsDisableArgv();
-        final String okMessage = Lang.s(on ? "s_fps_started" : "s_fps_stopped");
-        String why = "";
-        boolean tried = false;
-        if (Link.alive()) {
-            tried = true;
-            final Bundle b = Link.shell(on ? Vrr.OP_TIMESTATS_ENABLE : Vrr.OP_TIMESTATS_DISABLE, null, null);
-            if (b != null) {
-                if (b.getInt("exit", -1) == 0) {
+        // v0.0.7 audit: timestats toggling did not hold the shared busy lock, so it could race diagnose/apply.
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            final String[] argv = on ? Vrr.timestatsEnableArgv() : Vrr.timestatsDisableArgv();
+            final String okMessage = Lang.s(on ? "s_fps_started" : "s_fps_stopped");
+            String why = "";
+            boolean tried = false;
+            if (Link.alive()) {
+                tried = true;
+                final Bundle b = Link.shell(on ? Vrr.OP_TIMESTATS_ENABLE : Vrr.OP_TIMESTATS_DISABLE, null, null);
+                if (b != null) {
+                    if (b.getInt("exit", -1) == 0) {
+                        if (on) timestatsStartedAt = System.currentTimeMillis();
+                        return new Result(true, okMessage, false);
+                    }
+                    why = (b.getString("out", "") + " " + b.getString("err", "")).trim();
+                }
+            }
+            if (checkRoot(false)) {
+                tried = true;
+                final R r = su(argvLine(argv), null, 10);
+                if (r.ok()) {
                     if (on) timestatsStartedAt = System.currentTimeMillis();
                     return new Result(true, okMessage, false);
                 }
-                why = (b.getString("out", "") + " " + b.getString("err", "")).trim();
+                why = r.text();
             }
+            return new Result(false, !tried ? Lang.s("s_fps_need") : why.isEmpty() ? Lang.s("s_fps_fail") + "dumpsys" : Lang.s("s_fps_fail") + why, false);
+        } finally {
+            release();
         }
-        if (checkRoot(false)) {
-            tried = true;
-            final R r = su(argvLine(argv), null, 10);
-            if (r.ok()) {
-                if (on) timestatsStartedAt = System.currentTimeMillis();
-                return new Result(true, okMessage, false);
-            }
-            why = r.text();
-        }
-        return new Result(false, !tried ? Lang.s("s_fps_need") : why.isEmpty() ? Lang.s("s_fps_fail") + "dumpsys" : Lang.s("s_fps_fail") + why, false);
     }
 
     static Result timestatsEnable() {
@@ -464,6 +471,8 @@ final class ColorOs {
     static String readSetting(Context c, String key) {
         try {
             final String ns = Vrr.namespaceOf(key);
+            // v0.0.7 audit: an unknown key used to fall through to the system namespace.
+            if (ns.isEmpty()) return "?";
             final String v;
             if (ns.equals("global")) v = Settings.Global.getString(c.getContentResolver(), key);
             else if (ns.equals("secure")) v = Settings.Secure.getString(c.getContentResolver(), key);
@@ -573,37 +582,51 @@ final class ColorOs {
     }
 
     static Result softReboot() {
-        if (!checkRoot(false)) return new Result(false, Lang.s("s_root_missing"), false);
-        final R r = su("setprop ctl.restart zygote", null, 8);
-        return r.ok() ? new Result(true, Lang.s("s_reboot_ok"), false) : new Result(false, Lang.s("s_reboot_bad") + r.text(), false);
+        // v0.0.7 audit: hold the shared busy lock like every other ColorOS action.
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            if (!checkRoot(false)) return new Result(false, Lang.s("s_root_missing"), false);
+            final R r = su("setprop ctl.restart zygote", null, 8);
+            return r.ok() ? new Result(true, Lang.s("s_reboot_ok"), false) : new Result(false, Lang.s("s_reboot_bad") + r.text(), false);
+        } finally {
+            release();
+        }
     }
 
     // ------------------------------------------------------------------ refresh-rate defence (works without root)
 
     static Result vote(Context c, boolean on) {
-        String why = "";
-        if (Link.alive()) {
-            final Bundle b = Link.shell(on ? Vrr.OP_VOTE_ON : Vrr.OP_VOTE_OFF, null, null);
-            if (b != null) {
-                final int exit = b.getInt("exit", -1);
-                if (exit == 0) {
-                    final Result r = recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
-                    if (r.ok) noteVote();
-                    return r;
+        // v0.0.7 audit: vote did not hold the shared busy lock; the tile and the app could overlap diagnose/apply.
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            String why = "";
+            if (Link.alive()) {
+                final Bundle b = Link.shell(on ? Vrr.OP_VOTE_ON : Vrr.OP_VOTE_OFF, null, null);
+                if (b != null) {
+                    final int exit = b.getInt("exit", -1);
+                    if (exit == 0) {
+                        final Result r = recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
+                        if (r.ok) noteVote();
+                        return r;
+                    }
+                    why = b.getString("out", "") + " " + b.getString("err", "");
                 }
-                why = b.getString("out", "") + " " + b.getString("err", "");
             }
-        }
-        if (checkRoot(false)) {
-            final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
-            if (r.ok()) {
-                final Result done = recordVote(c, on, Vrr.serviceResult(r.out));
-                if (done.ok) noteVote();
-                return done;
+            if (checkRoot(false)) {
+                final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
+                if (r.ok()) {
+                    final Result done = recordVote(c, on, Vrr.serviceResult(r.out));
+                    if (done.ok) noteVote();
+                    return done;
+                }
+                why = r.text();
             }
-            why = r.text();
+            return new Result(false, why.trim().isEmpty() ? Lang.s("s_vote_need") : Lang.s("s_vote_bad") + why.trim(), false);
+        } finally {
+            release();
         }
-        return new Result(false, why.trim().isEmpty() ? Lang.s("s_vote_need") : Lang.s("s_vote_bad") + why.trim(), false);
     }
 
     /** Remembers the last successful vote for the Quick Settings tile and advises the tile to redraw. */
@@ -860,6 +883,17 @@ final class ColorOs {
 
     /** Applies the five values after saving the device's originals once. `values` holds validated strings. */
     static Result applySettings(Context c, Map<String, String> values) {
+        // v0.0.7 audit: hold the shared busy lock so a settings write cannot overlap diagnose/apply.
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            return applySettingsLocked(c, values);
+        } finally {
+            release();
+        }
+    }
+
+    private static Result applySettingsLocked(Context c, Map<String, String> values) {
         final SharedPreferences p = prefs(c);
         final SharedPreferences.Editor save = p.edit();
         for (Map.Entry<String, String> e : values.entrySet()) {
@@ -887,6 +921,17 @@ final class ColorOs {
     }
 
     static Result restoreSettings(Context c, String... keys) {
+        // v0.0.7 audit: hold the shared busy lock while restoring system settings.
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            return restoreSettingsLocked(c, keys);
+        } finally {
+            release();
+        }
+    }
+
+    private static Result restoreSettingsLocked(Context c, String... keys) {
         final SharedPreferences p = prefs(c);
         boolean any = false;
         final StringBuilder bad = new StringBuilder();
@@ -909,31 +954,38 @@ final class ColorOs {
      * anything is written; turning it off restores just those two. The actual active mode is read afterwards.
      */
     static Result applyPeakOne(Context c, boolean on) {
-        final SharedPreferences p = prefs(c);
-        final Vrr.ActiveMode m;
-        if (on) {
-            final Map<String, String> vals = new LinkedHashMap<>();
-            vals.put(Vrr.K_PEAK, "1");
-            vals.put(Vrr.K_MIN, "1");
-            final Result r = applySettings(c, vals);
-            if (!r.ok) return r;
-            p.edit().putBoolean("peakOne", true).apply();
-            return r;
+        // v0.0.7 audit: hold the shared busy lock (applySettingsLocked/restoreSettingsLocked do not re-acquire).
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            final SharedPreferences p = prefs(c);
+            final Vrr.ActiveMode m;
+            if (on) {
+                final Map<String, String> vals = new LinkedHashMap<>();
+                vals.put(Vrr.K_PEAK, "1");
+                vals.put(Vrr.K_MIN, "1");
+                final Result r = applySettingsLocked(c, vals);
+                if (!r.ok) return r;
+                p.edit().putBoolean("peakOne", true).apply();
+                return r;
+            }
+            final boolean saved = p.contains(PREF_ORIG + Vrr.K_PEAK) || p.contains(PREF_ORIG + Vrr.K_MIN);
+            Result r;
+            if (saved) {
+                r = restoreSettingsLocked(c, Vrr.K_PEAK, Vrr.K_MIN);
+            } else {
+                final Map<String, String> vals = new LinkedHashMap<>();
+                vals.put(Vrr.K_PEAK, "0");
+                vals.put(Vrr.K_MIN, "0");
+                r = applySettingsLocked(c, vals);
+            }
+            // v0.0.6 audit: the switch only reads as off when the restore (or reset) really worked.
+            if (r.ok) p.edit().putBoolean("peakOne", false).apply();
+            m = readActiveMode();
+            return new Result(r.ok, r.message + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
+        } finally {
+            release();
         }
-        final boolean saved = p.contains(PREF_ORIG + Vrr.K_PEAK) || p.contains(PREF_ORIG + Vrr.K_MIN);
-        Result r;
-        if (saved) {
-            r = restoreSettings(c, Vrr.K_PEAK, Vrr.K_MIN);
-        } else {
-            final Map<String, String> vals = new LinkedHashMap<>();
-            vals.put(Vrr.K_PEAK, "0");
-            vals.put(Vrr.K_MIN, "0");
-            r = applySettings(c, vals);
-        }
-        // v0.0.6 audit: the switch only reads as off when the restore (or reset) really worked.
-        if (r.ok) p.edit().putBoolean("peakOne", false).apply();
-        m = readActiveMode();
-        return new Result(r.ok, r.message + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
     }
 
     /**
@@ -978,7 +1030,8 @@ final class ColorOs {
         }
         in.mountKnown = rootChecked && rootOk;
         in.mounted = mounted;
-        if (activeMode != null) in.active = activeMode;
+        final Vrr.ActiveMode am = activeMode;  // v0.0.7 audit: snapshot volatile reads for one consistent verdict
+        if (am != null) in.active = am;
         in.maxHz = maxHz;
         in.pad = readSetting(c, Vrr.K_FORCE_PAD);
         in.peak = readSetting(c, Vrr.K_PEAK);
@@ -1220,34 +1273,42 @@ final class ColorOs {
 
     /** Saves a validated backup into settings and applies the refresh-rate values when possible. */
     static Result importConfig(Context c, Vrr.Config cfg) {
-        final SharedPreferences.Editor e = prefs(c).edit();
-        e.putString("theme", cfg.theme).putString("language", cfg.language)
-                .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
-                .putBoolean("peakOne", cfg.peakOne)
-                .putInt("revoteCooldownSec", cfg.revoteCooldownSec).apply();
-        // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.
-        final SharedPreferences.Editor pe = prefs(c).edit();
-        for (String k : new java.util.ArrayList<>(prefs(c).getAll().keySet()))
-            if (k != null && k.startsWith(PREF_APP_RATE)) pe.remove(k);
-        int presets = 0;
-        for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
-            if (x.getKey() == null || x.getValue() == null) continue;
-            if (!Vrr.validPreset(x.getKey(), x.getValue())) continue;
-            pe.putInt(PREF_APP_RATE + x.getKey(), x.getValue());
-            ++presets;
+        // v0.0.7 audit: hold the shared busy lock (and refuse a null config) so an import cannot race diagnose/apply.
+        if (cfg == null) return new Result(false, Lang.s("s_backup_bad"), false);
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            final SharedPreferences.Editor e = prefs(c).edit();
+            e.putString("theme", cfg.theme).putString("language", cfg.language)
+                    .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
+                    .putBoolean("peakOne", cfg.peakOne)
+                    .putInt("revoteCooldownSec", cfg.revoteCooldownSec).apply();
+            // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.
+            final SharedPreferences.Editor pe = prefs(c).edit();
+            for (String k : new java.util.ArrayList<>(prefs(c).getAll().keySet()))
+                if (k != null && k.startsWith(PREF_APP_RATE)) pe.remove(k);
+            int presets = 0;
+            for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
+                if (x.getKey() == null || x.getValue() == null) continue;
+                if (!Vrr.validPreset(x.getKey(), x.getValue())) continue;
+                pe.putInt(PREF_APP_RATE + x.getKey(), x.getValue());
+                ++presets;
+            }
+            pe.apply();
+            Lang.set(cfg.language);
+            final Map<String, String> vals = new LinkedHashMap<>();
+            vals.put(Vrr.K_FORCE_PAD, String.valueOf(cfg.forcePadFloorFps));
+            vals.put(Vrr.K_PEAK, cfg.peakOne ? "1" : String.valueOf(cfg.peakRefreshRate));
+            vals.put(Vrr.K_MIN, cfg.peakOne ? "1" : String.valueOf(cfg.minRefreshRate));
+            vals.put(Vrr.K_USER, String.valueOf(cfg.userRefreshRate));
+            vals.put(Vrr.K_OPLUS, String.valueOf(cfg.oplusCustomizeScreenRefreshRate));
+            Link.send();
+            final Result r = applySettingsLocked(c, vals);
+            final String base = r.ok ? Lang.s("s_backup_ok") : Lang.s("s_backup_ok") + " " + Lang.ko("(주사율 설정은 나중에 적용: ") + r.message + ")";
+            return new Result(true, presets > 0 ? base + " " + Lang.f("s_preset_restored", presets) : base, false);
+        } finally {
+            release();
         }
-        pe.apply();
-        Lang.set(cfg.language);
-        final Map<String, String> vals = new LinkedHashMap<>();
-        vals.put(Vrr.K_FORCE_PAD, String.valueOf(cfg.forcePadFloorFps));
-        vals.put(Vrr.K_PEAK, cfg.peakOne ? "1" : String.valueOf(cfg.peakRefreshRate));
-        vals.put(Vrr.K_MIN, cfg.peakOne ? "1" : String.valueOf(cfg.minRefreshRate));
-        vals.put(Vrr.K_USER, String.valueOf(cfg.userRefreshRate));
-        vals.put(Vrr.K_OPLUS, String.valueOf(cfg.oplusCustomizeScreenRefreshRate));
-        Link.send();
-        final Result r = applySettings(c, vals);
-        final String base = r.ok ? Lang.s("s_backup_ok") : Lang.s("s_backup_ok") + " " + Lang.ko("(주사율 설정은 나중에 적용: ") + r.message + ")";
-        return new Result(true, presets > 0 ? base + " " + Lang.f("s_preset_restored", presets) : base, false);
     }
 
     /** 0..100 download progress guard etc. not here. */

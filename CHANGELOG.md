@@ -1,5 +1,59 @@
 # 변경 내역
 
+## 0.0.7 (2026-12-28)
+
+`v0.0.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 7). **쉬운 용어 설명(`?` 버튼·6개 언어)**, **맞춤 ADB 확인·복구 스크립트(복사 전용)**, **우선순위 자체 발굴(PRIORITY_MEMC 주의 표시)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **쉬운 용어 도움말 (`Glossary` `?` 버튼, 6개 언어):**
+  - 120Hz 페이지와 `120Hz Doctor`에서 낯선 용어 옆에 컴팩트 `?` 버튼(48dp 터치 영역, 눌림·포커스 링)을 두고, 누르면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`가 **한 줄 핵심 + 한 줄 주의점**을 보여 줍니다.
+  - 대상 8개 용어: `TouchIdle`, `ADFR`, `oplusscreenmode`, `force_pad_floor_fps`, `PRIORITY_MEMC`, `mount --bind`, `timestats`, `소프트 리부팅`. 120Hz 페이지에는 접이식 **쉬운 용어 설명** 카드(8개 용어 버튼)를 추가했고, 상태 줄(`TouchIdle 상태`·`TouchIdle 패치 마운트`)·Doctor 2/3/5/6/7번 행·`force_pad_floor_fps` 라벨·투표/앱별/FPS/소프트 리부팅 접기에 `?` 버튼을 배치했습니다.
+  - `Glossary.java`(Android 없는 순수 Java)에 용어 ID·Doctor 행별 용어 매핑·본문 조립을 두고, 문구는 `Lang.java` `g_<id>_name/_core/_caveat` 24개 키로 6개 언어(`ko/en/zh-CN/zh-TW/ja/th`)에 추가했습니다. 핵심·주의점은 각각 개행 없는 한 줄입니다.
+  - 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×)과 360dp 줄바꿈(제목 옆 `?`가 남는 폭을 차지하고 제목은 줄바꿈)을 유지합니다.
+- **맞춤 ADB 확인·복구 스크립트 (Doctor 연동, 복사 전용):**
+  - 120Hz 페이지의 **확인 · 복구 명령 (CMD / PowerShell / Shell)** 접기에 선택한 탭 문법으로 만드는 원탭 복사 버튼 두 개를 추가했습니다: **`[현재 상태 확인 4줄 복사]`**(TouchIdle · 4키 · 실제 활성 모드 · 주사율 설정, 정확히 4줄)와 **`[Doctor 조치 필요 항목만 복사]`**(Doctor가 `주의·조치 필요`로 판정한 행만 명령으로 구성, 0건이면 “조치가 필요한 항목이 없습니다”).
+  - **절대 자동 실행하지 않고 복사 전용**입니다(`Vrr.statusCheckText`, `Vrr.doctorFixText`). 앱·브로커·타일 어디에도 이 스크립트를 실행하는 경로가 없습니다.
+  - **비루팅(순정)용**과 **임시 루팅(su)용**을 머리글(`NO ROOT / 비루팅(순정)용 (adb shell only, no su)` · `TEMP ROOT (su) / 임시 루팅(su) 전용 (only if su is granted)`)로 분리하고, `su -c` 명령은 su 구역에만 둡니다(테스트로 고정). 기존 명령 3종 참고 텍스트도 같은 머리글로 두 구역을 나누고 su 절을 끝으로 옮겼습니다.
+  - 모든 패키지명·rateId·설정값은 기존 allowlist(`Vrr.validPreset`/`validPackage`/`validRateId`/`validSettingValue`)와 `looksLikeInjection`으로 검증합니다. Doctor의 설정값(`force_pad_floor_fps`/`peak`/`min`)은 명령에 직접 넣지 않고 검사 결과에 해당하는 고정 상수 명령만 냅니다(예: 허용 범위 밖 → `settings put global force_pad_floor_fps 0`, 잘못된 peak/min → `settings delete ...`, `peak_low` → 최대 주사율 90~165 정수만 `peak_refresh_rate <hz>`). 저장 프리셋은 정렬해 유효한 항목만 `service call oplusscreenmode 12 s16 <pkg> i32 <rateId>`로 넣고, `; | & \` $() \n " '` 같은 셸 주입 문자가 섞인 패키지·rateId는 통째로 건너뜁니다(유효 항목만 넣은 결과와 바이트 단위로 같음을 회귀 테스트로 고정).
+- **자체 발굴 (`web_search` 1회, 원리만 참고, 코드 미복사) — `PRIORITY_MEMC` 우선순위와 140레벨 강제 잠금 주의점:**
+  - [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0: “强锁 140 级 vs 温控友好 70 级(`PRIORITY_MEMC`)” 이중 전략과, 최상급 의존성에서 발열·AOD 보호를 무시하는 강제 잠금 위험, 그리고 Find X8 Ultra(ColorOS 16.1)에서 잠금 성공 표시와 달리 실제 화면이 60Hz에 머문 사례 → **실제 물리 `Display.Mode` 검증** 원칙.
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot): `PRIORITY_MEMC`=70, 발열=80, 전환 애니메이션=90, AOD=121, 지문=130, `PRIORITY_RATING_TEST`=140(`enterPSModeOnRateWithToken`) 표.
+  - [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch): TouchIdle로 50Hz까지 내려가면 120Hz의 정수배가 아니라 미세한 떨림이 생기며 `force_pad_floor_fps`로 60Hz 하한을 두는 이유.
+  - 반영: `PRIORITY_MEMC`·`force_pad_floor_fps` 용어 설명(핵심/주의), 투표 안내 아래 새 문구(`s_vote_priority_note`: “투표는 70이라 발열·애니메이션·AOD·지문에 양보하고, 해외 앱의 140레벨 강제 잠금은 쓰지 않으며 잠금 성공 표시와 달리 실제 60Hz에 머문 사례가 있어 실제 활성 모드로 확인”)을 6개 언어로 추가. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·릴리스 노트에 기록.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - Doctor 5번 행(설정): `force_pad_floor_fps`를 1~3자리 숫자만 검사해 `999`처럼 허용 범위(0~120) 밖 값이 정상으로 통과하던 결함, 그리고 `peak=min=1` 특수값 분기가 pad 검사를 통째로 건너뛰어 `pad=abc`도 확인됨이 되던 결함 → 범위 검사 + 특수값 분기에서도 pad 검사(회귀 테스트).
+  - 마스킹 누락 보강: **URL 자격 증명**(`https://user:pass@host` → `https://[masked]@host`, 이메일 규칙보다 먼저), **AWS 액세스 키 ID**(`AKIA/ASIA/...`+16자), **PGP 개인키 블록**(`BEGIN PGP PRIVATE KEY BLOCK`, 미종료 포함), `pass=`류 키. 200KB 적대 입력 3종을 ReDoS 목록에 추가(50종).
+  - `exportBackup(null)` null 방어(기본 설정으로 왕복).
+  - 신규 순수 함수: `statusCheckText`, `doctorFixText`(구역 분리·allowlist 검증·복사 전용), `SCRIPT_*` 상수.
+- **ColorOs.java (스레드 안전성)**
+  - 바쁨 잠금(`acquire`/`release`, `AtomicBoolean`)을 쓰지 않던 `vote`, `softReboot`, `timestatsToggle`, `applySettings`, `restoreSettings`, `applyPeakOne`, `importConfig`에 잠금 추가(내부 `applySettingsLocked`/`restoreSettingsLocked`로 중첩 방지, `importConfig` null 설정 거부). 타일·앱·진단이 같은 ColorOS 상태를 동시에 만지지 못하게 됨.
+  - `readSetting`이 알 수 없는 키를 System 네임스페이스로 읽던 통로 차단(`?` 반환), `refreshDoctor`가 `activeMode` volatile을 한 번만 읽어 판정 일관성 확보.
+- **Broker.java**
+  - `unpack()`이 `assets/live/` 디렉터리 항목(빈 이름)을 만나면 `DIR` 자체를 열어 실패할 수 있던 문제 → 디렉터리/빈 이름 항목 건너뛰기.
+  - `revoke`의 `pm`/`appops`와 `moved()` 재시작 `sh` 프로세스: stderr 합침·무한 `waitFor` 제거(10초 후 강제 종료)·스트림 정리.
+  - `set()`의 null `touched` 방어, `update()`의 `curHz`/`maxHz` NaN·비정상 주사율(>1000) 오염 차단, `hud()`의 `rate.substring(4)`가 4자 미만 `FPS` 줄에서 예외를 내던 문제 수정, `window`/`STAT`/`FPS` 콜백의 `session` null 방어.
+- **Update.java**
+  - `fetch()`가 첫 시도 실패 이유(`why`)를 성공한 재시도 뒤에도 남기던 문제 → 시도 시작마다 초기화. `downloadUrl`이 https 기본 포트(443) 외 포트를 거부. `install()`의 디렉터리 준비·정리를 try 안으로 옮겨 예외 시 `busy` 고착 방지. `installed()`가 패키지 정보 조회 실패 시 예외 대신 `VERSION` 반환(매초 UI 갱신 크래시 방지). `latestNotes` 4000자 절단을 서로게이트 안전 `Vrr.clip`으로, `hand()`/수신기 메시지 null 안전.
+- **Shortcuts.java / SmoothOsTileService.java**
+  - 바로가기 서비스가 null이거나 최대 개수 0일 때 매초 재시도하던 것을 1분 백오프로.
+  - 타일: `su` 확인 후 투표가 실패해도 앱을 열지 않던 문제(`finish(r, !can)` → `finish(r, r == null || !r.ok)`) 수정.
+- **MainActivity.java**
+  - `onConfigurationChanged`가 `wide` 변경만 볼 때 태블릿 회전·폭 변경으로 `roomy()`/`Ui.actions()` 배치가 그대로 남아 줄바꿈·잘림이 생길 수 있던 문제 → 방향·`screenWidthDp` 변경 시 재구성.
+  - `appLabel()`이 `RuntimeException`(제한 패키지 등)에 죽지 않게, `fillAppList`가 null 패키지에 `TreeSet` NPE를 내지 않게, 업데이트 팝업 메모 절단을 서로게이트 안전 `Vrr.clip`으로, 백그라운드 결과의 `main.post`에서 Activity 종료 확인.
+  - Doctor 각 행·상태 줄·용어 카드의 `?` 버튼은 `Ui.look`/`Ui.line`으로 테마 단색·48dp 터치 영역·접근성 설명(`용어 — 용어 설명 보기`)을 유지.
+- **6개 언어:** 신규 32개 키(용어 24 + 용어 UI 4 + 명령 복사 3 + 우선순위 주의 1)를 `ko/en/zh-CN/zh-TW/ja/th`로 추가, `s_credit_text`(v0.0.7) 갱신. **권한 9개 그대로(추가 없음), `.github/workflows` 추가 없음.**
+- **테스트:** `VrrTest.v007()` 추가 — 용어 8개·6개 언어 한 줄 핵심/주의·본문 2줄·Doctor 행 매핑/복사본·전수 커버리지, `statusCheckText` 4줄×3문법, `doctorFixText` all-OK/null/TOUCH+CONFIG 구역 분리/투표 충돌 프리셋 allowlist/설정 고정 명령/호스트 값 무시/FPS·HELPER 분기, 적대 패키지 11종·rateId·null 키 비교, Doctor pad 범위·특수값 감사, 마스킹 추가(URL·AWS·PGP·`pass=`), `exportBackup(null)`·참고 명령 3종 구역 머리글. **`VrrTest` 4,610검사**, ReDoS 50종. `tools/test.sh` versionCode 7.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. `?` 용어 설명 버튼·접이식 용어 카드의 배치(360dp·태블릿 가로), `[현재 상태 확인 4줄 복사]`·`[Doctor 조치 필요 항목만 복사]` 클립보드 내용과 PowerShell/CMD 실제 실행, `PRIORITY_MEMC` 우선순위 양보 동작은 기기·PC에서 확인이 필요합니다.
+- 우선순위 70/140 표, 140레벨 강제 잠금의 발열·AOD 무시, “잠금 성공 표시에도 실제 60Hz” 사례는 해외 기기·해외 앱 보고이며 OPD2515에서 같다고 단정하지 않습니다.
+- Doctor 조치 스크립트는 복사 전용 참고 명령이며 앱이 실행하지 않습니다. 명령을 직접 실행하면 기기 설정이 바뀔 수 있으므로 각 줄의 주석을 확인한 뒤 쓰세요.
+
 ## 0.0.6 (2026-12-28)
 
 `v0.0.5` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 6). **120Hz Doctor 원탭 상태 점검 카드**, **앱별 프리셋 목록 검색·전체 초기화**, **ADFR 상태 표시(자체 발굴)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**

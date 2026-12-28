@@ -759,7 +759,8 @@ public class VrrTest {
         // v0.0.5 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.0.6"), "credit version 0.0.6 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.7"), "credit version 0.0.7 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.6"), "v0.0.6 history kept in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.5"), "v0.0.5 history kept in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.4"), "v0.0.4 history kept in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
@@ -1228,6 +1229,244 @@ public class VrrTest {
         is(Vrr.mask("TouchIdle switch: true hw: true sw: true adfr: true"), "TouchIdle switch: true hw: true sw: true adfr: true");
     }
 
+    private static void v007() {
+        // --- glossary: 8 terms, each with a name, a one-line core and a one-line caveat in all six languages
+        is(Glossary.IDS.length, 8);
+        final java.util.HashSet<String> ids = new java.util.HashSet<>();
+        for (String id : Glossary.IDS) yes(ids.add(id), "unique glossary id " + id);
+        final java.util.HashSet<String> covered = new java.util.HashSet<>();
+        for (String id : Glossary.PAGE_TERMS) {
+            yes(Glossary.known(id), "page term known " + id);
+            covered.add(id);
+        }
+        for (int r = 0; r < Vrr.DOC_ROWS; ++r)
+            for (String id : Glossary.termsForDocRow(r)) {
+                yes(Glossary.known(id), "doc term known " + id);
+                covered.add(id);
+            }
+        is(covered.size(), Glossary.IDS.length);  // every term is reachable from the page or a Doctor row
+        final String[] d1 = Glossary.termsForDocRow(1);
+        is(java.util.Arrays.toString(d1), "[touchidle, adfr]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(2)), "[bind_mount]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(4)), "[floor]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(5)), "[priority_memc, oplusscreenmode]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(6)), "[timestats]");
+        is(Glossary.termsForDocRow(0).length, 0);
+        is(Glossary.termsForDocRow(-1).length, 0);
+        is(Glossary.termsForDocRow(99).length, 0);
+        d1[0] = "mutated";
+        yes(Glossary.termsForDocRow(1)[0].equals("touchidle"), "termsForDocRow returns a copy");
+        no(Glossary.known(null), "null term unknown");
+        no(Glossary.known("nope"), "unknown term unknown");
+        is(Glossary.name("nope"), "");
+        is(Glossary.core("nope"), "");
+        is(Glossary.caveat("nope"), "");
+        is(Glossary.body("nope"), "");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_glossary_fold", "s_glossary_core", "s_glossary_caveat", "s_glossary_help",
+                    "s_cmd_status_copy", "s_cmd_fix_copy", "s_cmd_safe_about", "s_vote_priority_note",
+                    "s_cmd_section_no_root", "s_cmd_section_su"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.7 key " + key + " in " + code);
+            }
+            for (String id : Glossary.IDS) {
+                final String name = Glossary.name(id), core = Glossary.core(id), caveat = Glossary.caveat(id);
+                yes(name != null && !name.isEmpty() && !name.equals("g_" + id + "_name"), "glossary name " + id + " in " + code);
+                yes(core != null && !core.isEmpty() && !core.equals("g_" + id + "_core") && !core.contains("\n") && !core.contains("\r"), "one-line core " + id + " in " + code);
+                yes(caveat != null && !caveat.isEmpty() && !caveat.equals("g_" + id + "_caveat") && !caveat.contains("\n") && !caveat.contains("\r"), "one-line caveat " + id + " in " + code);
+                final String body = Glossary.body(id);
+                yes(body.contains(core) && body.contains(caveat) && body.indexOf('\n') > 0 && body.indexOf('\n') == body.lastIndexOf('\n'), "two-line glossary body " + id + " in " + code);
+            }
+        }
+        Lang.set("ko");  // the script section labels below are asserted in the Korean UI language
+
+        // --- copy-only 4-line status check, in all three styles
+        for (int st = 0; st < Vrr.SCRIPT_STYLES; ++st) {
+            final String s = Vrr.statusCheckText(st);
+            final String nl = st == Vrr.SCRIPT_CMD ? "\r\n" : "\n";
+            final String[] lines = s.split(java.util.regex.Pattern.quote(nl), -1);
+            is(lines.length, 4);
+            for (String l : lines) {
+                yes(l.startsWith("adb shell "), "status line is an adb shell line: " + l);
+                no(l.contains("su -c"), "status check has no su command");
+            }
+            yes(s.contains("dumpsys oplus_vrr_service"), "status: touchidle line");
+            yes(s.contains("touch_idle|hw_enable|sw_enable|touch_frame_change"), "status: keys line");
+            yes(s.contains("cmd display get-active-mode 0"), "status: active mode line");
+            yes(s.contains("force_pad_floor_fps") && s.contains("peak_refresh_rate") && s.contains("min_refresh_rate"), "status: settings line");
+            if (st == Vrr.SCRIPT_CMD) {
+                yes(s.contains("\r\n") && !s.replace("\r\n", "").contains("\n"), "CMD 4-line uses CRLF");
+                yes(s.contains("findstr /I \"TouchIdle mEnable mTimeOut mLowestRate adfr\""), "CMD touch filter");
+            } else if (st == Vrr.SCRIPT_PS) {
+                no(s.contains("\r"), "PS has no CR");
+                yes(s.contains("Select-String -Pattern 'TouchIdle','mEnable','mTimeOut','mLowestRate','adfr'"), "PS touch filter");
+                yes(s.contains("adb shell 'grep -E \"touch_idle|hw_enable|sw_enable|touch_frame_change\" /my_product/etc/oplus_vrr_config.json'"), "PS keys line");
+                yes(s.contains("adb shell 'cmd display get-active-mode 0'"), "PS active line");
+            } else {
+                yes(s.contains("dumpsys oplus_vrr_service | grep -E 'TouchIdle|mEnable|mTimeOut|mLowestRate|adfr'"), "SH touch filter");
+                yes(s.contains("adb shell \"cmd display get-active-mode 0\""), "SH active line");
+            }
+        }
+        yes(Vrr.statusCheckText(-1).equals(Vrr.statusCheckText(Vrr.SCRIPT_CMD)), "invalid style falls back to CMD");
+        yes(Vrr.statusCheckText(99).equals(Vrr.statusCheckText(Vrr.SCRIPT_CMD)), "unknown style falls back to CMD");
+
+        // --- Doctor fix sheet: copy only, needs-action rows only, no-root/su separated, allowlisted tokens only
+        final Vrr.Doctor ok = Vrr.evaluateDoctor(goodDoctor());
+        is(ok.warnings, 0);
+        for (int st = 0; st < Vrr.SCRIPT_STYLES; ++st) {
+            final String none = Vrr.doctorFixText(ok, st, null);
+            no(none.contains("adb shell"), "all-OK Doctor sheet has no command");
+            yes(none.contains("No Doctor warning"), "all-OK Doctor sheet says nothing needs action");
+        }
+        no(Vrr.doctorFixText(null, Vrr.SCRIPT_SH, null).contains("adb shell"), "null Doctor sheet has no command");
+
+        Vrr.DoctorIn in = goodDoctor();
+        in.vrr = Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true adfr: false\nTouchIdleBean: TouchIdleBean{ mEnable=true, mTimeOut=3500, mLowestRate=60 }");
+        in.mounted = false;
+        final Vrr.Doctor warn = Vrr.evaluateDoctor(in);
+        is(warn.state[Vrr.DOC_TOUCH], Vrr.DOC_WARN);
+        is(warn.state[Vrr.DOC_CONFIG], Vrr.DOC_WARN);
+        final java.util.TreeMap<String, Integer> safe = new java.util.TreeMap<>();
+        safe.put("com.example.game", Vrr.RATE_120);
+        final java.util.HashMap<String, Integer> hostile = new java.util.HashMap<>(safe);
+        hostile.put("com.x; reboot", Vrr.RATE_120);
+        hostile.put("com.x|id", Vrr.RATE_120);
+        hostile.put("com.x&id", Vrr.RATE_120);
+        hostile.put("com.x$(id)", Vrr.RATE_120);
+        hostile.put("com.x`id`", Vrr.RATE_120);
+        hostile.put("com.x'id'", Vrr.RATE_120);
+        hostile.put("com.x\"id\"", Vrr.RATE_120);
+        hostile.put("com.x\nline", Vrr.RATE_120);
+        hostile.put("com.x..y", Vrr.RATE_120);
+        hostile.put("com.example.release", Vrr.RATE_OFF);
+        hostile.put("com.example.bad", 5);
+        hostile.put(null, Vrr.RATE_120);
+        for (int st = 0; st < Vrr.SCRIPT_STYLES; ++st) {
+            final String fix = Vrr.doctorFixText(warn, st, hostile);
+            yes(fix.contains("COPY ONLY"), "copy-only header");
+            yes(fix.contains("NO ROOT / 비루팅(순정)용") && fix.contains("TEMP ROOT (su) / 임시 루팅(su) 전용"), "two clearly separated sections");
+            final int atRoot = fix.indexOf("TEMP ROOT (su)");
+            final String noRootPart = fix.substring(0, atRoot), suPart = fix.substring(atRoot);
+            no(noRootPart.contains("su -c"), "no su command in the no-root section");
+            yes(noRootPart.contains("service call oplusscreenmode 4 i32 1 i32 3"), "touchidle no-root mitigation vote");
+            yes(suPart.contains("su -c") && suPart.contains("nsenter -t 1 -m mount | grep oplus_vrr_config"), "su mount check in the su section");
+            yes(suPart.contains("oplus_vrr_config.json"), "su config check");
+            no(fix.contains("reboot"), "hostile package text never leaks");
+            no(fix.contains("$(id)") || fix.contains("`id`") || fix.contains("com.x|id") || fix.contains("com.x&id"), "hostile shell tokens never leak");
+            no(fix.contains("com.example.release") || fix.contains("com.example.bad"), "invalid rate/preset never leaks");
+            no(fix.contains("SurfaceFlinger"), "no timestats command for an OK FPS row");
+            no(fix.contains("settings put") || fix.contains("settings delete"), "no settings fix for an OK settings row");
+            no(fix.contains("service call oplusscreenmode 4 i32 0 i32 3"), "no vote-off command without a vote conflict");
+            if (st == Vrr.SCRIPT_CMD) yes(fix.contains("\r\n") && !fix.replace("\r\n", "").contains("\n"), "CMD sheet uses CRLF only");
+            else no(fix.contains("\r"), "PS/SH sheet has no CR");
+        }
+
+        // vote conflict -> vote off + validated saved presets only (hostile entries vanish without a trace)
+        in = goodDoctor();
+        in.voteOn = true;
+        in.presets = 2;
+        final Vrr.Doctor voteWarn = Vrr.evaluateDoctor(in);
+        is(voteWarn.state[Vrr.DOC_VOTE], Vrr.DOC_WARN);
+        final String vf = Vrr.doctorFixText(voteWarn, Vrr.SCRIPT_SH, hostile);
+        yes(vf.contains("service call oplusscreenmode 4 i32 0 i32 3"), "vote off command");
+        int n12 = 0;
+        for (String line : vf.split("\n")) if (line.contains("oplusscreenmode 12")) {
+            ++n12;
+            is(line, "adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"");
+        }
+        is(n12, 1);
+        final String vfSafe = Vrr.doctorFixText(voteWarn, Vrr.SCRIPT_SH, safe);
+        yes(vfSafe.equals(vf), "hostile preset map gives the same sheet as the valid-only map");
+
+        // settings warn -> guarded fixes from constants / validated maxHz only
+        in = goodDoctor();
+        in.pad = "999";
+        in.peak = "60";
+        in.min = "120";
+        final Vrr.Doctor sw = Vrr.evaluateDoctor(in);
+        is(sw.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        final String sf = Vrr.doctorFixText(sw, Vrr.SCRIPT_SH, null);
+        yes(sf.contains("settings put global force_pad_floor_fps 0"), "pad fix");
+        yes(sf.contains("settings put system peak_refresh_rate 120"), "peak_low valid maxHz fix");
+        yes(sf.contains("settings put system min_refresh_rate 0"), "min fix");
+        no(sf.contains("TEMP ROOT (su)"), "settings-only sheet has no su section");
+        no(sf.contains("999") && sf.contains("settings put global force_pad_floor_fps 999"), "never writes an out-of-range pad value");
+        in = goodDoctor();
+        in.pad = "123; reboot";
+        in.peak = "$(id)";
+        in.min = "`id`";
+        final Vrr.Doctor sw2 = Vrr.evaluateDoctor(in);
+        is(sw2.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        final String sf2 = Vrr.doctorFixText(sw2, Vrr.SCRIPT_SH, null);
+        no(sf2.contains("reboot") || sf2.contains("$(id)") || sf2.contains("`id`"), "hostile settings values never enter the sheet");
+        yes(sf2.contains("settings delete system peak_refresh_rate"), "bad peak deleted");
+        yes(sf2.contains("settings delete system min_refresh_rate"), "bad min deleted");
+        yes(sf2.contains("settings put global force_pad_floor_fps 0"), "bad pad reset");
+
+        // FPS warn -> timestats enable/dump/disable; helper warn -> guidance comment only (no command)
+        in = goodDoctor();
+        in.fps = 60f;
+        final String fpsFix = Vrr.doctorFixText(Vrr.evaluateDoctor(in), Vrr.SCRIPT_CMD, null);
+        yes(fpsFix.contains("SurfaceFlinger --timestats -enable") && fpsFix.contains("-dump -clear") && fpsFix.contains("-disable"), "FPS sheet measures timestats");
+        yes(fpsFix.contains("findstr /I \"displayRefreshRate\""), "CMD FPS dump filter");
+        in = goodDoctor();
+        in.helperAlive = false;
+        in.rootOk = false;
+        final String helperFix = Vrr.doctorFixText(Vrr.evaluateDoctor(in), Vrr.SCRIPT_SH, null);
+        yes(helperFix.contains("Connect"), "helper sheet explains what to connect");
+        boolean helperCmd = false;
+        for (String line : helperFix.split("\n")) if (!line.startsWith("#") && !line.trim().isEmpty()) helperCmd = true;
+        no(helperCmd, "helper sheet has no command line");
+
+        // --- v0.0.7 audit fixes
+        in = goodDoctor();
+        in.pad = "999";
+        Vrr.Doctor d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        yes(d.settingsNotes.contains("bad_value"), "out-of-range pad 999 is flagged");
+        in = goodDoctor();
+        in.pad = "120";
+        is(Vrr.evaluateDoctor(in).state[Vrr.DOC_SETTINGS], Vrr.DOC_OK);
+        in = goodDoctor();
+        in.pad = "121";
+        is(Vrr.evaluateDoctor(in).state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        in = goodDoctor();
+        in.pad = "abc";
+        in.peak = "1";
+        in.min = "1";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        yes(d.settingsNotes.contains("bad_value") && d.settingsNotes.contains("special_one"), "special value 1 does not hide a bad pad");
+        in = goodDoctor();
+        in.pad = "61";
+        in.peak = "1";
+        in.min = "1";
+        is(Vrr.evaluateDoctor(in).state[Vrr.DOC_SETTINGS], Vrr.DOC_OK);
+
+        final String m = Vrr.mask("https://alice:s3cret@host.example/path ftp://bob@example.org/x AKIAIOSFODNN7EXAMPLE ASIAABCDEFGHIJKLMNOP "
+                + "-----BEGIN PGP PRIVATE KEY BLOCK-----\nPGPbody123\n-----END PGP PRIVATE KEY BLOCK-----\npass=opensesame passenger");
+        no(m.contains("s3cret") || m.contains("alice") || m.contains("bob@example.org"), "URL credentials masked");
+        yes(m.contains("https://[masked]@host.example/path"), "URL scheme and host kept");
+        no(m.contains("AKIAIOSFODNN7EXAMPLE") || m.contains("ASIAABCDEFGHIJKLMNOP"), "AWS access key ids masked");
+        no(m.contains("PGPbody123") || m.contains("BEGIN PGP PRIVATE KEY BLOCK"), "PGP private key block masked");
+        no(m.contains("opensesame"), "pass= masked");
+        yes(m.contains("passenger"), "an ordinary word containing pass is untouched");
+        yes(Vrr.mask("left\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nunterminated").equals("left\n[private-key]"), "unterminated PGP block masked to the end");
+
+        final Vrr.Backup nb = Vrr.parseBackup(Vrr.exportBackup(null));
+        yes(nb.ok, "exportBackup(null) round-trips");
+
+        // command reference: clearly separated no-root and su sections in all three styles
+        for (String t : new String[]{Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()}) {
+            yes(t.contains("NO ROOT / 비루팅(순정)용") && t.contains("TEMP ROOT (su) / 임시 루팅(su) 전용"), "reference section headers");
+            final int at = t.indexOf("TEMP ROOT (su)");
+            no(t.substring(0, at).contains("su -c"), "reference: no su command in the no-root part");
+            yes(t.substring(at).contains("su -c"), "reference: su commands under the su header");
+        }
+        Lang.set("system");
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -1238,7 +1477,7 @@ public class VrrTest {
                 "parseBackup big", "parseBackup deep", "validPackage dotted", "validPackage long", "cmdSafe", "looksLikeInjection", "News app long",
                 "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
                 "Lang.s long key", "Lang.f long arg", "Lang.t long", "foldSpaces long", "appMatches long", "clip long", "clipCodePoints long",
-                "evaluateDoctor huge settings"};
+                "evaluateDoctor huge settings", "mask URL userinfo long", "mask PGP markers", "mask pass value long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -1303,7 +1542,10 @@ public class VrrTest {
                     in.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz"); in.maxHz = 120f;
                     in.timestatsParsed = true; in.fps = 120f;
                     Vrr.evaluateDoctor(in);
-                }};
+                },
+                () -> Vrr.mask("https://" + a200),
+                () -> Vrr.mask("-----BEGIN PGP PRIVATE KEY BLOCK-----".repeat(5000)),
+                () -> Vrr.mask("pass=" + a200)};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -1345,6 +1587,7 @@ public class VrrTest {
         perApp();
         v005();
         v006();
+        v007();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

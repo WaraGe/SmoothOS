@@ -202,8 +202,11 @@ public class Broker extends Binder {
         try (ZipFile z = new ZipFile(apk)) {
             for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
                 ZipEntry f = e.nextElement();
-                if (!f.getName().startsWith("assets/live/")) continue;
-                File to = new File(DIR, new File(f.getName()).getName());
+                if (!f.getName().startsWith("assets/live/") || f.isDirectory()) continue;
+                // v0.0.7 audit: a directory-like entry (assets/live/) has an empty base name and would open DIR itself.
+                final String base = new File(f.getName()).getName();
+                if (base.isEmpty()) continue;
+                File to = new File(DIR, base);
                 to.delete();
                 try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
                     in.transferTo(out);
@@ -264,13 +267,15 @@ public class Broker extends Binder {
             final Thread t = new Thread(() -> {
                 try {
                     // v0.0.5 audit: no unbounded wait on the main thread; a hung pm/appops is ended after 10 s.
-                    final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start();
+                    final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").redirectErrorStream(true).start();
                     pm.getOutputStream().close();
                     if (!pm.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pm.destroyForcibly();
+                    pm.getInputStream().close();
                     // and the overlay permission run() allowed at the start, back to whatever the system defaults to
-                    final java.lang.Process ao = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").start();
+                    final java.lang.Process ao = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").redirectErrorStream(true).start();
                     ao.getOutputStream().close();
                     if (!ao.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) ao.destroyForcibly();
+                    ao.getInputStream().close();
                 } catch (Exception e) {
                     System.out.println("revoke: " + e);
                 }
@@ -553,7 +558,9 @@ public class Broker extends Binder {
         }
         games = b.getStringArrayList("games");
         if (games == null) games = new ArrayList<>();
-        final boolean restart = settings(b.getString("touched", "")).getBoolean("restart", changed);
+        String touched = b.getString("touched", "");
+        if (touched == null) touched = "";  // v0.0.7 audit: a null string extra must not reach the engine
+        final boolean restart = settings(touched).getBoolean("restart", changed);
         gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
         message = "";
         if (restart) kill();
@@ -610,7 +617,7 @@ public class Broker extends Binder {
             }
         }
         if (want && !place.isEmpty())
-            tell("HUD " + place + " " + (rate.isEmpty() ? "– – none" : rate.substring(4) + (resting ? " rest" : " on")) + (fpsSmall ? " small" : " full"));
+            tell("HUD " + place + " " + (rate.isEmpty() ? "– – none" : (rate.length() > 4 ? rate.substring(4) : rate) + (resting ? " rest" : " on")) + (fpsSmall ? " small" : " full"));
     }
 
     /**
@@ -670,13 +677,13 @@ public class Broker extends Binder {
             try {
                 final Object mode = i.getClass().getMethod("getMode").invoke(i);
                 final float r = ((Number) mode.getClass().getMethod("getRefreshRate").invoke(mode)).floatValue();
-                if (r > 0) curHz = r;
+                if (r > 0 && !Float.isNaN(r) && r <= 1000f) curHz = r;  // v0.0.7 audit: never poison curHz with NaN/absurd rates
                 float mx = 0;
                 try {
                     final Object all = i.getClass().getField("supportedModes").get(i);
                     if (all instanceof Object[]) for (Object m : (Object[]) all) {
                         final float mr = ((Number) m.getClass().getMethod("getRefreshRate").invoke(m)).floatValue();
-                        if (mr > mx) mx = mr;
+                        if (mr > mx && mr <= 1000f) mx = mr;
                     }
                 } catch (Throwable ignored) {
                 }
@@ -783,13 +790,13 @@ public class Broker extends Binder {
                     if (l.startsWith("window: ")) {
                         final String line = l;
                         main.post(() -> {
-                            if (slot.active == c) session.window(line);
+                            if (slot.active == c && session != null) session.window(line);
                         });
                     }
                     if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ")) {
                         final String line = l;
                         main.post(() -> {
-                            if (slot.active != c) return;
+                            if (slot.active != c || session == null) return;
                             if (line.startsWith("GPU: ")) gpu = line;
                             else if (line.startsWith("STAT ")) {
                                 stat = line;
@@ -998,8 +1005,18 @@ public class Broker extends Binder {
             if (l != null) {
                 final String n = l.substring(8);
                 System.out.println("updated, restarting");
-                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + Starter.quoted(n)
-                        + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
+                final java.lang.Process sh = new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + Starter.quoted(n)
+                        + " </dev/null >>" + DIR + ".log 2>&1 &").redirectErrorStream(true).start();
+                try {
+                    sh.getOutputStream().close();
+                    // v0.0.7 audit: no unbounded wait on the restart helper process.
+                    if (!sh.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) sh.destroyForcibly();
+                } finally {
+                    try {
+                        sh.getInputStream().close();
+                    } catch (java.io.IOException ignored) {
+                    }
+                }
             } else {
                 feature("removed");
                 empty(new File(DIR, "trial"));
