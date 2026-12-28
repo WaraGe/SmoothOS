@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 17;
+    static final int VERSION_CODE = 18;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -143,7 +143,19 @@ final class Vrr {
         if (s.length() <= max) return s;
         int cut = max;
         // v0.0.9 audit: always step back over a high surrogate at the cut, paired or not, so no result can end in half a pair.
-        if (cut > 0 && Character.isHighSurrogate(s.charAt(cut - 1))) --cut;
+        // v0.1.8 audit: a lone low surrogate at the cut is not a character either; step back over any unpaired half
+        // while keeping an intact high+low pair whole.
+        while (cut > 0) {
+            final char last = s.charAt(cut - 1);
+            if (Character.isHighSurrogate(last)) {
+                --cut;
+            } else if (Character.isLowSurrogate(last)) {
+                if (cut >= 2 && Character.isHighSurrogate(s.charAt(cut - 2))) break;
+                --cut;
+            } else {
+                break;
+            }
+        }
         return s.substring(0, cut) + "…";
     }
 
@@ -157,7 +169,18 @@ final class Vrr {
         }
         if (i >= s.length()) return s;
         // v0.1.7 audit: a cut that lands just after an unpaired high surrogate must not return that lone half.
-        if (i > 0 && Character.isHighSurrogate(s.charAt(i - 1))) --i;
+        // v0.1.8 audit: the same for an unpaired low surrogate at the cut (a valid high+low pair stays whole).
+        while (i > 0) {
+            final char last = s.charAt(i - 1);
+            if (Character.isHighSurrogate(last)) {
+                --i;
+            } else if (Character.isLowSurrogate(last)) {
+                if (i >= 2 && Character.isHighSurrogate(s.charAt(i - 2))) break;
+                --i;
+            } else {
+                break;
+            }
+        }
         return s.substring(0, i);
     }
 
@@ -3001,84 +3024,232 @@ final class Vrr {
         // result is byte-for-byte the same as running all rules in order while hostile 200 KB inputs skip almost
         // every scan instead of paying for ~90 unanchored passes (ReDoS timing: ~310 ms -> a few tens of ms).
         final String low = t.toLowerCase(java.util.Locale.ROOT);
+        final MaskScan sc = new MaskScan(t, low);  // v0.1.8: one-time character-presence filter for the guarded scans
+        final int digitRun = maxRun(t, 10), hexRun = maxRun(t, 16);  // v0.1.8: one linear pass for the necessary-condition guards
         final int colons = countChar(t, ':'), dashes = countChar(t, '-'), dots = countChar(t, '.'), spaces = countChar(t, ' ');
         final boolean digit = hasDigit(t), under = t.indexOf('_') >= 0, at = t.indexOf('@') >= 0,
-                eq = t.indexOf('=') >= 0, slash2 = t.contains("://"), qmark = t.indexOf('?') >= 0 || t.indexOf('&') >= 0;
-        final boolean pem = t.contains("-----BEGIN ");
+                eq = t.indexOf('=') >= 0, slash2 = sc.tHas(t, "://"), qmark = t.indexOf('?') >= 0 || t.indexOf('&') >= 0;
+        final boolean pem = sc.tHas(t, "-----BEGIN ");
         if (pem) t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
         if (pem) t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
-        if (t.contains("-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN ).)*?-----END PGP PRIVATE KEY BLOCK-----", "[private-key]");
-        if (t.contains("-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*", "[private-key]");
+        if (sc.tHas(t, "-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN ).)*?-----END PGP PRIVATE KEY BLOCK-----", "[private-key]");
+        if (sc.tHas(t, "-----BEGIN PGP PRIVATE KEY BLOCK-----")) t = t.replaceAll("(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*", "[private-key]");
         if (colons >= 5) t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
-        if (dashes >= 5) t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
+        // v0.1.8 audit: cheap necessary conditions before the dash-based scans (ReDoS: mask biz number long 55 ms -> a few ms).
+        if (dashes >= 5 && hasMacDashShape(t)) t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
         if (dots >= 2) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{4}\\.){2}[0-9a-f]{4}\\b", "[mac]");
         if (digit && dots >= 3) t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
         if (colons >= 7) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
         if (colons >= 2) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
-        if (t.contains("::")) t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
-        if (t.contains("::")) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
-        if (digit && (dashes > 0 || dots > 0)) t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
-        if (t.contains("+82")) t = t.replaceAll("(?<!\\d)\\+82[-. ]?10[-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)", "[phone]");
-        if (digit && (dashes > 0 || dots > 0)) t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
+        if (sc.tHas(t, "::")) t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
+        if (sc.tHas(t, "::")) t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
+        if (digit && (dashes > 0 || dots > 0) && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
+        if (sc.tHas(t, "+82")) t = t.replaceAll("(?<!\\d)\\+82[-. ]?10[-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)", "[phone]");
+        if (digit && (dashes > 0 || dots > 0) && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
         if (digit && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
         if (digit && t.indexOf('0') >= 0) t = t.replaceAll("(?<!\\d)0[2-9]\\d?\\d{7,8}(?!\\d)", "[phone]");
-        if (digit && (dashes > 0 || spaces > 0)) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
-        if (digit && (dashes > 0 || spaces > 0)) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
-        if (digit && dashes > 0) t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
+        if (digit && (dashes > 0 || spaces > 0) && hasPhone4x4Shape(t)) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
+        if (digit && (dashes > 0 || spaces > 0) && digitRun >= 6) t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
+        if (digit && dashes > 0 && digitRun >= 6) t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
         if (slash2 && at) t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,1024}@", "$1[masked]@");
         if (at) t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
-        if (under && low.contains("gh")) t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
-        if (low.contains("github_pat_")) t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
-        if (low.contains("glpat-")) t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        if (low.contains("xox") && dashes > 0) t = t.replaceAll("(?i)\\bxox[abprscde]-[A-Za-z0-9-]{10,}\\b", "[token]");
-        if (low.contains("xapp-")) t = t.replaceAll("(?i)\\bxapp-[A-Za-z0-9-]{10,}\\b", "[token]");
+        if (under && sc.lowHas("gh")) t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
+        if (sc.lowHas("github_pat_")) t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
+        if (sc.lowHas("glpat-")) t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (sc.lowHas("xox") && dashes > 0) t = t.replaceAll("(?i)\\bxox[abprscde]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        if (sc.lowHas("xapp-")) t = t.replaceAll("(?i)\\bxapp-[A-Za-z0-9-]{10,}\\b", "[token]");
         if (dots > 0 && (t.indexOf('M') >= 0 || t.indexOf('N') >= 0)) t = t.replaceAll("(?<![A-Za-z0-9])[MN][A-Za-z\\d]{23,27}\\.[A-Za-z\\d_-]{6,10}\\.[A-Za-z\\d_-]{27,40}(?![A-Za-z0-9])", "[token]");
         if (digit && colons > 0) t = t.replaceAll("(?<!\\d)\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "[token]");
-        if (t.contains("SG.") && dots > 0) t = t.replaceAll("\\bSG\\.[A-Za-z0-9_-]{16,64}\\.[A-Za-z0-9_-]{16,64}\\b", "[token]");
-        if (t.contains("hf_")) t = t.replaceAll("\\bhf_[A-Za-z0-9]{20,}\\b", "[token]");
-        if (t.contains("SK")) t = t.replaceAll("\\bSK[0-9a-fA-F]{32}\\b", "[token]");
-        if (t.contains("$2")) t = t.replaceAll("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}", "[hash]");
-        if (t.contains("npm_")) t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
-        if (t.contains("ya29.")) t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (t.contains("ntn_")) t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
-        if (t.contains("secret_")) t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
-        if (t.contains("1//0")) t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
-        if (hasAny(low, "gsk_", "lin_api_", "r8_", "npg_", "sbp_", "vercel_", "dckr_pat_", "dckr_oat_", "doo_v1_")) t = t.replaceAll("\\b(?:gsk|lin_api|r8|npg|sbp|vercel|dckr_pat|dckr_oat|doo_v1)_[A-Za-z0-9_-]{16,}\\b", "[token]");
-        if (hasAny(low, "xai-", "pplx-")) t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        if (t.contains("key-")) t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
-        if (t.contains("AC")) t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
-        if (low.contains("hooks.slack.com/services/")) t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
-        if (hasAny(low, "glrt-", "glcbt-", "glimt-", "gloas-", "gldt-")) t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas|gldt)-[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (low.contains("aiza")) t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
-        if (hasAny(t, "AKIA", "ASIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA")) t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
-        if (hasAny(low, "sk-", "sk_", "pk-", "pk_", "rk-", "rk_")) t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
+        if (sc.tHas(t, "SG.") && dots > 0) t = t.replaceAll("\\bSG\\.[A-Za-z0-9_-]{16,64}\\.[A-Za-z0-9_-]{16,64}\\b", "[token]");
+        if (sc.tHas(t, "hf_")) t = t.replaceAll("\\bhf_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (sc.tHas(t, "SK")) t = t.replaceAll("\\bSK[0-9a-fA-F]{32}\\b", "[token]");
+        if (sc.tHas(t, "$2")) t = t.replaceAll("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}", "[hash]");
+        if (sc.tHas(t, "npm_")) t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (sc.tHas(t, "ya29.")) t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "ntn_")) t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (sc.tHas(t, "secret_")) t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
+        if (sc.tHas(t, "1//0")) t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
+        if (sc.anyLow("gsk_", "lin_api_", "r8_", "npg_", "sbp_", "vercel_", "dckr_pat_", "dckr_oat_", "doo_v1_")) t = t.replaceAll("\\b(?:gsk|lin_api|r8|npg|sbp|vercel|dckr_pat|dckr_oat|doo_v1)_[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (sc.anyLow("xai-", "pplx-")) t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (sc.tHas(t, "key-")) t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
+        if (sc.tHas(t, "AC")) t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
+        if (sc.lowHas("hooks.slack.com/services/")) t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
+        if (sc.anyLow("glrt-", "glcbt-", "glimt-", "gloas-", "gldt-", "glptt-", "glsoat-")) t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas|gldt|glptt|glsoat)-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        // v0.1.8 audit: PlanetScale service tokens and Brevo API keys.
+        if (sc.anyLow("pscale_tkn_", "pscale_oauth_", "pscale_pw_")) t = t.replaceAll("(?i)\\b(?:pscale_tkn|pscale_oauth|pscale_pw)_[A-Za-z0-9_.-]{20,}\\b", "[token]");
+        if (sc.lowHas("xkeysib-")) t = t.replaceAll("(?i)\\bxkeysib-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.lowHas("aiza")) t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
+        if (sc.anyT(t, "AKIA", "ASIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA")) t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
+        if (sc.anyLow("sk-", "sk_", "pk-", "pk_", "rk-", "rk_")) t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
         // v0.1.7 audit: more prefixed tokens (Square, Sentry, GitLab deploy token, Airtable PAT) and Teams webhooks.
-        if (hasAny(low, "sq0atp-", "sq0csp-")) t = t.replaceAll("\\b(?:sq0atp|sq0csp)-[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (hasAny(low, "sntrys_", "sntryu_")) t = t.replaceAll("\\b(?:sntrys|sntryu)_[A-Za-z0-9_+/=-]{20,}", "[token]");
-        if (t.contains("pat") && dots > 0) t = t.replaceAll("\\bpat[A-Za-z0-9]{14}\\.[A-Za-z0-9]{64}\\b", "[token]");
-        if (t.contains("whsec_")) t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
-        if (t.contains("pypi-")) t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        if (t.contains("dop_v1_")) t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
-        if (t.contains("eyJ")) t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
-        if (low.contains("discord") && low.contains("/api/webhooks/")) t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
-        if (low.contains("webhook.office.com") || (low.contains("outlook.office.com") && low.contains("/webhook"))) t = t.replaceAll("(?i)https?://(?:[a-z0-9-]+\\.)*(?:webhook\\.office\\.com|outlook\\.office\\.com)/(?:webhookb2|webhook)/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{1,512}", "[webhook]");
-        if (t.contains("AAAAAAAAAA")) t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
-        if (t.contains("GOCSPX-")) t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (low.contains("shp") && under) t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
-        if (t.contains("figd_")) t = t.replaceAll("\\bfigd_[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (t.contains("PMAK-")) t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        if (t.contains("hvs.")) t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
-        if (t.contains("AGE-SECRET-KEY-1")) t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
-        if (digit && dashes > 0) t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
-        if (colons > 0 && low.contains("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
+        if (sc.anyLow("sq0atp-", "sq0csp-")) t = t.replaceAll("\\b(?:sq0atp|sq0csp)-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.anyLow("sntrys_", "sntryu_")) t = t.replaceAll("\\b(?:sntrys|sntryu)_[A-Za-z0-9_+/=-]{20,}", "[token]");
+        if (sc.tHas(t, "pat") && dots > 0) t = t.replaceAll("\\bpat[A-Za-z0-9]{14}\\.[A-Za-z0-9]{64}\\b", "[token]");
+        if (sc.tHas(t, "whsec_")) t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
+        if (sc.tHas(t, "pypi-")) t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (sc.tHas(t, "dop_v1_")) t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
+        if (sc.tHas(t, "eyJ")) t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
+        if (sc.lowHas("discord") && sc.lowHas("/api/webhooks/")) t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
+        if (sc.lowHas("webhook.office.com") || (sc.lowHas("outlook.office.com") && sc.lowHas("/webhook"))) t = t.replaceAll("(?i)https?://(?:[a-z0-9-]+\\.)*(?:webhook\\.office\\.com|outlook\\.office\\.com)/(?:webhookb2|webhook)/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{1,512}", "[webhook]");
+        if (sc.tHas(t, "AAAAAAAAAA")) t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "GOCSPX-")) t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.lowHas("shp") && under) t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
+        if (sc.tHas(t, "figd_")) t = t.replaceAll("\\bfigd_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "PMAK-")) t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        if (sc.tHas(t, "hvs.")) t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "AGE-SECRET-KEY-1")) t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
+        if (digit && dashes > 0 && digitRun >= 5) t = maskBizNumbers(t);
+        if (colons > 0 && sc.lowHas("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
-        if (colons > 0 && low.contains("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
-        if ((colons > 0 || eq) && hasAny(low, "token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
-        if (low.contains("bearer") || low.contains("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
-        if (digit) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
-        t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
-        if (dashes > 0 && t.length() >= 36) t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
+        if (colons > 0 && sc.lowHas("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
+        if ((colons > 0 || eq) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
+        if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
+        if (digit && digitRun >= 15) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
+        if (hexRun >= 24) t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
+        if (dashes > 0 && t.length() >= 36 && hexRun >= 12) t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
         return t;
+    }
+
+    /**
+     * v0.1.8: the longest run of characters of one class in the original text: kind 10 = ASCII digits, 16 = ASCII hex
+     * digits. Replacements only ever remove digits and never create a 12-char hex run (every placeholder holds a
+     * non-hex character), so the count is a safe necessary condition for the later numeric/hex rules.
+     */
+    private static int maxRun(String s, int kind) {
+        int best = 0, run = 0;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            final boolean ok = c >= '0' && c <= '9'
+                    || kind == 16 && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+            if (ok) {
+                if (++run > best) best = run;
+            } else {
+                run = 0;
+            }
+        }
+        return best;
+    }
+
+    /** v0.1.8: five dashes three characters apart (necessary for aa-bb-cc-dd-ee-ff MACs), as one plain character scan. */
+    private static boolean hasMacDashShape(String s) {
+        final int n = s.length();
+        for (int k = 0; k + 12 < n; ++k) {
+            if (s.charAt(k) == '-' && s.charAt(k + 3) == '-' && s.charAt(k + 6) == '-'
+                    && s.charAt(k + 9) == '-' && s.charAt(k + 12) == '-') return true;
+        }
+        return false;
+    }
+
+    /** v0.1.8: a 4+4+4+4 digit card-like shape separated by spaces/hyphens (necessary for the NoRoot match). */
+    private static boolean hasPhone4x4Shape(String s) {
+        final int n = s.length();
+        for (int k = 0; k + 19 <= n; ++k) {
+            if (!asciiDigit(s.charAt(k)) || !asciiDigit(s.charAt(k + 1)) || !asciiDigit(s.charAt(k + 2)) || !asciiDigit(s.charAt(k + 3))) continue;
+            final char a = s.charAt(k + 4);
+            if (a != ' ' && a != '-') continue;
+            if (!asciiDigit(s.charAt(k + 5)) || !asciiDigit(s.charAt(k + 6)) || !asciiDigit(s.charAt(k + 7)) || !asciiDigit(s.charAt(k + 8))) continue;
+            final char b = s.charAt(k + 9);
+            if (b != ' ' && b != '-') continue;
+            if (!asciiDigit(s.charAt(k + 10)) || !asciiDigit(s.charAt(k + 11)) || !asciiDigit(s.charAt(k + 12)) || !asciiDigit(s.charAt(k + 13))) continue;
+            final char c = s.charAt(k + 14);
+            if (c != ' ' && c != '-') continue;
+            if (asciiDigit(s.charAt(k + 15)) && asciiDigit(s.charAt(k + 16)) && asciiDigit(s.charAt(k + 17)) && asciiDigit(s.charAt(k + 18))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * v0.1.8: the Korean business number 123-45-67890 rule as a linear scan. Same matches as the regular expression
+     * {@code (?<!\d)\d{3}-\d{2}-\d{5}(?!\d)} (ASCII digits, non-overlapping left to right, replaced with [number]),
+     * without the regex engine's per-position cost on hostile inputs like "123-45-" repeated 30,000 times.
+     */
+    static String maskBizNumbers(String t) {
+        if (t == null || t.length() < 12) return t == null ? "" : t;
+        StringBuilder b = null;
+        int last = 0;
+        final int n = t.length();
+        for (int i = 0; i + 12 <= n; ++i) {
+            if (!asciiDigit(t.charAt(i))) continue;
+            if (i > 0 && asciiDigit(t.charAt(i - 1))) continue;
+            if (asciiDigit(t.charAt(i + 1)) && asciiDigit(t.charAt(i + 2)) && t.charAt(i + 3) == '-'
+                    && asciiDigit(t.charAt(i + 4)) && asciiDigit(t.charAt(i + 5)) && t.charAt(i + 6) == '-'
+                    && asciiDigit(t.charAt(i + 7)) && asciiDigit(t.charAt(i + 8)) && asciiDigit(t.charAt(i + 9))
+                    && asciiDigit(t.charAt(i + 10)) && asciiDigit(t.charAt(i + 11))
+                    && (i + 12 >= n || !asciiDigit(t.charAt(i + 12)))) {
+                if (b == null) b = new StringBuilder(n);
+                b.append(t, last, i).append("[number]");
+                last = i + 12;
+                i = i + 11;  // the matcher resumes at the end of the match
+            }
+        }
+        if (b == null) return t;
+        return b.append(t, last, n).toString();
+    }
+
+    private static boolean asciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /**
+     * v0.1.8: a necessary-condition filter for the guarded mask scans. A needle that contains a character the text
+     * does not hold can never match, so on hostile inputs with a narrow alphabet (e.g. "123-45-" repeated) almost
+     * every literal scan is skipped without touching the 200 KB string. The tables are supersets (they only ever
+     * add characters), so they can never hide a real match. `low` stays the original lower-cased text (as before);
+     * the `t` table is refreshed when a replacement produced a new string (identity check).
+     */
+    private static final class MaskScan {
+        final String low;
+        final boolean[] pl = new boolean[128];
+        boolean[] pt = new boolean[128];
+        String ptKey;
+
+        MaskScan(String t, String low) {
+            this.low = low;
+            fill(pl, low);
+            ensureT(t);
+        }
+
+        private static void fill(boolean[] p, String s) {
+            for (int i = 0; i < s.length(); ++i) {
+                final char c = s.charAt(i);
+                if (c < 128) p[c] = true;
+            }
+        }
+
+        private void ensureT(String t) {
+            if (t == ptKey) return;
+            ptKey = t;
+            Arrays.fill(pt, false);
+            fill(pt, t);
+        }
+
+        private static boolean has(String s, boolean[] present, String needle) {
+            for (int i = 0; i < needle.length(); ++i) {
+                final char c = needle.charAt(i);
+                if (c < 128 && !present[c]) return false;
+            }
+            return s.contains(needle);
+        }
+
+        boolean lowHas(String needle) {
+            return has(low, pl, needle);
+        }
+
+        boolean anyLow(String... needles) {
+            for (String n : needles) if (lowHas(n)) return true;
+            return false;
+        }
+
+        boolean tHas(String t, String needle) {
+            ensureT(t);
+            return has(t, pt, needle);
+        }
+
+        boolean anyT(String t, String... needles) {
+            ensureT(t);
+            for (String n : needles) if (has(t, pt, n)) return true;
+            return false;
+        }
     }
 
     private static int countChar(String s, char c) {
@@ -3095,10 +3266,80 @@ final class Vrr {
         return false;
     }
 
-    private static boolean hasAny(String s, String... needles) {
-        for (String n : needles) if (s.contains(n)) return true;
-        return false;
+    // ------------------------------------------------------------------ v0.1.8: optional adb serial (-s <serial>)
+
+    /** The longest accepted device serial (adb serials are short; the cap keeps every copied script bounded). */
+    static final int SERIAL_MAX = 64;
+    /** Strict allowlist for the optional serial: letters, digits, dot, underscore, colon and hyphen only. */
+    static final String SERIAL_PATTERN = "[A-Za-z0-9._:-]{1,64}";
+
+    /** Whether the exact string matches the serial allowlist: no space, quote, ; & | $ ` newline or other symbol. */
+    static boolean validSerial(String s) {
+        if (s == null || s.isEmpty() || s.length() > SERIAL_MAX) return false;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                    || c == '.' || c == '_' || c == ':' || c == '-')) return false;
+        }
+        return true;
     }
+
+    /**
+     * v0.1.8: trims surrounding whitespace (including Unicode spaces, CR/LF/TAB — a paste from `adb devices` carries a
+     * newline) and returns the serial only when the result passes the strict allowlist; otherwise "". Interior
+     * whitespace, quotes, ; & | $ `, backslashes, slashes, NUL and anything else are refused.
+     */
+    static String cleanSerial(String raw) {
+        if (raw == null) return "";
+        int a = 0, e = raw.length();
+        while (a < e && serialSpace(raw.charAt(a))) ++a;
+        while (e > a && serialSpace(raw.charAt(e - 1))) --e;
+        final String s = raw.substring(a, e);
+        return validSerial(s) ? s : "";
+    }
+
+    private static boolean serialSpace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    }
+
+    /**
+     * v0.1.8: puts {@code -s <serial>} after the leading {@code adb} of every command line in a copied script (CMD,
+     * PowerShell or Shell), leaving comments, blank lines, other text and the exact line endings untouched. An empty or
+     * invalid serial (cleanSerial) returns the text unchanged; a line that already carries `adb -s ` is left as is.
+     */
+    static String withAdbSerial(String text, String serial) {
+        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        final String s = cleanSerial(serial);
+        if (s.isEmpty()) return text;
+        final StringBuilder b = new StringBuilder(text.length() + 64);
+        final int n = text.length();
+        int i = 0;
+        while (i < n) {
+            int e = i;
+            while (e < n && text.charAt(e) != '\n' && text.charAt(e) != '\r') ++e;
+            final String line = text.substring(i, e);
+            if (line.startsWith("adb ") && !line.startsWith("adb -s ")) {
+                b.append("adb -s ").append(s).append(line, 3, line.length());
+            } else if (line.equals("adb")) {
+                b.append("adb -s ").append(s);
+            } else {
+                b.append(line);
+            }
+            if (e < n) {
+                if (text.charAt(e) == '\r' && e + 1 < n && text.charAt(e + 1) == '\n') {
+                    b.append("\r\n");
+                    i = e + 2;
+                } else {
+                    b.append(text.charAt(e));
+                    i = e + 1;
+                }
+            } else {
+                i = e;
+            }
+        }
+        return b.toString();
+    }
+
     // ------------------------------------------------------------------ commands and quoting
 
     /** POSIX single-quote quoting; NUL is never allowed. Used by tests to prove injection is defused. */
@@ -3115,7 +3356,15 @@ final class Vrr {
 
     static boolean looksLikeInjection(String s) {
         if (s == null) return true;
-        return s.matches(".*[;&|`$<>\\\"'\\r\\n\\t\\x00].*") || s.contains("$(") || s.contains("..");
+        if (s.contains("$(") || s.contains("..")) return true;
+        // v0.1.8 audit: the old regex ".*[<chars>].*" could not cross line terminators with its .* parts, so a value
+        // with two newlines ("a\nb\nc") escaped the check. Scan every character instead (also linear on huge input).
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c == ';' || c == '&' || c == '|' || c == '`' || c == '$' || c == '<' || c == '>' || c == '"' || c == '\''
+                    || c == '\r' || c == '\n' || c == '\t' || c == '\0') return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ v0.0.7: copy-only status / Doctor scripts

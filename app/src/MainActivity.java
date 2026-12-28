@@ -142,6 +142,10 @@ public class MainActivity extends Activity {
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
+    // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
+    private EditText smoothCmdSerial;
+    private TextView smoothCmdSerialBad;
+    private String smoothAdbSerial = "";
     private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
     private LinearLayout smoothAppList;
     private final Map<String, CheckBox> appChecks = new LinkedHashMap<>();  // interpolation target apps, by package
@@ -465,7 +469,8 @@ public class MainActivity extends Activity {
     private void smooth(LinearLayout in) {
         smoothFilling = true;
         appQuery = "";
-        smoothCmds = new String[]{Vrr.cmdText(), Vrr.powershellText(), Vrr.shellText()};
+        smoothAdbSerial = Vrr.cleanSerial(Link.prefs == null ? "" : Link.prefs.getString("adbSerial", ""));
+        smoothCmds = new String[]{Vrr.withAdbSerial(Vrr.cmdText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.powershellText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.shellText(), smoothAdbSerial)};
         ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
         appListShown = null;  // the views are built again: the check boxes must be too
         appChecks.clear();
@@ -667,6 +672,8 @@ public class MainActivity extends Activity {
         addTerm(f2, "oplusscreenmode");
         // v0.1.5 (self discovery, dsk66625 README): a ColorOS OTA update may tighten the oplusscreenmode permission check.
         Ui.note(this, f2, Lang.s("s_vote_ota_note"), 2);
+        // v0.1.8 (self discovery, dsk66625 README): a global vote may make ColorOS raise peak_refresh_rate by itself.
+        Ui.note(this, f2, Lang.s("s_vote_peak_note"), 2);
         addTerm(f2, "priority_table");
         smoothAutoRevote = Ui.toggle(this, f2, Lang.s("s_auto_revote"), Lang.s("s_auto_revote_about"), Link.prefs.getBoolean("autoRevote", true));
         smoothAutoRevote.setOnCheckedChangeListener((v, on) -> {
@@ -941,8 +948,28 @@ public class MainActivity extends Activity {
         Ui.note(this, f5, Lang.s("s_cmd_about"), 4);
         // v0.1.7 self discovery (dsk66625 README): with several devices on one PC, adb needs -s <serial>.
         Ui.note(this, f5, Lang.s("s_cmd_multi_note"), 4);
+        // v0.1.8: optional serial box — empty keeps plain `adb ...`; a valid serial becomes `adb -s <serial> ...` in
+        // every copied and tailored command; an invalid one shows a clear error and is never applied.
+        final TextView serialLabel = Ui.bold(this, Lang.s("s_cmd_serial_label"), 14, Ui.TEXT);
+        f5.addView(serialLabel); Ui.gap(serialLabel, 6);
+        smoothCmdSerial = Ui.editText(this, Lang.s("s_cmd_serial_hint"), 15, false);
+        smoothCmdSerial.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        smoothCmdSerial.setText(smoothAdbSerial);
+        f5.addView(smoothCmdSerial); Ui.gap(smoothCmdSerial, 4);
+        smoothCmdSerialBad = Ui.note(this, f5, Lang.s("s_cmd_serial_bad"), 2);
+        smoothCmdSerialBad.setTextColor(Ui.WARN);
+        smoothCmdSerialBad.setVisibility(View.GONE);
+        Ui.note(this, f5, Lang.s("s_cmd_serial_about"), 4);
+        smoothCmdSerial.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (smoothFilling) return;
+                applyCmdSerial(s == null ? "" : s.toString());
+            }
+        });
         smoothCmdTab = Ui.choice(this, f5, CMD_TABS, Lang.s("s_cmd_tab_cmd"), Lang.s("s_cmd_tab_ps"), Lang.s("s_cmd_tab_sh"));
-        smoothCmdView = Ui.text(this, smoothCmds[0], 12, Ui.TEXT);
+        smoothCmdView = Ui.text(this, smoothCmds[Math.max(0, Math.min(smoothCmdSel, smoothCmds.length - 1))], 12, Ui.TEXT);
         smoothCmdView.setTypeface(Typeface.MONOSPACE);
         smoothCmdView.setTextIsSelectable(true);
         f5.addView(smoothCmdView); Ui.gap(smoothCmdView, 12);
@@ -955,7 +982,7 @@ public class MainActivity extends Activity {
         smoothCmdCopy.setOnClickListener(v -> copy(Lang.s("s_cmd_copied"), smoothCmds[smoothCmdSel]));
         // v0.0.7: one-tap copy-only scripts in the selected tab's syntax (never executed by the app).
         final Button smoothCmdStatusCopy = Ui.button(this, f5, Lang.s("s_cmd_status_copy"), false);
-        smoothCmdStatusCopy.setOnClickListener(v -> copy(Lang.s("s_cmd_copied"), Vrr.statusCheckText(smoothCmdSel)));
+        smoothCmdStatusCopy.setOnClickListener(v -> copy(Lang.s("s_cmd_copied"), Vrr.withAdbSerial(Vrr.statusCheckText(smoothCmdSel), smoothAdbSerial)));
         final Button smoothCmdFixCopy = Ui.button(this, f5, Lang.s("s_cmd_fix_copy"), false);
         smoothCmdFixCopy.setOnClickListener(v -> {
             final Vrr.Doctor d = ColorOs.doctor;
@@ -963,7 +990,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, Lang.s("s_doc_empty"), Toast.LENGTH_LONG).show();
                 return;
             }
-            copy(Lang.s("s_cmd_copied"), Vrr.doctorFixText(d, smoothCmdSel, ColorOs.appRates(this)));
+            copy(Lang.s("s_cmd_copied"), Vrr.withAdbSerial(Vrr.doctorFixText(d, smoothCmdSel, ColorOs.appRates(this)), smoothAdbSerial));
         });
         Ui.note(this, f5, Lang.s("s_cmd_safe_about"), 4);
 
@@ -1516,8 +1543,9 @@ public class MainActivity extends Activity {
         final Vrr.Doctor d = ColorOs.doctor;
         if (d == null || row < 0 || row >= Vrr.DOC_ROWS) return;
         final Map<String, Integer> presets = ColorOs.appRates(this);
-        final String cmd = Vrr.doctorRowFixText(d, row, smoothCmdSel, presets);
-        final String body = Vrr.docRowDialogText(d, row, ColorOs.timestatsNote, smoothCmdSel, presets);
+        // v0.1.8: the optional serial also applies to the tailored per-row command and dialog text.
+        final String cmd = Vrr.withAdbSerial(Vrr.doctorRowFixText(d, row, smoothCmdSel, presets), smoothAdbSerial);
+        final String body = Vrr.withAdbSerial(Vrr.docRowDialogText(d, row, ColorOs.timestatsNote, smoothCmdSel, presets), smoothAdbSerial);
         final String title = Lang.s("s_doc_r" + (row + 1)) + " · " + Vrr.docStateText(d.state[row]);
         Ui.dialog(this, title, body, Lang.s("s_doc_dialog_copy"), () -> copy(Lang.s("s_doc_dialog_copied"), cmd), Lang.s("s_close"));
     }
@@ -1619,6 +1647,48 @@ public class MainActivity extends Activity {
     private void copy(String toast, String text) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SmoothOS", text));
         Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * v0.1.8: applies the optional device serial box. Empty means plain `adb ...`; a valid allowlisted serial is saved
+     * and inserted after every `adb` of the copied scripts; an invalid value is NOT applied (plain commands stay, a
+     * clear warning is shown, the last saved value is left untouched). A serial is a device identifier, so it stays in
+     * local settings only and is never written into an exported backup.
+     */
+    private void applyCmdSerial(String raw) {
+        final String clean = Vrr.cleanSerial(raw);
+        if (blankSerial(raw)) {
+            smoothAdbSerial = "";
+            if (Link.prefs != null) Link.prefs.edit().remove("adbSerial").apply();
+            if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+        } else if (!clean.isEmpty()) {
+            smoothAdbSerial = clean;
+            if (Link.prefs != null) Link.prefs.edit().putString("adbSerial", clean).apply();
+            if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+        } else {
+            smoothAdbSerial = "";
+            if (smoothCmdSerialBad != null) {
+                Ui.say(smoothCmdSerialBad, Lang.s("s_cmd_serial_bad"));
+                Ui.show(smoothCmdSerialBad, true);
+            }
+        }
+        rebuildCmds();
+    }
+
+    private static boolean blankSerial(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (!(Character.isWhitespace(c) || Character.isSpaceChar(c))) return false;
+        }
+        return true;
+    }
+
+    /** Rebuilds the three command tabs for the current applied serial and shows the selected tab. */
+    private void rebuildCmds() {
+        final String s = smoothAdbSerial == null ? "" : smoothAdbSerial;
+        smoothCmds = new String[]{Vrr.withAdbSerial(Vrr.cmdText(), s), Vrr.withAdbSerial(Vrr.powershellText(), s), Vrr.withAdbSerial(Vrr.shellText(), s)};
+        if (smoothCmdView != null) Ui.say(smoothCmdView, smoothCmds[Math.max(0, Math.min(smoothCmdSel, smoothCmds.length - 1))]);
     }
 
     private void openUrl(String url) {

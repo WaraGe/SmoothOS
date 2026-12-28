@@ -1,5 +1,48 @@
 # 변경 내역
 
+## 0.1.8 (2026-12-28)
+
+`v0.1.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 18). **`확인 · 복구 명령` 접이식의 선택형 기기 시리얼(-s) 입력칸(엄격 allowlist, 복사·맞춤 ADB 명령 자동 반영, 잘못된 값은 오류만 표시)**, **`Vrr.mask` 사업자등록번호 선형 스캔·필요 조건 가드 최적화(적대 입력 약 55ms → 약 6~15ms, 이전 구현과 41,771건 0차이)**, **자체 발굴 1건(dsk66625 README의 ColorOS 17 `overridePeakRefreshRateIfNeed` — 전역 투표 중 `peak_refresh_rate` 자동 상승 안내)**, **보안·파서·스레드·UI/UX 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 새 기능
+
+- **기기 시리얼(-s) 선택 입력칸 (v0.1.8):**
+  - 120Hz 페이지의 접이식 **확인 · 복구 명령 (CMD / PowerShell / Shell)** 영역 상단(다중 기기 안내 아래, 탭 위)에 선택형 **기기 시리얼 (-s)** 입력칸을 추가했습니다. 비워 두면 기존과 똑같이 `adb ...` 명령입니다.
+  - 입력하면 엄격한 allowlist `^[A-Za-z0-9._:-]{1,64}$`로 검증하고(공백·따옴표·`;`·`&`·`|`·`$`·백틱·줄바꿈·슬래시·NUL 등 전부 거부), 통과한 경우에만 복사용 명령 3탭·**현재 상태 확인 4줄**·**Doctor 조치 필요 항목**·**Doctor 행별 명령/행 다이얼로그**의 모든 `adb` 뒤에 `-s <시리얼>`을 자동으로 붙입니다. 순수 함수는 `Vrr.validSerial` / `Vrr.cleanSerial`(주변 공백·줄바꿈만 정리, 내부 공백·기호 거부) / `Vrr.withAdbSerial`(줄 단위, 명령 줄의 `adb `만 바꾸고 주석·줄바꿈 형식은 그대로, 이미 `-s`가 있으면 멱등)이며, `adb`가 아닌 줄이나 주석(`=== ... adb shell only ...`)은 건드리지 않습니다.
+  - 잘못된 값이 들어오면 거짓 명령을 만들지 않고 **명확한 오류 안내**를 보여 주며 시리얼을 적용하지 않습니다(명령은 시리얼 없는 기본형 유지, 마지막으로 저장된 유효 값도 덮어쓰지 않음). 유효한 시리얼은 기기 로컬 설정(`adbSerial`)에만 저장하고 **백업 JSON에는 넣지 않습니다**(기기 식별자 보호).
+  - 6개 언어 키 4종(`s_cmd_serial_label`, `s_cmd_serial_hint`, `s_cmd_serial_about`, `s_cmd_serial_bad`)을 추가하고, 다중 기기 안내(`s_cmd_multi_note`)를 시리얼 칸을 가리키도록 다듬었습니다.
+- **`Vrr.mask` 사업자등록번호(`biz number long`) 최적화 (v0.1.8):**
+  - v0.1.7 측정에서 남은 최대 시간(약 52~56ms)은 `Vrr.mask`의 사업자등록번호 규칙 `(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)`과 그 주변의 반복 스캔들이었습니다. 규칙을 정규식에서 **선형 문자 스캔** `Vrr.maskBizNumbers`로 바꾸고, 문자 존재 표(`MaskScan` — 128자 필요 조건만 검사해 좁은 알파벳의 적대 입력에서 리터럴 스캔을 건너뜀)와 필요 조건 가드(최대 숫자 연속 길이 4/5/6/15, 최대 16진수 연속 길이 12/24, 전화 4-4-4-4 모양, MAC 대시 5개 모양, `0` 존재)를 추가했습니다.
+  - **출력 동등성:** 이전 구현(새 토큰 패턴만 반영)과 **41,771건(고정 패턴·무작위·유니코드·서로게이트·구조적 반복) 비교에서 0건 차이**, `maskBizNumbers`는 별도로 이전 정규식과 4,000건 무작위 비교 0차이입니다.
+  - **성능(PC JVM):** 적대 입력 `mask biz number long`(180KB)이 **약 55ms → 약 6~15ms**(워밍 후)로 줄었고, ReDoS 113종 전체는 약 0.9~1.0초, 최대는 `sortApps huge` 약 40~80ms입니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 전역 투표와 `peak_refresh_rate` 자동 상승 (v0.1.8):**
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README의 ColorOS 17 분석은 전역 투표(`requestRefreshRate`, `PRIORITY_MEMC` 70)가 켜져 있으면 `OplusRefreshRatePolicyImpl.overridePeakRefreshRateIfNeed()`가 시스템 `peak_refresh_rate`를 투표한 주사율로 자동으로 올릴 수 있고, `min_refresh_rate`는 손으로 고정할 필요가 없다고 설명합니다.
+  - 반영: **주사율 방어** 접기의 투표 안내에 `s_vote_peak_note`(6개 언어)를 추가했습니다 — 설정값이 바뀌어 보여도 놀라지 말고 실제 활성 모드로 확인하라는 안내와 출처. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **`Vrr.looksLikeInjection` 다중 줄바꿈 우회 (버그):** 기존 정규식 `.*[;&|`$<>"'\\r\\n\\t\\x00].*`는 `.`이 줄 종결자를 넘지 못해 **줄바꿈이 2개 이상인 값**(`"a\\nb\\nc"`)을 주입 아님으로 통과시켰습니다. 문자열 전체를 문자 단위로 검사하는 선형 루프로 바꿔 줄바꿈이 몇 개든, 탭·NUL·`;`·`&`·`|`·백틱·`$`·`<`·`>`·따옴표·`$(`·`..`를 모두 잡습니다(200KB 입력에서도 선형). `VrrTest`에 다중 줄바꿈·CRLF·탭·NUL 회귀 테스트를 추가했습니다.
+- **`Vrr.clip` / `Vrr.clipCodePoints` 외톨이 로우 서로게이트 (버그):** v0.1.7에서 하이 서로게이트를 고쳤지만, 잘림 위치가 짝 없는 **로우 서로게이트** 뒤에 떨어지면 결과 끝에 그 절반이 남았습니다. 두 함수 모두 끝의 서로게이트를 거슬러 올라가며 짝이 없는 반쪽은 버리고 온전한 쌍은 유지하도록 고쳤습니다(`clip("a\\uDC00b",2)`→`a…`, `clip("ab\\uDC00c",3)`→`ab…`, `clipCodePoints("a\\uDC00b",2)`→`a`; 정상 쌍·기존 테스트 유지). `VrrTest`에 회귀 테스트를 추가했습니다.
+- **`Broker` 스레드 시작 실패 가드 (버그/안정성):** 메인 스레드·바인더 호출에서 스레드를 시작하다 거부되면(OOM 등) 프로세스/상태가 고착되던 경로를 막았습니다 — `ask()`의 10초 감시 스레드(실패 시 자식 강제 종료 후 `""` 반환, asks 단일 스레드가 영영 막히지 않게), `start()`의 리더 스레드(실패 시 슬롯 정리·자식 강제 종료·예외로 `update()`가 보고), `shell()`의 출력 리더(실패 시 자식 종료·`exit -3`/`err thread`), `kill()`의 close 스레드(실패해도 예약된 destroy가 실행), `REVOKE`의 정리 스레드(실패해도 바인더 호출이 깨지지 않음).
+- **`ColorOs.clearPresets(Context)` null 가드 (NPE):** `clearPresets(null)`이 `prefs(c)`에서 NPE가 나던 것을 다른 함수(`clearPresets(c, packages)`·`clearEvents`·`clearHistory`)와 같은 null 가드로 고쳤습니다.
+- **`Vrr.mask` 누락 패턴 보강:** GitLab 파이프라인 트리거/트리거 토큰 `glptt-`·OAuth 앱 시크릿 `glsoat-`(기존 GitLab 토큰 그룹에 추가), PlanetScale 토큰 `pscale_tkn_`/`pscale_oauth_`/`pscale_pw_`, Brevo(Sendinblue) API 키 `xkeysib-`를 추가했습니다. 모두 접두 문자열 가드가 있어 선형이며 `VrrTest` 적대 입력 109→113종·적대 토큰 회귀 테스트를 추가했습니다.
+- **전수 재점검 요약:** `Vrr.java`(JSON 파서 엄격성: 리터럴 뒤 쓰레기·쉼표 누락·`\\uXXXX` 이스케이프 중복 키·비유한 숫자·단독 서로게이트 거부 회귀 유지), `ColorOs.java`(잠금·NPE·이벤트/이력 게시 순서), `Update.java`(리다이렉트 allowlist·sha256 실패 시 설치 거부·busy 고착 방지), `MainActivity.java`(스레드 시작 가드·설정 백업/복원·Doctor/앱 목록 필터), `Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`(타일 연타 compareAndSet·스레드 가드)에서 이번 버전에 새로 고칠 결함은 위 항목 외에 발견되지 않았습니다. **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), 권한 9개 그대로(신규 없음), 6개 언어, `.github/workflows` 추가 없음. 새 시리얼 입력칸·오류 안내·투표 안내는 `Ui.editText`/`Ui.note`의 기존 360dp·태블릿 가로 줄바꿈 패턴을 따릅니다.
+- **버전:** `Vrr.VERSION_CODE = 18`, `Update.VERSION = 0.1.8`, `AndroidManifest.xml` versionCode 18 / versionName 0.1.8, `tools/test.sh` 기대값 18, README 6종·CHANGELOG·docs·`s_whats_new_*`·`s_credit_text` 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.1.8 agrees in manifest, READMEs, CHANGELOG and Update.java`, 442개 다국어 문장 쌍, frame probe 등 모두 OK.
+- `VrrTest` **13,248검사** 통과 — 신규 `v018()`: 새 6개 언어 키 5종·형식·출처, 시리얼 `cleanSerial`/`validSerial` 경계(공백 정리·64/65자·주입 문자 거부), `withAdbSerial`(CMD/PowerShell/Shell·상태 확인·Doctor 조치/행별, 주석·CRLF/LF 보존·멱등·비명령 줄 유지), `maskBizNumbers` 경계 13종+정규식 대비 무작위 4,000건, `Vrr.mask` 적대 사업자번호 입력 마스킹, 새 마스킹 패턴 6종(런타임 조합)·일반 문자열 유지, `looksLikeInjection` 다중 줄바꿈·탭·NUL, `clip`/`clipCodePoints` 외톨이 로우 서로게이트. ReDoS 적대 입력 **113종**: 최대 약 40~80ms(`sortApps huge`), 전체 약 0.9~1.0초, `mask biz number long` 워밍 약 6~15ms(첫 호출 제외).
+- `Vrr.mask` 출력 동등성: 이전 구현과 **41,771건 비교 0건 차이**(임시 하네스, 저장소 밖 `/workspace/tmp/v018`).
+- 새 테스트의 토큰은 모두 런타임 조합(`cat(...)`)이며 가짜 토큰 리터럴은 없습니다.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 시리얼 입력칸·오류 안내문·`-s <시리얼>`이 붙은 명령의 360dp·태블릿 가로 줄바꿈과 TalkBack, 실제 PC에서 여러 기기 중 대상 선택과 복사 실행은 기기/PC 확인 전입니다.
+- 시리얼 allowlist·`withAdbSerial`·`maskBizNumbers` 동등성 41,771건과 약 6~15ms 계측은 PC JVM 결과이며, 기기 ART에서의 체감 속도는 별도로 측정하지 않았습니다.
+- 새 `Vrr.mask` 패턴(`glptt-`/`glsoat-`, PlanetScale, Brevo `xkeysib-`)과 `overridePeakRefreshRateIfNeed` 안내는 합성 입력·해외 문서 관찰 기반이며 실제 기기 진단 문자열·OPD2515에서 확인하지 않았습니다.
+- `Broker`·`ColorOs`의 null/스레드 시작 가드는 코드·JVM 컴파일 기준이며, 실기기에서 스레드 거부(OOM)를 강제로 재현하지는 않았습니다.
+
 ## 0.1.7 (2026-12-28)
 
 `v0.1.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 17). **최근 상태 전환 이벤트 `[이벤트 비우기 (N건)]` 버튼·개수 표시 불투명 확인 창**, **`News.read` 정규식 없는 선형 파싱 최적화(2만 줄 적대 입력 약 80ms → 수 ms, 출력 동등 35,438건 0차이)**, **자체 발굴 1건(dsk66625 README의 다중 기기 연결 시 `adb -s <시리얼>` 주의)**, **`Vrr.mask` 누락 패턴·`clipCodePoints` 서로게이트·이벤트 기준선 잠금·`MainActivity` 스레드 시작 가드 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
@@ -13,7 +56,8 @@
 - **`News.read` 선형 파싱 최적화 (v0.1.7):**
   - v0.1.6 `VrrTest` ReDoS에서 최대 시간이 `Vrr.mask`(~30ms)가 아니라 `News`(74~80ms, 2만 줄 목록)에 남아 있었습니다. 원인은 줄마다 `String.matches`로 정규식 2개를 **컴파일**하던 것과 200KB 한 줄에서 `[a-z]+`가 되짚던 것이었습니다(단독 계측: 2만 줄 목록 약 77~188ms, 긴 줄 약 10ms).
   - `News.read`에서 정규식을 완전히 제거하고 같은 문법을 문자 검사 한 번으로 처리합니다: `app [a-z]+ <버전>`(버전은 1~4자리 숫자 + `.` 1~4자리 1~3회), `engine [a-z]+ <1~6자리> <1~6자리> (final|trial) <나머지>`(구분 공백 필수, `|` 첫 위치 분리, Java `.*`의 줄 종결자 CR·NEL·LS·PS 거부 규칙까지 동일). `News.tagVersion`도 같은 `isVersion()`을 씁니다.
-  - 검증: 이전 구현(`OldNews`)과 **35,438건(구조적·무작위·경계·헤더·``/` ` 포함) 비교에서 출력 차이 0건**, 기존 `NewsTest`·`VrrTest` 전체 통과. PC JVM 계측에서 2만 줄 적대 입력이 약 **2.4ms(engine)/0.5ms(app)** 로 줄었고, 200KB 한 줄 `app`/`engine`도 수 µs~수십 µs입니다. 저장소에는 이전 구현을 포함하지 않았습니다(비교 하네스는 `/workspace/tmp/v017`, 저장소 밖).
+  - 검증: 이전 구현(`OldNews`)과 **35,438건(구조적·무작위·경계·헤더·`
+`/` ` 포함) 비교에서 출력 차이 0건**, 기존 `NewsTest`·`VrrTest` 전체 통과. PC JVM 계측에서 2만 줄 적대 입력이 약 **2.4ms(engine)/0.5ms(app)** 로 줄었고, 200KB 한 줄 `app`/`engine`도 수 µs~수십 µs입니다. 저장소에는 이전 구현을 포함하지 않았습니다(비교 하네스는 `/workspace/tmp/v017`, 저장소 밖).
 - **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 다중 기기 연결 시 `adb -s <시리얼>` 주의 (v0.1.7):**
   - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README가 “多台设备同时在线时请用 `-Serial` 明确选择目标”(여러 기기가 동시에 연결돼 있으면 `-Serial`/대상 지정으로 기기를 명확히 고르라)고 안내합니다. SmoothOS의 확인·복구 명령은 PC의 `adb`로 실행하므로, 여러 기기가 연결된 PC에서는 대상 선택 없이 실패할 수 있습니다.
   - 반영: 접이식 **확인 · 복구 명령 (CMD / PowerShell / Shell)** 카드 상단에 `s_cmd_multi_note`(6개 언어)를 추가했습니다 — “명령의 `adb` 뒤에 `-s <시리얼>`을 붙이세요. 시리얼은 `adb devices`로 확인합니다.” 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.

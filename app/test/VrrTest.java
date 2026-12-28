@@ -406,14 +406,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 17"), "export writes versionCode 17: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 18"), "export writes versionCode 18: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 17,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 17", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 18,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 18", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 17", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 18", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 17", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 18", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1640,8 +1640,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 17);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 17"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 18);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 18"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1654,7 +1654,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1976,8 +1976,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 17);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 17"), "versionCode 17 in export");
+        is(Vrr.VERSION_CODE, 18);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 18"), "versionCode 18 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1988,7 +1988,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title names the current version in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2199,12 +2199,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title is the current version");
-        yes(Lang.s("s_credit_text").contains("v0.1.7"), "credit text names the current version");
+        yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title is the current version");
+        yes(Lang.s("s_credit_text").contains("v0.1.8"), "credit text names the current version");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.7"), "credit text names the current version in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.8"), "credit text names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title names the current version in " + code);
         }
         Lang.set("system");
 
@@ -3036,9 +3036,9 @@ public class VrrTest {
             yes(cav.contains("dsk66625") && cav.contains("OPD2515"), "priority table caveat names source and unverified device in " + code);
             yes(Lang.s("s_vote_ota_note").contains("OTA") && Lang.s("s_vote_ota_note").contains("dsk66625"),
                     "OTA note names OTA and source in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new names v0.1.5 in " + code);
-            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
-                    "credit text names v0.1.7 and keeps history in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new names v0.1.5 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.8") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
+                    "credit text names v0.1.8 and keeps history in " + code);
         }
         Lang.set("ko");
 
@@ -3195,9 +3195,9 @@ public class VrrTest {
             yes(Lang.f("s_ev_thermal_resume", "37.8°C").contains("37.8°C"), "thermal resume format in " + code);
             yes(Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("60.00 Hz")
                     && Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("120.00 Hz"), "active change format in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new names v0.1.6 in " + code);
-            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
-                    "credit text names v0.1.7 and keeps v0.1.6/v0.1.5 history in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new names v0.1.6 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.8") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
+                    "credit text names v0.1.8 and keeps v0.1.7/v0.1.6/v0.1.5 history in " + code);
             yes(Lang.s("s_reboot_wait_note").length() > 20, "reboot wait note in " + code);
         }
         Lang.set("ko");
@@ -3414,9 +3414,9 @@ public class VrrTest {
             yes(Lang.f("s_event_clear_ok", 7).contains("7"), "clear result count format in " + code);
             yes(Lang.s("s_cmd_multi_note").contains("-s ") && Lang.s("s_cmd_multi_note").contains("adb"),
                     "multi-device note names adb and -s in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.7"), "what's new title names v0.1.7 in " + code);
-            yes(Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6"),
-                    "credit text names v0.1.7 and keeps v0.1.6 history in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title names v0.1.8 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.8") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6"),
+                    "credit text names v0.1.8 and keeps v0.1.7/v0.1.6 history in " + code);
         }
         Lang.set("en");
         is(Lang.s("s_event_clear_btn"), "Clear");
@@ -3479,6 +3479,192 @@ public class VrrTest {
         yes(Vrr.parse("{\"a\":1,\"" + u("0061") + "b\":2}") != null, "distinct escaped key still parses");
     }
 
+    private static void v018() {
+        // --- v0.1.8: six-language strings for the optional serial box, the peak note and the new What's New
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_cmd_serial_label", "s_cmd_serial_hint", "s_cmd_serial_about", "s_cmd_serial_bad",
+                    "s_vote_peak_note"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.8 key " + key + " in " + code);
+            }
+            final String mn = Lang.s("s_cmd_multi_note");
+            yes(mn.contains("-s ") && mn.contains("adb"), "v0.1.8 multi note still names adb and -s in " + code);
+            yes(Lang.s("s_cmd_serial_about").contains("adb") && Lang.s("s_cmd_serial_about").contains("-s "),
+                    "serial about names adb and -s in " + code);
+            yes(Lang.s("s_vote_peak_note").contains("dsk66625") && Lang.s("s_vote_peak_note").contains("overridePeakRefreshRateIfNeed"),
+                    "peak note names source and the ColorOS hook in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.8"), "what's new title names v0.1.8 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.8") && Lang.s("s_credit_text").contains("v0.1.7"),
+                    "credit text names v0.1.8 and keeps v0.1.7 history in " + code);
+        }
+        Lang.set("ko");
+
+        // --- v0.1.8: optional device serial (-s <serial>) — strict allowlist and cleanSerial trimming
+        no(Vrr.validSerial(null), "null serial invalid");
+        no(Vrr.validSerial(""), "empty serial invalid");
+        is(Vrr.cleanSerial(null), "");
+        is(Vrr.cleanSerial(""), "");
+        is(Vrr.cleanSerial("   \n\t "), "");
+        is(Vrr.cleanSerial(" R58M12ABCDE\n"), "R58M12ABCDE");
+        is(Vrr.cleanSerial("\u00A0R58M12ABCDE\u3000"), "R58M12ABCDE");
+        is(Vrr.cleanSerial("192.168.1.5:5555"), "192.168.1.5:5555");
+        is(Vrr.cleanSerial("ABC_def-1.2:3"), "ABC_def-1.2:3");
+        final String s64 = "A".repeat(64);
+        is(Vrr.cleanSerial(s64), s64);
+        is(Vrr.cleanSerial(s64 + "A"), "");
+        yes(Vrr.validSerial(s64), "64 chars accepted");
+        no(Vrr.validSerial(s64 + "A"), "65 chars rejected");
+        for (String bad : new String[]{"abc def", "abc;rm -rf /", "abc&&id", "abc|id", "abc$(id)", "abc`id`", "abc\"def",
+                "abc'def", "abc\ndef", "abc\rdef", "abc\tdef", "abc$def", "abc/def", "abc\\def", "abc@def", "abc=def",
+                "abc\u0000def", "한글시리얼", "abc\u2028def", "abc%20def", "abc,def", "abc+def", "abc*def", "abc?def"}) {
+            yes(Vrr.cleanSerial(bad).isEmpty(), "rejected serial: " + bad);
+            no(Vrr.validSerial(bad), "validSerial rejects: " + bad);
+        }
+        // validSerial is exactly the documented pattern
+        for (String ok : new String[]{"abc", "A1._:-", "0000", "a-b_c.d:e", "Z9"}) {
+            yes(Vrr.validSerial(ok), "valid serial " + ok);
+            yes(ok.matches(Vrr.SERIAL_PATTERN), "allowlist regex agrees: " + ok);
+        }
+
+        // --- v0.1.8: withAdbSerial — empty/invalid leave text unchanged; valid inserts -s <serial> on adb lines only
+        final String serial = "R58M12:ABCDE";
+        final String baseCmd = Vrr.cmdText(), basePs = Vrr.powershellText(), baseSh = Vrr.shellText();
+        is(Vrr.withAdbSerial(baseCmd, ""), baseCmd);
+        is(Vrr.withAdbSerial(baseCmd, null), baseCmd);
+        is(Vrr.withAdbSerial(baseCmd, "bad serial; reboot"), baseCmd);
+        is(Vrr.withAdbSerial(baseCmd, "x\nadb shell evil"), baseCmd);
+        no(Vrr.withAdbSerial(baseCmd, "R58;reboot").contains("-s "), "invalid serial never emitted");
+        is(Vrr.withAdbSerial(null, serial), "");
+        is(Vrr.withAdbSerial("", serial), "");
+
+        final String cmdS = Vrr.withAdbSerial(baseCmd, serial);
+        yes(cmdS.contains("\r\n"), "CMD line endings preserved");
+        final String[] cmdLines = cmdS.split("\r\n", -1);
+        int cmdAdb = 0;
+        for (String line : cmdLines) {
+            if (line.startsWith("::")) {
+                no(line.contains("adb -s "), "CMD comment untouched: " + line);
+            } else if (line.startsWith("adb ")) {
+                yes(line.startsWith("adb -s " + serial + " "), "CMD adb line carries serial: " + line);
+                ++cmdAdb;
+            }
+        }
+        yes(cmdAdb >= 15, "CMD script has its adb lines: " + cmdAdb);
+        // the section header literally contains "adb shell only" — it is a comment and must not be rewritten
+        yes(cmdS.contains("(adb shell only, no su)") && !cmdS.contains("-s " + serial + " shell only"), "section header untouched");
+        is(Vrr.withAdbSerial(cmdS, serial), cmdS);  // idempotent: a line that already has -s is left as is
+        is(Vrr.withAdbSerial("a\r\nadb shell x\r\nb", "S1"), "a\r\nadb -s S1 shell x\r\nb");
+        is(Vrr.withAdbSerial("a\nadb shell x\nb", "S1"), "a\nadb -s S1 shell x\nb");
+        is(Vrr.withAdbSerial("adb shell x\r\n", "S1"), "adb -s S1 shell x\r\n");
+        is(Vrr.withAdbSerial("adb", "S1"), "adb -s S1");
+        is(Vrr.withAdbSerial("  adb shell x", "S1"), "  adb shell x");  // not a command line at column 0
+        is(Vrr.withAdbSerial("# adb shell x", "S1"), "# adb shell x");
+        is(Vrr.withAdbSerial("adb shell x", " S1\n"), "adb -s S1 shell x");  // cleanSerial trims the pasted newline
+
+        final String psS = Vrr.withAdbSerial(basePs, serial);
+        no(psS.contains("\r"), "PS uses LF");
+        for (String line : psS.split("\n", -1))
+            if (line.startsWith("adb ")) yes(line.startsWith("adb -s " + serial + " "), "PS adb line carries serial: " + line);
+        final String shS = Vrr.withAdbSerial(baseSh, serial);
+        for (String line : shS.split("\n", -1))
+            if (line.startsWith("adb ")) yes(line.startsWith("adb -s " + serial + " "), "SH adb line carries serial: " + line);
+
+        for (int style = 0; style < Vrr.SCRIPT_STYLES; ++style) {
+            final String status = Vrr.withAdbSerial(Vrr.statusCheckText(style), serial);
+            for (String line : status.split("\n", -1))
+                yes(line.startsWith("adb -s " + serial + " "), "status check line carries serial: " + line);
+            final java.util.TreeMap<String, Integer> presets = new java.util.TreeMap<>();
+            presets.put("com.example.game", Vrr.RATE_120);
+            final Vrr.Doctor warn = warnDoctor();
+            final String fix = Vrr.withAdbSerial(Vrr.doctorFixText(warn, style, presets), serial);
+            no(fix.contains("\nadb shell ") || fix.contains("\radb shell "), "fix sheet has no bare adb command");
+            for (String line : fix.split("\r?\n", -1))
+                if (line.startsWith("adb ")) yes(line.startsWith("adb -s " + serial + " "), "fix line carries serial: " + line);
+            for (int row = 0; row < Vrr.DOC_ROWS; ++row) {
+                final String rowFix = Vrr.withAdbSerial(Vrr.doctorRowFixText(warn, row, style, presets), serial);
+                for (String line : rowFix.split("\r?\n", -1))
+                    if (line.startsWith("adb ")) yes(line.startsWith("adb -s " + serial + " "), "row " + row + " line carries serial: " + line);
+            }
+        }
+
+        // --- v0.1.8: maskBizNumbers — linear implementation of (?<!\d)\d{3}-\d{2}-\d{5}(?!\d) -> [number]
+        is(Vrr.maskBizNumbers(null), "");
+        is(Vrr.maskBizNumbers(""), "");
+        is(Vrr.maskBizNumbers("123-45-67890"), "[number]");
+        is(Vrr.maskBizNumbers("012-34-56789"), "[number]");
+        is(Vrr.maskBizNumbers("1234-56-78901"), "1234-56-78901");          // lookbehind: start is inside a digit run
+        is(Vrr.maskBizNumbers("123-45-678900"), "123-45-678900");          // lookahead: more than five digits
+        is(Vrr.maskBizNumbers("x123-45-67890y"), "x[number]y");
+        is(Vrr.maskBizNumbers("123-45-67890-123-45-67890"), "[number]-[number]");
+        is(Vrr.maskBizNumbers("123-45-123-45-67890"), "123-45-[number]");
+        is(Vrr.maskBizNumbers("123-45-67890 123-45-67890"), "[number] [number]");
+        is(Vrr.maskBizNumbers("١٢٣-٤٥-٦٧٨٩٠"), "١٢٣-٤٥-٦٧٨٩٠");             // ASCII digits only
+        is(Vrr.maskBizNumbers("123-45-6789"), "123-45-6789");
+        is(Vrr.maskBizNumbers("123-45-" + "6".repeat(40)), "123-45-" + "6".repeat(40));
+        // randomized equivalence with the old regex over 4,000 strings of digits/dashes/letters
+        final java.util.regex.Pattern bizRe = java.util.regex.Pattern.compile("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)");
+        final java.util.Random rnd = new java.util.Random(1808L);
+        final String alphabet = "0123456789--xaA";
+        for (int k = 0; k < 4000; ++k) {
+            final int len = rnd.nextInt(70);
+            final StringBuilder b = new StringBuilder(len);
+            for (int q = 0; q < len; ++q) b.append(alphabet.charAt(rnd.nextInt(alphabet.length())));
+            final String in = b.toString();
+            is(Vrr.maskBizNumbers(in), bizRe.matcher(in).replaceAll("[number]"));
+        }
+        // the same path through Vrr.mask (a 180 KB hostile run must stay fast and still mask the tail)
+        final String hostileBiz = "123-45-".repeat(30000) + "67890";
+        String maskedBiz = Vrr.mask(hostileBiz);  // warm-up
+        long bizMs = Long.MAX_VALUE;
+        for (int k = 0; k < 3; ++k) {
+            final long t0 = System.nanoTime();
+            maskedBiz = Vrr.mask(hostileBiz);
+            bizMs = Math.min(bizMs, (System.nanoTime() - t0) / 1_000_000L);
+        }
+        yes(maskedBiz.endsWith("[number]") && maskedBiz.length() == hostileBiz.length() - 4, "biz hostile tail masked");
+        yes(bizMs < 150, "mask biz number long is fast: " + bizMs + " ms");
+        System.out.println("mask biz number long (warm): " + bizMs + " ms");
+
+        // --- v0.1.8 audit: more masked token prefixes (assembled at runtime, no literals in the source)
+        final String glptt = cat("glptt-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String glsoat = cat("glsoat-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String psc1 = cat("pscale_tkn_", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String psc2 = cat("pscale_pw_", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String psc3 = cat("pscale_oauth_", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String xkey = cat("xkeysib-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+        final String allnew = Vrr.mask("a " + glptt + " b " + glsoat + " c " + psc1 + " d " + psc2 + " e " + psc3 + " f " + xkey + " end");
+        no(allnew.contains(glptt) || allnew.contains(glsoat) || allnew.contains(psc1) || allnew.contains(psc2)
+                || allnew.contains(psc3) || allnew.contains(xkey), "v0.1.8 tokens masked: " + allnew);
+        is(allnew, "a [token] b [token] c [token] d [token] e [token] f [token] end");
+        final String keep18 = "glptt-like pscale_tkn short xkeysib plain glsoat ok";
+        is(Vrr.mask(keep18), keep18);
+
+        // --- v0.1.8 audit: looksLikeInjection used to let values with two or more newlines through its .* regex
+        yes(Vrr.looksLikeInjection("a\nb\nc"), "two newlines are flagged");
+        yes(Vrr.looksLikeInjection("a\r\nb\r\nc"), "CRLF lines are flagged");
+        yes(Vrr.looksLikeInjection("line1\nline2"), "one newline is flagged");
+        yes(Vrr.looksLikeInjection("a\tb"), "tab is flagged");
+        yes(Vrr.looksLikeInjection("a\u0000b"), "NUL is flagged");
+        yes(Vrr.looksLikeInjection("x;y"), "semicolon is flagged");
+        yes(Vrr.looksLikeInjection("$(id)"), "substitution is flagged");
+        no(Vrr.looksLikeInjection("plain text 120Hz"), "plain text stays clean");
+        no(Vrr.looksLikeInjection(""), "empty stays clean");
+        yes(Vrr.looksLikeInjection(null), "null is flagged");
+
+        // --- v0.1.8 audit: clip / clipCodePoints never end on an unpaired half (high OR low surrogate)
+        is(Vrr.clip("a\uDC00b", 2), "a\u2026");
+        is(Vrr.clip("a\uDC00\uDC00b", 3), "a\u2026");
+        is(Vrr.clip("ab\uDC00c", 3), "ab\u2026");
+        is(Vrr.clip("a\uD83D\uDE00b", 3), "a\uD83D\uDE00\u2026");
+        is(Vrr.clip("a\uD83D\uDE00b", 4), "a\uD83D\uDE00b");
+        no(Vrr.clip("a\uDC00\uDC00b", 3).contains("\uDC00"), "clip never keeps a lone low surrogate");
+        is(Vrr.clipCodePoints("a\uDC00b", 2), "a");
+        is(Vrr.clipCodePoints("a\uDC00\uDC00b", 3), "a");
+        is(Vrr.clipCodePoints("a\uD83D\uDE00b", 2), "a\uD83D\uDE00");
+        no(Vrr.clipCodePoints("a\uDC00b", 2).contains("\uDC00"), "clipCodePoints never keeps a lone low surrogate");
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -3501,7 +3687,8 @@ public class VrrTest {
                 "parseDumpsysBatteryTemp long", "parseDumpsysBatteryTemp lines", "parseDumpsysBatteryTemp spaces", "parseActiveMode fallback valid",
                 "mask keyword value long", "mask keyword colon long", "mask secret run equals", "mask json key long guarded",
                 "exportEvents huge", "parseEvents big", "parseEvents junk", "sortApps huge", "eventDetail long", "eventsText huge",
-                "mask sq0atp long", "mask sntrys long", "mask gldt long", "mask pat long", "mask teams long"};
+                "mask sq0atp long", "mask sntrys long", "mask gldt long", "mask pat long", "mask teams long",
+                "mask glptt long", "mask glsoat long", "mask pscale long", "mask xkeysib long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -3660,7 +3847,11 @@ public class VrrTest {
                 () -> Vrr.mask("sntrys_" + a200),
                 () -> Vrr.mask("gldt-" + a200),
                 () -> Vrr.mask("pat" + "a".repeat(14) + "." + a200),
-                () -> Vrr.mask("https://x.webhook.office.com/webhookb2/" + a200)};
+                () -> Vrr.mask("https://x.webhook.office.com/webhookb2/" + a200),
+                () -> Vrr.mask("glptt-" + a200),
+                () -> Vrr.mask("glsoat-" + a200),
+                () -> Vrr.mask("pscale_tkn_" + a200),
+                () -> Vrr.mask("xkeysib-" + a200)};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -3713,6 +3904,7 @@ public class VrrTest {
         v015();
         v016();
         v017();
+        v018();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

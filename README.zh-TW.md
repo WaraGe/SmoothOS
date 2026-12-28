@@ -7,8 +7,8 @@
 **SmoothOS** 是在 Android 螢幕兩張畫面之間插入新畫面的應用程式。它以開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（引擎 2）** 為基礎修改，針對 OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）**：ColorOS 17 的 **TouchIdle (OTI)** 政策會在最後一次觸控 2.5~3.5 秒後讓面板維持 120Hz、但繪製 (SW) 掉到 60Hz；SmoothOS 以**免 root（原廠）與臨時 root（su）兩種模式**盡量解決。
 
 - 應用程式：**SmoothOS** · 套件：**`dev.warage.smoothos`** · 儲存庫：[WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 目前版本 **0.1.7**（versionCode 17），內建引擎 **2**。
-- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.7.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
+- 目前版本 **0.1.8**（versionCode 18），內建引擎 **2**。
+- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.8.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **尚未在實機驗證。** OPD2515 原廠與臨時 root 都還沒有實機測試，只通過程式碼與 JVM 單元測試。TouchIdle 解鎖、120Hz 投票、刷新率設定、自動重投與遊戲助手繞道都必須在裝置上確認。應用程式內也會顯示同樣的限制。
@@ -89,6 +89,9 @@
 - **清空事件按鈕（v0.1.7）：** 120Hz 頁面摺疊的**診斷與日誌**卡片中，只有存在 1 筆以上最近狀態轉換事件時才顯示 **`[清空事件（N 筆）]`** 按鈕。點按後開啟純 `#FFFFFF`/`#000000` 不透明確認方塊並顯示實際要刪除的數量；確認後呼叫 `ColorOs.clearEvents()`，**僅刪除 `eventTimeline`**（檢查紀錄、應用預設、設定、120Hz 投票與註冊保持不變）。
 - **`News.read` 線性解析最佳化（v0.1.7）：** 清單解析器不再逐行編譯正規表示式，改用純字元檢查同一語法（`app`/`engine` 行、版本與 1-6 位數字、`final|trial`、`|` 分隔，連 Java 正規表示式對行尾文字的終止符規則也保持一致）。2 萬行惡意輸入的最壞時間從約 80ms 降到數 ms，與舊實作比較 35,438 個案例輸出差異為 0。
 - **自主發掘（v0.1.7，`web_search` 1 次——僅參考原理，未複製程式碼）＋ v0.1.7 稽核：** 將 [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README 中「PC 連接多台裝置時應用 `-Serial` 指定目標」的提醒，以 `-s <序號>` 加入**檢查與還原命令**摺疊區（`s_cmd_multi_note`，六種語言）。稽核：`Vrr.mask` 新增 Square `sq0atp-`/`sq0csp-`、Sentry `sntrys_`/`sntryu_`、GitLab 部署權杖 `gldt-`、Airtable PAT、Microsoft Teams Webhook URL；修正 `Vrr.clipCodePoints` 在截斷處留下孤立高代理項的問題；事件時間軸基準讀寫統一在同一 `EV_LOCK` 下（`observeEvents`/`noteActiveEvent`）；`MainActivity` 背景執行緒啟動失敗時（更新、連線、引擎、解除、回報、診斷複製、啟動診斷）不再當機或讓按鈕／狀態卡住。嚴格 JSON 解析器新增異常常值後綴與轉義重複鍵的回歸測試。**權限保持 9 個，不新增 `.github/workflows`。**
+- **可選裝置序號 (-s) 輸入框（v0.1.8）：** 在 120Hz 頁面摺疊的**檢查與還原命令（CMD / PowerShell / Shell）**區域新增可選**裝置序號 (-s)** 輸入框。留空時與以前一樣使用 `adb ...`；填寫後依嚴格 allowlist（`^[A-Za-z0-9._:-]{1,64}$` — 拒絕空白、引號、`;`、`&`、`|`、`$`、反引號與換行等）驗證，並在三個命令分頁、4 行狀態檢查、Doctor 需處理命令與逐列 Doctor 命令的每個 `adb` 後自動加上 `-s <序號>`（`Vrr.cleanSerial`/`Vrr.withAdbSerial`）。無效值不會產生錯誤命令，只顯示明確錯誤且不套用。有效序號只儲存在本機設定，不寫入匯出的備份 JSON。
+- **`Vrr.mask` 商業登記號線性掃描（v0.1.8）：** `123-45-67890` 規則由正規表示式改為線性字元掃描（`Vrr.maskBizNumbers`），並加入必要條件守衛（字元存在表、最長數字／十六進位連續長度、電話形狀、MAC 連字號形狀）。v0.1.7 最慢的惡意輸入 `mask biz number long` 從約 55ms 降到約 6~15ms，與舊實作比較 41,771 例輸出差異 0。新增六種語言的序號輸入／錯誤／說明（`s_cmd_serial_*`），多裝置提示（`s_cmd_multi_note`）改為指向序號輸入框。
+- **自主發掘（v0.1.8，`web_search` 1 次——僅參考原理，未複製程式碼）＋ v0.1.8 稽核：** 將 dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot README 的 ColorOS 17 分析（`overridePeakRefreshRateIfNeed` — 全域投票期間 ColorOS 可能自動把 `peak_refresh_rate` 提高到投票的刷新率，且無需手動固定 `min_refresh_rate`）加入**刷新率防護**摺疊區的投票提示（`s_vote_peak_note`，六種語言）。稽核修正：`Vrr.looksLikeInjection` 會放過含兩個以上換行的值、`Vrr.clip`/`clipCodePoints` 在截斷處可能留下孤立低代理項、Broker 執行緒啟動失敗防護（`ask` 看門狗、讀取、關閉、`revoke`、`shell`）、`ColorOs.clearPresets` 空值防護，並補上 `Vrr.mask` 遺漏模式（GitLab 管線觸發 `glptt-`/OAuth `glsoat-`、PlanetScale、Brevo `xkeysib-`）。**權限保持 9 個，不新增 `.github/workflows`。**
 - **狀態變化偵測 · 最近檢查變化紀錄（v0.0.9）：** 每次 `120Hz Doctor`·診斷完成後，在本機儲存主要快照（`boot_id`/開機時間、`TouchIdle mEnable`、`mount --bind`、`force_pad_floor_fps`、`peak_refresh_rate`、`min_refresh_rate`、實際啟用模式），**最多 16 筆**（`SharedPreferences`，不新增權限）。與上一筆紀錄相比出現鬆動或變更（`mEnable false → true`、mount 解除、`floor 60 → 0`、`peak 120 → 60`、啟用模式下降、偵測到重新開機）時，在 **120Hz 頁面最上方顯示如實的變更警告徽章**；可摺疊的 **最近檢查變化紀錄** 卡片依最新順序列出紀錄，並提供 **`[清空紀錄 (N 筆)]`**（不透明 `Ui.dialog` 顯示將刪除的數量）。相同狀態重複出現時只更新時間而不新增列；損壞的 JSON、異常欄位與 8KB 邊界截斷只保留完整項目安全復原（不會造成應用程式崩潰）。
 - **免 root（原廠）實戰檢查 3 項（v0.0.9）：** Doctor 卡片下方的摺疊說明用 6 種語言列出 ① 系統顯示設定（螢幕更新率「高」/「自動」——「標準/60Hz」下投票也不生效）② 在遊戲助手中登錄遊戲 ③ 全域 120Hz 投票與依應用程式指定的互斥（Doctor 第 6 列衝突提示）。依海外裝置與應用程式報告整理，應用如實說明未在 OPD2515 上全部確認。
 - **自主發現（v0.0.9，`web_search` 1 次——僅參考原理，未複製程式碼）：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) 的 CHANGELOG 0.23.5·0.24 記錄：OPD2515（Android 17）加入阻止低更新率請求的設定後回到 120Hz；30 秒內下降 6 次就退避 1~8 分鐘，因為「頻繁上下波動比停在 60Hz 更難看」。已反映：在自動重投摺疊中加入 6 種語言注意（`s_autorevote_caution`：頻繁切回可能比停在 60Hz 更顯抖動，限制每 10 分鐘 8 次並設冷卻——仍持續下降請加長冷卻）。來源記錄在 `docs/COLOROS.md`、`THIRD_PARTY.md` 與發行說明。
@@ -124,7 +127,7 @@
 
 ## 安裝與使用
 
-1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.1.7.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.1.8.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
 2. 要使用補幀，在應用程式的**連接**頁面於本機註冊（Wi-Fi + 無線偵錯）或用同一裝置的 adb 連線，方式同原版 v0.25。
 3. 在 **120Hz** 頁面：
    - 查看模式徽章（臨時 root / 免 root）、TouchIdle、掛載狀態與目前刷新率。
@@ -169,6 +172,7 @@ bash tools/test.sh
 - **v0.1.4 未驗證：** [過熱時暫停自動重投] 開關、120Hz 頁面狀態列、Doctor 第 4 列文字、診斷摘要、統一報告與還原 Diff 在 360dp / 平板橫向下的換行與 TalkBack，以及 sysfs `/sys/class/power_supply/battery/temp` 的 adb shell 讀取權限和 40°C 以上實際暫停、38°C 以下恢復行為尚未在 OPD2515 實機驗證。40.0/38.0°C 為保守提示，讀不到溫度時不會暫停。應用顯示 Broker `STATUS.thermalPaused`（未連線時按應用電池讀取計算）。 v0.1.5：`dumpsys battery` 備援輸出格式（`temperature: NNN`）與 asks 執行緒非同步讀取、電池列·診斷摘要·統一報告·Doctor 第 4 列的讀取來源顯示和 360dp·平板橫向換行與 TalkBack、術語說明中的優先順序參考表對話方塊高度與換行未在 OPD2515 實機驗證。sysfs 與 dumpsys 都失敗時電池溫度維持未確認，不觸發發熱暫停。
 - **v0.1.6 未驗證：** 事件時間軸（最多 12 筆·相同狀態不重複）、三個排序晶片、重新啟動橫幅說明在 360dp / 平板橫向的版面與 TalkBack，以及真機上是否正確記錄投票·自動重投·發熱暫停進入/恢復·啟用模式變化，仍需 OPD2515 實機確認。時間軸只記錄應用程式開啟或診斷執行時觀察到的轉換；相同狀態連續出現時只更新時間，超過 12 筆會丟棄最舊的。開機後重試提示來自海外 ColorOS 17 移植的觀察。
 - **v0.1.7 未驗證：** [清空事件（N 筆）] 按鈕與確認方塊在 360dp / 平板橫向的版面與 TalkBack，以及真機上實際清空（保留檢查紀錄、預設與設定）仍需 OPD2515 實機確認。`News.read` 最佳化僅以 35,438 個案例輸出等價比較與 JVM 計時為依據；新遮蓋規則（Teams Webhook、Square、Sentry、GitLab 部署權杖、Airtable PAT）尚未在真實裝置診斷文字上確認誤報或漏報。多裝置 `-s <序號>` 提示來自文件觀察。
+- **v0.1.8 未驗證：** 序號輸入框、錯誤提示與帶 `-s` 的命令在 360dp / 平板橫向的版面與 TalkBack，以及在 PC 上從多台裝置選擇目標並執行複製的命令仍需 OPD2515 / PC 確認。序號 allowlist、`withAdbSerial`、41,771 例 `maskBizNumbers` 等價比較與 6ms 計時皆為 PC JVM 結果，裝置 ART 效能未單獨測量。新遮蓋規則與 `overridePeakRefreshRateIfNeed` 提示基於合成輸入與文件觀察。
 - **v0.0.9 未驗證：** 變更警告徽章、最近檢查變化紀錄卡片、清空紀錄確認框在 360dp/平板橫向的換行與 TalkBack，免 root 檢查 3 項與自動重投注意顯示，以及 8KB 邊界復原均未在 OPD2515 實機上確認。快照僅在應用完成診斷時記錄，免 root 或 dumpsys 失敗時 `mount`/`TouchIdle` 為未知並跳過比較。
 - **免 root：** 無法關閉 TouchIdle JSON 本身；`force_pad_floor_fps` 最多把閒置下限提到 60Hz；ColorOS 17 可能覆寫 `peak_refresh_rate` / `min_refresh_rate`。
 - **臨時 root：** 完整重開機會解除 bind-mount 回到原廠；軟重啟期間螢幕可能黑 10~20 秒；缺少任一鍵會拒絕套用。
@@ -197,6 +201,7 @@ bash tools/test.sh
   - v0.1.5：Broker 的 dumpsys battery 電池溫度備援（Vrr.parseDumpsysBatteryTemp）與讀取來源（sysfs/dumpsys/broadcast）顯示、ColorOS 刷新率優先順序參考表（術語說明·Doctor 第 4 列，六種語言）、OTA 注意（自主發掘）、稽核修正（parseActiveMode 備援鍵詞邊界，遮蓋遺漏 GOCSPX-·Shopify·Figma·Postman·Vault hvs.·age 金鑰）。
   - v0.1.6：最近狀態轉換事件時間軸（本機最多 12 筆·相同狀態不重複·診斷卡片/報告/診斷摘要·Vrr.mask）、依應用程式預設排序晶片（名稱/刷新率/未安裝置底，Vrr.sortApps）、開機後重試提示（自主發掘）、Vrr.mask 必要條件守衛最佳化（最壞惡意輸入約 310ms→數十 ms，ReDoS 7.6s→1.3s）、稽核修正（exportBackup 主題·語言驗證，parseHistory/parseEvents schema 拒絕，Broker 電池備援世代競態）。
   - v0.1.7：最近狀態轉換事件 [清空事件（N 筆）]（顯示數量的不透明確認方塊，僅刪除 eventTimeline）、無正規表示式的線性 `News.read` 解析（2 萬行惡意輸入約 80ms→數 ms，35,438 個案例 0 差異）、Vrr.mask 新增（Square/Sentry/GitLab 部署權杖/Airtable PAT/Teams Webhook）、稽核修正（clipCodePoints 孤立代理項、事件基準 EV_LOCK、MainActivity 執行緒啟動防護）、多裝置 adb `-s <序號>` 提示（自主發掘）。
+  - v0.1.8：檢查與還原命令摺疊區可選裝置序號 (-s) 輸入框（嚴格 allowlist，自動套用於三個分頁、狀態檢查、Doctor 需處理命令與逐列命令；無效值只顯示錯誤；Vrr.cleanSerial/withAdbSerial）、Vrr.mask 商業登記號線性掃描與字元存在/連續長度/電話形狀守衛（惡意輸入約 55ms→約 6~15ms，與舊實作 41,771 例 0 差異）、自主發掘（dsk66625 overridePeakRefreshRateIfNeed 提示）、稽核修正（looksLikeInjection 多換行、clip/clipCodePoints 孤立低代理項、Broker 執行緒啟動防護、ColorOs.clearPresets 空值防護、Vrr.mask glptt-/glsoat-·PlanetScale·Brevo xkeysib-）。
   - v0.0.9: Doctor 狀態變化偵測·最近檢查變化紀錄（最多 16 筆·8KB 安全復原·清空紀錄）、免 root 實戰檢查 3 項、自動重投注意（自主發現），以及 JSON 解析·遮蓋·更新·broker 稽核修正。
 - **外部參考：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。其程式碼未進入著色器或引擎。
 - **更多參考（v0.0.2）：** [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)（各版本 `IOplusScreenMode` 交易表、`requestRefreshRateWithToken`、`setAppOverrideRefreshRate` 權限）、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)（`peak_refresh_rate`/`min_refresh_rate=1` 最高刷新率特殊值與依應用程式指定）。其中沒有它們的程式碼。 · [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)

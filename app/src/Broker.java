@@ -311,7 +311,11 @@ public class Broker extends Binder {
                 }
             }, "fg-revoke");
             t.setDaemon(true);
-            t.start();
+            try {
+                t.start();
+            } catch (RuntimeException | Error e) {  // v0.1.8 audit: a refused thread start must not escape the binder call
+                System.out.println("revoke thread: " + cause(e));
+            }
         } else if (code == ENGINE) {
             reply.writeString(engine(data.readInt(), data.readInt(), data.createByteArray(), data.createByteArray()));
         } else if (code == SHELL) {
@@ -406,7 +410,15 @@ public class Broker extends Binder {
                 }
             });
             ro.setDaemon(true);
-            ro.start();
+            try {
+                ro.start();
+            } catch (RuntimeException | Error e) {  // v0.1.8 audit: without the reader the pipe could block; end the child
+                p.destroyForcibly();
+                b.putInt("exit", -3);
+                b.putString("out", out.text());
+                b.putString("err", "thread");
+                return b;
+            }
             final boolean done = p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS);
             if (!done) {
                 p.destroy();
@@ -909,8 +921,7 @@ public class Broker extends Binder {
         final java.lang.Process c = p.start();
         stat = message = rate = "";
         slot.started(c);
-        began();
-        new Thread(() -> {
+        final Thread reader = new Thread(() -> {
             String last = "";
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
@@ -960,7 +971,18 @@ public class Broker extends Binder {
             final int code = exit;
             final String why = last + " (종료 코드 " + exit + ")";
             main.post(() -> ended(c, code, why));
-        }).start();
+        }, "fg-read");
+        try {
+            reader.start();
+        } catch (RuntimeException | Error e) {  // v0.1.8 audit: a refused start must not leave an untracked child or a latched slot
+            slot.stop();
+            try {
+                c.destroyForcibly();
+            } catch (RuntimeException ignored) {
+            }
+            throw new IllegalStateException("reader thread", e);
+        }
+        began();
     }
 
     /** The words of a system service, or "" after ten seconds or without the right to ask. Output is capped at 256 KiB. */
@@ -988,7 +1010,12 @@ public class Broker extends Binder {
                 if (child.isAlive()) child.destroyForcibly();
             }, "fg-ask-limit");
             limit.setDaemon(true);
-            limit.start();
+            try {
+                limit.start();
+            } catch (RuntimeException | Error e) {  // v0.1.8 audit: no watchdog would leave the single asks thread stuck on a hung child
+                child.destroyForcibly();
+                return "";
+            }
             final java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
             final byte[] part = new byte[16384];
             try (InputStream in = p.getInputStream()) {
@@ -1110,7 +1137,10 @@ public class Broker extends Binder {
             }
         }, "fg-stop");
         close.setDaemon(true);
-        close.start();
+        try {
+            close.start();
+        } catch (RuntimeException | Error ignored) {  // v0.1.8 audit: the main-posted destroy below still ends the child
+        }
         main.postDelayed(() -> {
             if (c.isAlive()) c.destroy();
         }, 4000);

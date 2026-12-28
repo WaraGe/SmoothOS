@@ -1095,6 +1095,7 @@ final class ColorOs {
      * re-vote, refresh-rate settings, theme and language stay as they are. Returns how many valid presets were cleared.
      */
     static int clearPresets(Context c) {
+        if (c == null) return 0;  // v0.1.8 audit: same null guard as clearPresets(c, packages)/clearEvents/clearHistory
         final SharedPreferences p = prefs(c);
         final Map<String, ?> all = p.getAll();
         final SharedPreferences.Editor e = p.edit();
