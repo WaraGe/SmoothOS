@@ -439,6 +439,18 @@ final class ColorOs {
         }
     }
 
+    /**
+     * v0.1.4: the thermal auto-pause state for display: the broker's hysteresis state when it is connected (its
+     * STATUS bundle carries thermalPaused), otherwise the plain 40 °C threshold from the app's own battery read.
+     * Off (false) whenever the toggle is off. Never blocks by itself; the broker is what actually pauses.
+     */
+    static boolean thermalPausedNow(Context c, boolean enabled, float batteryTempC) {
+        if (!enabled) return false;
+        final Bundle st = Link.statusCached(null);
+        if (st != null && st.containsKey("thermalPaused")) return st.getBoolean("thermalPaused", false);
+        return Vrr.thermalPaused(true, false, batteryTempC);
+    }
+
     /** v0.1.0: the device environment for the one-tap report (never a serial or address). */
     static String deviceEnv() {
         final String e = romEnv;
@@ -1123,6 +1135,9 @@ final class ColorOs {
         in.timestatsParsed = t != null && t.parsed;
         in.fps = t != null ? t.displayRate : -1f;
         in.batteryTempC = readBatteryTempC(c);  // v0.1.2: thermal-protection caution in Doctor row 4
+        // v0.1.4: the optional thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
+        in.thermalPause = prefs(c).getBoolean("thermalPause", false);
+        in.thermalPaused = thermalPausedNow(c, in.thermalPause, in.batteryTempC);
         final Vrr.Doctor d = Vrr.evaluateDoctor(in);
         doctor = d;
         return d;
@@ -1205,7 +1220,7 @@ final class ColorOs {
         final boolean batterySane = !Float.isNaN(batteryC) && batteryC >= -40f && batteryC <= 100f;
         b.append(Lang.ko("- 배터리: ")).append(batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인")).append("\n");
         if (Vrr.thermalCaution(batteryC)) {
-            b.append(Lang.ko("  발열 보호 주의: 배터리 40°C 이상 — 시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄세요.\n"));
+            b.append(Lang.ko("  발열 보호 주의: 배터리 40°C 이상 — 시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄거나 [과열 시 자동 재투표 일시 중단]을 켜 두세요.\n"));
         }
         final String modes = Vrr.formatHzList(supportedHZ);
         b.append(Lang.ko("- 지원 주사율(Display.getSupportedModes): ")).append(modes.isEmpty() ? Lang.ko("확인 불가") : modes)
@@ -1324,6 +1339,17 @@ final class ColorOs {
             // v0.1.0: the back-off state lives in the broker; without it say so honestly instead of staying silent.
             b.append(Lang.ko("- 자동 재투표 백오프: 확인 불가(보간 프로그램 연결 안 됨)\n"));
         }
+        // v0.1.4: the optional thermal auto-pause toggle, its current state and the battery reading (Korean diagnostics).
+        final boolean thermalOn = p.getBoolean("thermalPause", false);
+        final boolean thermalPaused = thermalOn && (s != null && s.containsKey("thermalPaused")
+                ? s.getBoolean("thermalPaused", false) : Vrr.thermalPaused(true, false, batteryC));
+        final String batteryText = batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인");
+        b.append(Lang.ko("- 발열 시 자동 재투표 일시 중단: "));
+        if (!thermalOn) b.append(Lang.ko("꺼짐"));
+        else if (thermalPaused) b.append(Lang.ko("작동 중 — 현재 일시 중단 (배터리 ")).append(batteryText).append(Lang.ko(", 38.0°C 이하에서 자동 재개)"));
+        else if (batterySane) b.append(Lang.ko("켜짐 — 감시 중 (배터리 ")).append(batteryText).append(Lang.ko(", 40.0°C 이상에서 멈춤)"));
+        else b.append(Lang.ko("켜짐 — 배터리 온도 미확인(멈추지 않음)"));
+        b.append("\n");
         b.append(Lang.ko("- 연결: ")).append(Link.alive() ? Lang.ko("보간 프로그램 연결됨") : Lang.ko("연결 안 됨"))
                 .append(Lang.ko(", 등록: ")).append(Starter.enrolled() ? Lang.ko("함") : Lang.ko("안 함")).append("\n");
         if (!p.getString("vrrLastProblem", "").isEmpty()) b.append(Lang.ko("- 마지막 문제: ")).append(p.getString("vrrLastProblem", "")).append("\n");
@@ -1446,6 +1472,7 @@ final class ColorOs {
         if (!java.util.Arrays.asList(Vrr.LANGUAGES).contains(cfg.language)) cfg.language = "system";
         cfg.updatePopup = p.getBoolean("updatePopup", true);
         cfg.autoRevote = p.getBoolean("autoRevote", true);
+        cfg.thermalPause = p.getBoolean("thermalPause", false);  // v0.1.4
         cfg.peakOne = p.getBoolean("peakOne", false);
         cfg.revoteCooldownSec = Math.max(5, Math.min(600, p.getInt("revoteCooldownSec", 20)));
         // v0.0.5 audit: force_pad_floor_fps is a switch (any non-zero = 60 Hz floor), so export 0/60 only —
@@ -1491,6 +1518,7 @@ final class ColorOs {
             final SharedPreferences.Editor e = prefs(c).edit();
             e.putString("theme", theme).putString("language", language)
                     .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
+                    .putBoolean("thermalPause", cfg.thermalPause)
                     .putBoolean("peakOne", cfg.peakOne)
                     .putInt("revoteCooldownSec", cooldown).apply();
             // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.

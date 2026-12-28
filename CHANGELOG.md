@@ -1,5 +1,52 @@
 # 변경 내역
 
+## 0.1.4 (2026-12-28)
+
+`v0.1.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 14). **과열 시 자동 재투표 일시 중단 안전 토글(기본 OFF·40.0/38.0°C 히스테리시스)**, **Broker 자동 재투표 루프·STATUS 연동(thermalPaused)**, **자체 발굴 1건(투표는 요청일 뿐 — 발열 보호 80 > PRIORITY_MEMC 70, dsk66625·snoozeGG/LSFG4-Android)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음, OPD2515 실기기 검증 전입니다.**
+
+### 새 기능
+
+- **과열 시 자동 재투표 일시 중단 토글 (기본 OFF, v0.1.4):**
+  - 120Hz 페이지 자동 재투표 접기(`f2`)에 `smoothThermalPause` 토글(`s_thermal_pause`/`s_thermal_pause_about`, 6개 언어)을 추가했습니다. `Link.prefs`의 `thermalPause`(기본 `false`)에 저장하고 `Link.send()` → `Broker.set()`으로 전달합니다. 새 권한은 없습니다.
+  - 켜 두면 배터리가 **40.0°C 이상**일 때 **자동 재투표만** 일시 중단하고 **38.0°C 이하**로 내려오면 자동 재개합니다(`Vrr.thermalPaused(enabled, wasPaused, tempC)` — 두 값 사이에서는 이전 상태 유지). **수동 120Hz 투표·앱별 지정·타일 투표는 이 경로를 거치지 않아 언제든 허용**됩니다.
+  - 온도 읽기 실패·NaN·범위 밖(-40..100°C 밖)일 때는 **일시 중단하지 않음**(기존 동작 유지, 거짓 차단 방지). 토글을 끄면 즉시 해제됩니다.
+- **Broker 판정 연동 (`thermalPause`·`readBatteryTempC`·`STATUS.thermalPaused`):**
+  - `Broker`에 `volatile thermalPause`, `volatile thermalPaused`, `volatile batteryTempC`를 추가하고, 1초 `tick()`의 `maybeRevote()` 맨 앞에서 sysfs `/sys/class/power_supply/battery/temp`(0.1°C 단위)를 20초 캐시로 읽어(`Vrr.parseBatteryTempTenths`) 히스테리시스 상태를 갱신합니다 — 보간 중이 아니어도 갱신되어 `STATUS`가 실제 현재 상태를 답합니다.
+  - `Vrr.shouldRevote(..., thermalPaused)` 13인자 오버로드(기존 12인자 오버로드는 `false`로 위임)로 일시 중단 중에는 자동 재투표를 보내지 않습니다. `STATUS` 번들에 `thermalPause`, `thermalPaused`, `batteryTempC`를 포함합니다.
+- **일관된 표시 (`Vrr.thermalPauseLine` — 꺼짐 / 감시 중 / 작동 중 / 온도 미확인):**
+  - **120Hz 페이지 상태 줄**(`smoothThermal`, 배터리 줄·발열 캡션 바로 아래), **120Hz Doctor 4번 행 근거**(`docDetailText(DOC_ACTIVE)`, 카드·행 다이얼로그·보고서 공통), **진단 요약**(`diagnoseLocked`의 `- 발열 시 자동 재투표 일시 중단:`), **통합 상태 보고서**(`Vrr.stateReport`, `StatusIn.thermalPause/thermalPaused`)에 같은 문장을 표시합니다. 앱 쪽 상태는 Broker STATUS의 `thermalPaused`(히스테리시스)를 쓰고, Broker 미연결 시에는 앱의 배터리 읽기로 40°C 기준을 계산합니다(`ColorOs.thermalPausedNow`).
+  - 40°C 발열 보호 캡션(`s_battery_heat_caption`)도 “[과열 시 자동 재투표 일시 중단]을 켜 두세요”를 함께 안내하도록 6개 언어를 다듬었습니다.
+  - **백업/복원**: `Vrr.Config.thermalPause`(기본 OFF)를 `exportBackup`에 쓰고 `parseBackup`에서 **선택 필드**로 받습니다(0.1.3 이하 백업은 꺼짐으로 복원, 숫자·문자열은 `field:thermalPause:not_boolean`으로 거부). `diffBackup` 미리보기와 `ColorOs.export`/`importConfig`에도 반영합니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 투표는 요청일 뿐, 발열 보호가 우선 (v0.1.4):**
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)는 “投票只说明系统接收的刷新率请求。静止降频、温控或应用策略都可能让实时模式低于目标值”(투표는 시스템이 받아들인 요청일 뿐, 유휴·발열·앱 정책이 실제 모드를 낮출 수 있음)과 `OplusRefreshRateCore` 우선순위 표(**발열 80 > PRIORITY_MEMC 70**)를 적고 있습니다. [snoozeGG/LSFG4-Android](https://github.com/snoozeGG/LSFG4-Android) 2026-12-24 사전판은 기본 꺼짐 `Keep 120 Hz (test)`가 더 많은 배터리를 쓴다고 안내합니다. 상류 qoqoqi 0.25는 여전히 최신(2026-12-27)입니다.
+  - 반영: 토글 설명(`s_thermal_pause_about`)에 “뜨거울 때 다시 투표해도 발열 보호(80)가 투표(70)보다 우선해 실제 모드는 60Hz에 머물 수 있다”는 주의와 출처를 넣고, 토글을 **기본 OFF**로 두어 배터리·발열 부담을 사용자가 선택하게 했습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - JSON 파서: 숫자 `0` 뒤에 바로 숫자가 오는 `01`류를 컨테이너의 “comma” 오류가 아니라 `number` 오류로 즉시 거부하도록 보강(이미 전체 거부되던 입력의 진단 정확도).
+  - `Vrr.mask` 보강: Slack 인커밍 웹훅 URL(`hooks.slack.com/services/...`), GitLab 러너/에이전트 토큰(`glrt-`·`glcbt-`·`glimt-`·`gloas-`), X API Bearer 키(앞 22개 `A` + 긴 base64 꼬리 — Discord 웹훅 규칙 뒤에 배치해 기존 `[webhook]` 결과 유지).
+  - 새 순수 함수 `thermalPaused`, `parseBatteryTempTenths`, `thermalPauseLine`, `shouldRevote(..., thermalPaused)`; `Config.thermalPause`, `DoctorIn/Doctor.thermalPause/thermalPaused`, `StatusIn.thermalPause/thermalPaused`. `Vrr.VERSION_CODE = 14`.
+  - `clip` 서로게이트 경계·`parseBackup` 엄격성·`parseHistory` 복구·ReDoS 선형성은 재점검 결과 추가 결함 없음(새 마스킹 패턴 3종 포함 적대 입력 84종 통과).
+- **Broker.java**
+  - `tell()`이 `tellWriter = true`로 둔 뒤 `new Thread(...).start()`가 실패하면(HUD·제어 출력 채널) 영구 고착되던 문제를 `RuntimeException | Error` 잡아 플래그를 되돌리도록 수정.
+  - `run()`의 `appops` 시작 프로세스가 stdout/stderr를 읽거나 닫지 않던 것을 `revoke` 경로처럼 `redirectErrorStream(true)` + `finally`에서 스트림 닫기로 정리(파이프·fd 누수 방지).
+  - 새 `readBatteryTempC()`(sysfs, 20초 캐시, 실패 시 NaN), `STATUS`에 `thermalPause`/`thermalPaused`/`batteryTempC`, `set()`에서 토글 OFF 시 즉시 해제.
+- **MainActivity.java**
+  - `act()`가 `Exception`만 잡아 작업 중 `Error`가 나면 `acting`이 영구히 true로 남아 모든 ColorOS 버튼이 죽던 문제를 `Throwable`로 수정.
+  - `reread()` 작업 스레드가 `ColorOs.diagnose()` 예외를 잡지 않아 `rereading`·`copyDiagAfterReread`가 고착되던 문제를 수정(실패 문구 표시 후 메인에서 플래그 해제).
+  - `applyBackup()` 스레드의 예상 밖 `Throwable`을 잡아 토스트로 알리도록 보강(조용히 아무 일도 안 일어나는 클릭 방지).
+  - 120Hz 페이지 상태 줄(`smoothThermal`), 토글(`smoothThermalPause`), `reportInputs()`의 thermal 입력 연결.
+- **ColorOs.java**
+  - `refreshDoctor`에 `thermalPause/thermalPaused` 입력, `thermalPausedNow` 도우미, `diagnoseLocked`에 발열 일시 중단 줄·발열 캡션 문구 갱신, `export`/`importConfig`에 `thermalPause` 반영.
+- **Update.java · Glossary.java · Shortcuts.java · SmoothOsTileService.java** — 전수 재점검 결과 이번 버전에서 새로 고칠 결함 없음(기존 가드·`Exception|Error` 처리·`AtomicBoolean` 경합 수정 유지 확인).
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 토글 UI·120Hz 페이지 상태 줄·Doctor 4번 행 문장·진단 요약·통합 보고서·백업 Diff의 360dp/태블릿 가로 줄바꿈과 TalkBack, sysfs `/sys/class/power_supply/battery/temp`의 adb shell 읽기 권한과 실제 발열 시 일시 중단·38°C 이하 재개 동작은 기기 확인이 필요합니다.
+- 40.0°C/38.0°C는 일반적 배터리 발열 보호 구간을 보수적으로 잡은 값이지 기기의 열 정책 API를 읽은 것이 아닙니다. 온도를 읽지 못하면(브로드캐스트·sysfs 모두) 일시 중단하지 않습니다.
+- 앱 쪽 표시는 Broker STATUS의 `thermalPaused`를 쓰며, Broker 미연결 시에는 앱의 배터리 읽기로 40°C 기준을 계산합니다(히스테리시스는 Broker만 유지). 수동 투표는 이 토글과 무관하게 항상 동작합니다.
+
 ## 0.1.3 (2026-12-28)
 
 `v0.1.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 13). **미설치 앱 프리셋만 일괄 정리(확인 창·최대 20개+외 N개)**, **120Hz 페이지·진단·통합 보고서의 배터리 온도 한 줄과 40°C 발열 캡션**, **자체 발굴 1건(qoqoqi v0.25 README — 뜨거울 때 120Hz 유지 끄기)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**

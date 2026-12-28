@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
     // SmoothOS: ColorOS 17 refresh-rate work (no root and temporary root)
     private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothModes, smoothActual, smoothNote, smoothResult, smoothKeys,
             smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn,
-            smoothPresetNote, smoothBattery, smoothBatteryCaption;
+            smoothPresetNote, smoothBattery, smoothBatteryCaption, smoothThermal;
     // v0.1.0: automatic re-vote back-off stage/next-retry lines and its reset button
     private TextView smoothBackoffStatus, smoothBackoffNote;
     private Button smoothBackoffReset;
@@ -136,7 +136,7 @@ public class MainActivity extends Activity {
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
-    private Switch smoothAutoRevote, smoothUpdatePopup, smoothPeakOne;
+    private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
     private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
     private LinearLayout smoothAppList;
@@ -609,6 +609,9 @@ public class MainActivity extends Activity {
         smoothBatteryCaption = Ui.note(this, in, "", 2);
         smoothBatteryCaption.setTextColor(Ui.WARN);
         smoothBatteryCaption.setVisibility(View.GONE);
+        // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), same sentence as Doctor row 4 and the report.
+        smoothThermal = Ui.text(this, "", 14, Ui.TEXT);
+        in.addView(smoothThermal); Ui.gap(smoothThermal, 4);
         // v0.1.0: honest re-vote back-off stage and next allowed automatic re-vote time (six languages).
         smoothBackoffStatus = Ui.text(this, "", 14, Ui.TEXT);
         smoothBackoffStatus.setTextIsSelectable(true);
@@ -655,6 +658,15 @@ public class MainActivity extends Activity {
         smoothAutoRevote.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
             Link.prefs.edit().putBoolean("autoRevote", on).apply();
+            Link.send();
+            refreshSmooth();
+        });
+        // v0.1.4: opt-in thermal auto-pause (default OFF): holds only automatic re-votes at 40.0 °C or above and
+        // resumes at 38.0 °C or below (manual votes always work; an unreadable temperature never pauses).
+        smoothThermalPause = Ui.toggle(this, f2, Lang.s("s_thermal_pause"), Lang.s("s_thermal_pause_about"), Link.prefs.getBoolean("thermalPause", false));
+        smoothThermalPause.setOnCheckedChangeListener((v, on) -> {
+            if (smoothFilling) return;
+            Link.prefs.edit().putBoolean("thermalPause", on).apply();
             Link.send();
             refreshSmooth();
         });
@@ -1397,6 +1409,9 @@ public class MainActivity extends Activity {
         }
         in.device = ColorOs.deviceEnv();
         in.batteryTempC = ColorOs.readBatteryTempC(this);
+        // v0.1.4: the thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
+        in.thermalPause = Link.prefs.getBoolean("thermalPause", false);
+        in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
         return in;
     }
 
@@ -1459,7 +1474,7 @@ public class MainActivity extends Activity {
                 ColorOs.Result r;
                 try {
                     r = work.call();
-                } catch (Exception e) {
+                } catch (Throwable e) {  // v0.1.4 audit: an Error from the work must not latch acting either
                     r = new ColorOs.Result(false, String.valueOf(e), false);
                 }
                 final ColorOs.Result got = r;
@@ -1486,11 +1501,19 @@ public class MainActivity extends Activity {
         refreshSmooth();
         try {
             new Thread(() -> {
-                ColorOs.diagnose(getApplicationContext());
+                // v0.1.4 audit: a Throwable from diagnose must still clear rereading and land back on the main thread.
+                String failure = "";
+                try {
+                    ColorOs.diagnose(getApplicationContext());
+                } catch (Throwable e) {
+                    failure = String.valueOf(e);
+                }
+                final String why = failure;
                 main.post(() -> {
                     rereading = false;
                     if (isFinishing() || isDestroyed()) { copyDiagAfterReread = false; return; }
-                    smoothMessage = "";
+                    smoothMessage = why;
+                    if (!why.isEmpty()) Toast.makeText(this, why, Toast.LENGTH_LONG).show();
                     if (copyDiagAfterReread) {
                         copyDiagAfterReread = false;
                         if (ColorOs.diag == null || ColorOs.diag.isEmpty()) Toast.makeText(this, Lang.s("s_diag_none"), Toast.LENGTH_LONG).show();
@@ -1577,10 +1600,17 @@ public class MainActivity extends Activity {
     /** Applies a validated backup after the preview was confirmed. */
     private void applyBackup(Vrr.Config config) {
         new Thread(() -> {
-            final ColorOs.Result r = ColorOs.importConfig(getApplicationContext(), config);
+            // v0.1.4 audit: an unexpected Throwable from the import is reported instead of leaving the click silent.
+            ColorOs.Result r;
+            try {
+                r = ColorOs.importConfig(getApplicationContext(), config);
+            } catch (Throwable e) {
+                r = new ColorOs.Result(false, String.valueOf(e), false);
+            }
+            final ColorOs.Result got = r;
             main.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+                Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
                 Ui.applyTheme(this);
                 build();
                 refresh();
@@ -1630,6 +1660,11 @@ public class MainActivity extends Activity {
             if (smoothBatteryCaption != null) {
                 Ui.show(smoothBatteryCaption, !batteryHeat.isEmpty());
                 if (!batteryHeat.isEmpty()) Ui.say(smoothBatteryCaption, batteryHeat);
+            }
+            // v0.1.4: the thermal auto-pause line (off / watching / paused / unreadable), the same sentence as Doctor row 4 and the report.
+            if (smoothThermal != null) {
+                final boolean thermalOn = Link.prefs.getBoolean("thermalPause", false);
+                Ui.say(smoothThermal, Vrr.thermalPauseLine(thermalOn, ColorOs.thermalPausedNow(this, thermalOn, batteryC), batteryC));
             }
         }
         final String modeList = Vrr.formatHzList(ColorOs.supportedHZ);
@@ -1739,6 +1774,7 @@ public class MainActivity extends Activity {
         final int cool = Link.prefs.getInt("revoteCooldownSec", 20);
         for (int i = 0; i < COOLDOWN_SEC.length; ++i) if (COOLDOWN_SEC[i] == cool) smoothCooldown.check(COOLDOWNS + i);
         smoothAutoRevote.setChecked(Link.prefs.getBoolean("autoRevote", true));
+        if (smoothThermalPause != null) smoothThermalPause.setChecked(Link.prefs.getBoolean("thermalPause", false));
         smoothUpdatePopup.setChecked(Update.popupOn(this));
         smoothRebootNotice.setChecked(Link.prefs.getBoolean("rebootNotice", false));
         smoothPeakOne.setChecked(Link.prefs.getBoolean("peakOne", false));

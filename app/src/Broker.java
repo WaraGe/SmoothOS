@@ -57,6 +57,10 @@ public class Broker extends Binder {
     // v0.1.3 audit: the app reads these from a binder thread in onTransact(STATUS), while tick() writes them on the
     // main thread; volatile gives that snapshot a safe publication instead of a stale or torn view.
     volatile boolean autoRevote = true;
+    /** v0.1.4: thermal auto-pause toggle (from the app, default OFF), its hysteresis state and the cached battery temperature. */
+    volatile boolean thermalPause, thermalPaused;
+    volatile float batteryTempC = Float.NaN;
+    private volatile long batteryTempAt;
     volatile int revoteCooldownSec = 20;
     volatile long lastRevoteAt, revoteWindowStart;
     volatile int revotesInWindow, revotesTotal;
@@ -134,9 +138,17 @@ public class Broker extends Binder {
         Broker b = new Broker(a[0]);
         b.unpack();
         b.load();
-        final java.lang.Process appops = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start();
+        // v0.1.4 audit: drain/close the helper's output and error streams like revoke does, so no pipe or fd is left behind.
+        final java.lang.Process appops = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").redirectErrorStream(true).start();
         appops.getOutputStream().close();
-        if (!appops.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) appops.destroyForcibly();
+        try {
+            if (!appops.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) appops.destroyForcibly();
+        } finally {
+            try {
+                appops.getInputStream().close();
+            } catch (java.io.IOException ignored) {
+            }
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             final java.lang.Process c = b.slot.active;
             if (c != null) c.destroy();
@@ -313,6 +325,9 @@ public class Broker extends Binder {
             b.putString("engineFailed", packFailed);
             b.putString("engineWhy", packWhy);
             b.putBoolean("autoRevote", autoRevote);
+            b.putBoolean("thermalPause", thermalPause);
+            b.putBoolean("thermalPaused", thermalPaused);
+            b.putFloat("batteryTempC", batteryTempC);
             b.putInt("revotes", revotesTotal);
             b.putInt("revotesWindow", revotesInWindow);
             b.putLong("lastRevoteAt", lastRevoteAt);
@@ -567,6 +582,8 @@ public class Broker extends Binder {
         fps = b.getBoolean("fps");
         fpsSmall = b.getBoolean("fpsSmall");
         autoRevote = b.getBoolean("autoRevote", autoRevote);
+        thermalPause = b.getBoolean("thermalPause", thermalPause);
+        if (!thermalPause) thermalPaused = false;  // v0.1.4: turning the toggle off clears the pause at once
         revoteCooldownSec = Math.max(5, Math.min(600, b.getInt("revoteCooldownSec", revoteCooldownSec)));
         if (b.getBoolean("backoffReset", false)) backoff.reset();  // v0.1.0: manual 120 Hz vote or [Reset back-off]
         final IBinder h = b.getBinder("handle");
@@ -656,9 +673,15 @@ public class Broker extends Binder {
             tellQueue.addLast(new Object[]{c, line});
             if (!tellWriter) {
                 tellWriter = true;
-                final Thread t = new Thread(this::tellLoop, "fg-tell");
-                t.setDaemon(true);
-                t.start();
+                try {
+                    final Thread t = new Thread(this::tellLoop, "fg-tell");
+                    t.setDaemon(true);
+                    t.start();
+                } catch (RuntimeException | Error e) {  // v0.1.4 audit: a thread that cannot start must not latch tellWriter
+                    tellWriter = false;
+                    System.out.println("tell: " + cause(e));
+                    return;
+                }
             }
             tellQueue.notifyAll();
         }
@@ -766,8 +789,28 @@ public class Broker extends Binder {
         }
     }
 
+    /**
+     * v0.1.4: battery temperature (°C) from sysfs as the shell (no Context here), cached 20 s; NaN when unreadable.
+     * A value outside the sane range is kept as NaN, so a junk reading can never pause anything.
+     */
+    private float readBatteryTempC() {
+        final long now = SystemClock.elapsedRealtime();
+        if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L) return batteryTempC;
+        float v = Float.NaN;
+        try {
+            v = Vrr.parseBatteryTempTenths(Files.readString(new File("/sys/class/power_supply/battery/temp").toPath()));
+        } catch (Throwable ignored) {
+        }
+        batteryTempC = v;
+        batteryTempAt = now;
+        return v;
+    }
+
     /** SmoothOS: sends the 120 Hz vote again when the display has dropped during interpolation. Main thread. */
     void maybeRevote() {
+        // v0.1.4: the thermal auto-pause state is kept up to date every tick (even when not interpolating), so the
+        // hysteresis lives in one place and STATUS answers the real current state. Unreadable temperature: not paused.
+        thermalPaused = Vrr.thermalPaused(thermalPause, thermalPaused, readBatteryTempC());
         if (!autoRevote || slot.active == null) return;
         int cap = -1;
         boolean charging = false;
@@ -787,7 +830,7 @@ public class Broker extends Binder {
         // v0.1.0: 120 Hz holding for 60 s clears the back-off stage; a dip restarts the stability timer.
         backoff.observe(running, screenAwake, curHz, maxHz, now);
         if (!Vrr.shouldRevote(autoRevote, running, screenAwake, curHz, maxHz, cap, charging, now,
-                lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec)) return;
+                lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec, thermalPaused)) return;
         if (backoff.waiting(now)) {
             backoff.noteBlocked(now);  // an eligible retry was held: the next real vote counts as a relapse
             return;

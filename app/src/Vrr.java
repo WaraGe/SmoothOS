@@ -51,6 +51,8 @@ final class Vrr {
     static final int PRUNE_LIST_MAX = 20;
     /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C) at or above which the system may thermal-throttle. */
     static final float HOT_BATTERY_C = 40f;
+    /** v0.1.4: thermal auto-pause hysteresis — pause automatic re-votes at 40.0 °C or above, resume at 38.0 °C or below. */
+    static final float THERMAL_PAUSE_C = 40f, THERMAL_RESUME_C = 38f;
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -80,7 +82,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 13;
+    static final int VERSION_CODE = 14;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -391,6 +393,9 @@ final class Vrr {
                 if (i >= s.length()) throw err("number");
                 if (s.charAt(i) == '0') {
                     ++i;
+                    // v0.1.4 audit: a leading zero followed by another digit (01) is not a JSON number; refuse it here
+                    // with the honest reason instead of letting the container report a missing comma later.
+                    if (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') throw err("number");
                 } else if (s.charAt(i) >= '1' && s.charAt(i) <= '9') {
                     while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') ++i;
                 } else throw err("number");
@@ -1124,6 +1129,8 @@ final class Vrr {
     static final class Config {
         String theme = "system", language = "system";
         boolean updatePopup = true, autoRevote = true, peakOne = false;
+        /** v0.1.4: pause automatic re-vote while the battery is hot (default OFF; 40.0 °C pause / 38.0 °C resume). */
+        boolean thermalPause = false;
         int revoteCooldownSec = 20;
         int forcePadFloorFps = 0;
         int peakRefreshRate = 0, minRefreshRate = 0, userRefreshRate = 0;
@@ -1211,10 +1218,12 @@ final class Vrr {
     private static final String APP_RATES = "appRates";
     /** Added in 0.0.8: optional versionCode of the app that wrote the backup (1..1000000); older backups lack it. */
     private static final String VERSION_CODE_FIELD = "versionCode";
+    /** Added in 0.1.4: optional thermal auto-pause switch; backups from 0.1.3 and before restore with it off. */
+    private static final String THERMAL_PAUSE = "thermalPause";
     static final int VERSION_CODE_MAX = 1_000_000;
 
     private static boolean knownField(String k) {
-        if (PEAK_ONE.equals(k) || APP_RATES.equals(k) || VERSION_CODE_FIELD.equals(k)) return true;
+        if (PEAK_ONE.equals(k) || APP_RATES.equals(k) || VERSION_CODE_FIELD.equals(k) || THERMAL_PAUSE.equals(k)) return true;
         for (String f : FIELDS) if (f.equals(k)) return true;
         return false;
     }
@@ -1303,6 +1312,10 @@ final class Vrr {
             c.peakOne = bool(root.obj.get(PEAK_ONE), PEAK_ONE, out);
             if (!out.error.isEmpty()) return out;
         }
+        if (root.obj.containsKey(THERMAL_PAUSE)) {
+            c.thermalPause = bool(root.obj.get(THERMAL_PAUSE), THERMAL_PAUSE, out);
+            if (!out.error.isEmpty()) return out;
+        }
         if (root.obj.containsKey(APP_RATES)) {
             final Node n = root.obj.get(APP_RATES);
             if (n.kind != 'o') {
@@ -1365,7 +1378,8 @@ final class Vrr {
                 .append("  \"minRefreshRate\": ").append(c.minRefreshRate).append(",\n")
                 .append("  \"userRefreshRate\": ").append(c.userRefreshRate).append(",\n")
                 .append("  \"oplusCustomizeScreenRefreshRate\": ").append(c.oplusCustomizeScreenRefreshRate).append(",\n")
-                .append("  \"peakOne\": ").append(c.peakOne).append(",\n");
+                .append("  \"peakOne\": ").append(c.peakOne).append(",\n")
+                .append("  \"thermalPause\": ").append(c.thermalPause).append(",\n");
         b.append("  \"appRates\": {");
         int n = 0;
         final java.util.TreeMap<String, Integer> sorted = new java.util.TreeMap<>();
@@ -1424,6 +1438,7 @@ final class Vrr {
         field(d, "language", cur.language, in.language);
         field(d, "updatePopup", cur.updatePopup, in.updatePopup);
         field(d, "autoRevote", cur.autoRevote, in.autoRevote);
+        field(d, "thermalPause", cur.thermalPause, in.thermalPause);
         field(d, "peakOne", cur.peakOne, in.peakOne);
         field(d, "revoteCooldownSec", cur.revoteCooldownSec, in.revoteCooldownSec);
         field(d, "forcePadFloorFps", cur.forcePadFloorFps, in.forcePadFloorFps);
@@ -1918,6 +1933,45 @@ final class Vrr {
         return thermalCaution(tempC) ? Lang.s("s_battery_heat_caption") : "";
     }
 
+    /**
+     * v0.1.4 (self discovery, qoqoqi 0.25 + dsk66625): the thermal auto-pause state with hysteresis. Only while the
+     * user turned the toggle on: pause automatic re-votes at 40.0 °C or above, stay paused until the reading falls to
+     * 38.0 °C or below, and keep the state in between (no flapping around one threshold). An unreadable reading
+     * (NaN, outside -40..100 °C) never pauses — the existing behaviour stays and a bad read cannot block votes.
+     * Turning the toggle off always clears the pause. Manual votes never go through this.
+     */
+    static boolean thermalPaused(boolean enabled, boolean wasPaused, float tempC) {
+        if (!enabled) return false;
+        if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return false;
+        if (wasPaused) return tempC > THERMAL_RESUME_C;
+        return tempC >= THERMAL_PAUSE_C;
+    }
+
+    /**
+     * v0.1.4: battery temperature from a sysfs "temp" file, which is in tenths of a degree Celsius (345 = 34.5 °C).
+     * Only a plain integer in -400..1000 (-40.0..100.0 °C) is accepted; anything else is NaN (unknown, never pause).
+     */
+    static float parseBatteryTempTenths(String raw) {
+        if (raw == null) return Float.NaN;
+        final String t = raw.trim();
+        if (!t.matches("-?[0-9]{1,4}")) return Float.NaN;
+        final int v = Integer.parseInt(t);
+        if (v < -400 || v > 1000) return Float.NaN;
+        return v / 10f;
+    }
+
+    /**
+     * v0.1.4: the one thermal auto-pause line shared by the 120Hz page, Doctor row 4 and the unified report:
+     * off / watching / paused / unreadable (six languages). A paused state from the broker is shown as paused even
+     * when the app's own temperature read is missing.
+     */
+    static String thermalPauseLine(boolean enabled, boolean paused, float tempC) {
+        if (!enabled) return Lang.s("s_thermal_line_off");
+        if (paused) return Lang.f("s_thermal_line_paused", batteryTempText(tempC));
+        if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return Lang.s("s_thermal_line_unknown");
+        return Lang.f("s_thermal_line_watch", batteryTempText(tempC));
+    }
+
     static String docUnset(String v) {
         return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
     }
@@ -1959,17 +2013,23 @@ final class Vrr {
                 if (!d.keysAllFalse) return Lang.f("s_doc_r3_true", docKeysSummary(d));
                 return Lang.s("s_doc_r3_ok");
             case DOC_ACTIVE: {
-                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown");
+                // v0.1.4: the thermal auto-pause state (off / watching / paused / unreadable) is always part of this
+                // row's evidence, so the Doctor card, its row dialog and the report agree.
+                final String thermal = thermalPauseLine(d.thermalPause, d.thermalPaused, d.batteryTempC);
+                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown") + " · " + thermal;
                 final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
                 final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
+                String s;
                 if (d.state[DOC_ACTIVE] == DOC_WARN) {
-                    String s = Lang.f("s_doc_r4_low", act, max) + " · " + Lang.s("s_doc_r4_low_hint");
+                    s = Lang.f("s_doc_r4_low", act, max) + " · " + Lang.s("s_doc_r4_low_hint");
                     // v0.1.2: when the battery is hot (>= 40 °C) add the thermal-protection possibility (qoqoqi 0.24).
                     if (d.thermalHot) s += " · " + Lang.f("s_doc_r4_heat_hint", String.format(java.util.Locale.ROOT, "%.0f°C", d.batteryTempC));
-                    return s;
+                } else if (d.state[DOC_ACTIVE] == DOC_UNKNOWN) {
+                    s = Lang.f("s_doc_r4_nomax", act);
+                } else {
+                    s = Lang.f("s_doc_r4_ok", act, max);
                 }
-                if (d.state[DOC_ACTIVE] == DOC_UNKNOWN) return Lang.f("s_doc_r4_nomax", act);
-                return Lang.f("s_doc_r4_ok", act, max);
+                return s + " · " + thermal;
             }
             case DOC_SETTINGS: {
                 if (d.state[DOC_SETTINGS] == DOC_UNKNOWN) return Lang.s("s_doc_r5_unknown");
@@ -2018,6 +2078,8 @@ final class Vrr {
         String device = "";
         /** v0.1.3: battery temperature (°C), NaN when it could not be read. */
         float batteryTempC = Float.NaN;
+        /** v0.1.4: thermal auto-pause toggle and the current paused state (from the broker, or the threshold when not connected). */
+        boolean thermalPause, thermalPaused;
     }
 
     /**
@@ -2053,6 +2115,8 @@ final class Vrr {
         b.append(batteryLine(in.batteryTempC)).append('\n');
         final String batteryHeat = batteryHeatCaption(in.batteryTempC);
         if (!batteryHeat.isEmpty()) b.append(batteryHeat).append('\n');
+        // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), always present for consistency.
+        b.append(thermalPauseLine(in.thermalPause, in.thermalPaused, in.batteryTempC)).append('\n');
         final String fps;
         if (in.timestatsParsed && !Float.isNaN(in.fps) && in.fps > 0f && in.fps <= 1000f) {
             fps = String.format(java.util.Locale.ROOT, "%.2f fps", in.fps) + " · "
@@ -2100,6 +2164,19 @@ final class Vrr {
     static boolean shouldRevote(boolean autoRevote, boolean running, boolean screenOn,
                                 float currentHz, float maxHz, int batteryPct, boolean charging,
                                 long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec) {
+        return shouldRevote(autoRevote, running, screenOn, currentHz, maxHz, batteryPct, charging, nowMs,
+                lastVoteAt, windowStart, votesInWindow, cooldownSec, false);
+    }
+
+    /**
+     * v0.1.4: as above, and an active thermal auto-pause ({@link #thermalPaused}) holds every automatic re-vote.
+     * Only the automatic path passes through here; manual votes go straight to the vote and are never gated.
+     */
+    static boolean shouldRevote(boolean autoRevote, boolean running, boolean screenOn,
+                                float currentHz, float maxHz, int batteryPct, boolean charging,
+                                long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec,
+                                boolean thermalPaused) {
+        if (thermalPaused) return false;
         if (!autoRevote || !running || !screenOn) return false;
         // v0.1.2 audit: NaN compares false against every bound and used to pass straight through to a vote.
         if (Float.isNaN(maxHz) || Float.isNaN(currentHz) || maxHz < 90f || currentHz <= 0f) return false;
@@ -2318,6 +2395,8 @@ final class Vrr {
         float fps = -1f;
         /** v0.1.2: battery temperature (°C), NaN when it could not be read. */
         float batteryTempC = Float.NaN;
+        /** v0.1.4: the thermal auto-pause toggle and the current paused state. */
+        boolean thermalPause, thermalPaused;
     }
 
     /** The Doctor card's verdict: a state per row, the evidence behind it, and the first thing to do. */
@@ -2339,6 +2418,8 @@ final class Vrr {
         float batteryTempC = Float.NaN;
         /** v0.1.2: battery is hot enough (>= 40 °C) that the low active mode may be thermal protection. */
         boolean thermalHot;
+        /** v0.1.4: thermal auto-pause toggle and current paused state (row 4 evidence). */
+        boolean thermalPause, thermalPaused;
 
         /** v0.0.6: an unevaluated Doctor says UNKNOWN everywhere, never the int default 0 (which is DOC_OK). */
         Doctor() {
@@ -2402,6 +2483,8 @@ final class Vrr {
         d.maxHz = in.maxHz;
         d.batteryTempC = in.batteryTempC;
         d.thermalHot = thermalCaution(in.batteryTempC);
+        d.thermalPause = in.thermalPause;
+        d.thermalPaused = in.thermalPause && in.thermalPaused;
         if (!d.activeParsed) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else if (Float.isNaN(in.maxHz) || in.maxHz < 90f || in.maxHz > 1000f) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else d.state[DOC_ACTIVE] = d.activeHz >= in.maxHz * 0.9f ? DOC_OK : DOC_WARN;
@@ -2555,6 +2638,9 @@ final class Vrr {
         t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
         t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
         t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
+        // v0.1.4 audit: Slack incoming webhook URLs (the path is the secret) and GitLab runner/agent tokens.
+        t = t.replaceAll("(?i)https?://hooks\\.slack\\.com/services/[A-Z0-9]{6,20}/[A-Z0-9]{6,20}/[A-Za-z0-9]{12,64}", "[webhook]");
+        t = t.replaceAll("\\b(?:glrt|glcbt|glimt|gloas)-[A-Za-z0-9_-]{20,}\\b", "[token]");
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
@@ -2565,6 +2651,9 @@ final class Vrr {
         t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
         // v0.1.1 audit: Discord webhook URLs (id + secret token) and Korean business registration numbers.
         t = t.replaceAll("(?i)https?://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{1,25}/[A-Za-z0-9_-]{10,}", "[webhook]");
+        // v0.1.4 audit: X API bearer keys start with 22 A's and a long base64 tail; after the webhook rules so a
+        // Discord token made of A's is already masked as [webhook] (and pure A runs would be caught as [hex] anyway).
+        t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
         t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
         // Whole header lines first, so a credential after a space is not left behind.
         t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");

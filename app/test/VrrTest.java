@@ -357,7 +357,7 @@ public class VrrTest {
         final Vrr.Backup ob = Vrr.parseBackup(Vrr.exportBackup(one));
         yes(ob.ok, "peakOne roundtrip: " + ob.error);
         is(ob.config.peakOne, true);
-        final String old = json.replace(",\n  \"peakOne\": false", "");
+        final String old = json.replace(",\n  \"peakOne\": false,\n  \"thermalPause\": false", "");
         no(old.equals(json), "old backup really lacks peakOne");
         final Vrr.Backup o = Vrr.parseBackup(old);
         yes(o.ok, "0.0.1 backup without peakOne still ok: " + o.error);
@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 13"), "export writes versionCode 13: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 14"), "export writes versionCode 14: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 13,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 13", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 14,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 14", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 13", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 14", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 13", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 14", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1634,8 +1634,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 13);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 13"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 14);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 14"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1648,7 +1648,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1970,8 +1970,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 13);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 13"), "versionCode 13 in export");
+        is(Vrr.VERSION_CODE, 14);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 14"), "versionCode 14 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1982,7 +1982,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names 0.1.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names 0.1.2 in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2193,12 +2193,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title is v0.1.3");
-        yes(Lang.s("s_credit_text").contains("v0.1.3"), "credit text names v0.1.3");
+        yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title is v0.1.3");
+        yes(Lang.s("s_credit_text").contains("v0.1.4"), "credit text names v0.1.3");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.3"), "credit text names v0.1.3 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names v0.1.3 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.4"), "credit text names v0.1.3 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names v0.1.3 in " + code);
         }
         Lang.set("system");
 
@@ -2810,6 +2810,198 @@ public class VrrTest {
         no(Vrr.appRowAbout("com.evil\u0001pkg", Vrr.RATE_120, true).contains("\u0001"), "control chars still cleaned in row");
     }
 
+
+    private static void v014() throws Exception {
+        // --- v0.1.4: six-language strings for the thermal auto-pause toggle, line and updated caption/what's new
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_thermal_pause", "s_thermal_pause_about", "s_thermal_line_off",
+                    "s_thermal_line_watch", "s_thermal_line_paused", "s_thermal_line_unknown"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.4 key " + key + " in " + code);
+            }
+            yes(Lang.s("s_thermal_pause_about").contains("40.0") && Lang.s("s_thermal_pause_about").contains("38.0"),
+                    "thermal about names 40.0 and 38.0 in " + code);
+            yes(Lang.s("s_thermal_pause_about").contains("qoqoqi") && Lang.s("s_thermal_pause_about").contains("80"),
+                    "thermal about names its sources in " + code);
+            yes(Lang.f("s_thermal_line_watch", "31.5°C").contains("31.5°C") && Lang.f("s_thermal_line_watch", "31.5°C").contains("40.0"),
+                    "thermal watch line format in " + code);
+            yes(Lang.f("s_thermal_line_paused", "41.2°C").contains("41.2°C") && Lang.f("s_thermal_line_paused", "41.2°C").contains("38.0"),
+                    "thermal paused line format in " + code);
+            yes(Lang.s("s_battery_heat_caption").contains("40") && Lang.s("s_battery_heat_caption").contains("60"),
+                    "heat caption still names 40 and 60 in " + code);
+        }
+        Lang.set("ko");
+
+        // --- v0.1.4: thermal auto-pause hysteresis (40.0 C pause / 38.0 C resume; off or unreadable never pauses)
+        is(Vrr.THERMAL_PAUSE_C, 40f);
+        is(Vrr.THERMAL_RESUME_C, 38f);
+        no(Vrr.thermalPaused(false, false, 45f), "disabled never pauses even when hot");
+        no(Vrr.thermalPaused(false, true, 45f), "disabled clears an existing pause");
+        no(Vrr.thermalPaused(true, false, 39.9f), "39.9 C does not start a pause");
+        yes(Vrr.thermalPaused(true, false, 40f), "40.0 C starts a pause");
+        yes(Vrr.thermalPaused(true, false, 45f), "45 C pauses");
+        yes(Vrr.thermalPaused(true, true, 39.9f), "paused stays paused at 39.9 C (hysteresis)");
+        yes(Vrr.thermalPaused(true, true, 38.1f), "paused stays paused at 38.1 C");
+        no(Vrr.thermalPaused(true, true, 38f), "38.0 C resumes");
+        no(Vrr.thermalPaused(true, true, 37f), "37 C stays resumed");
+        no(Vrr.thermalPaused(true, false, 38f), "38.0 C does not start a pause");
+        no(Vrr.thermalPaused(true, false, Float.NaN), "NaN does not start a pause");
+        no(Vrr.thermalPaused(true, true, Float.NaN), "NaN while paused clears the pause (never block on a bad read)");
+        no(Vrr.thermalPaused(true, false, Float.POSITIVE_INFINITY), "infinite reading never pauses");
+        no(Vrr.thermalPaused(true, true, 100.1f), "out-of-range hot value never pauses");
+        no(Vrr.thermalPaused(true, true, -40.1f), "out-of-range cold value never pauses");
+        no(Vrr.thermalPaused(true, false, -40f), "-40 C is not hot");
+
+        // --- v0.1.4: sysfs battery temperature (tenths of a degree Celsius), strict parsing
+        is(Vrr.parseBatteryTempTenths("345"), 34.5f);
+        is(Vrr.parseBatteryTempTenths(" 350\n"), 35.0f);
+        is(Vrr.parseBatteryTempTenths("-50"), -5.0f);
+        is(Vrr.parseBatteryTempTenths("-400"), -40.0f);
+        is(Vrr.parseBatteryTempTenths("1000"), 100.0f);
+        is(Vrr.parseBatteryTempTenths("0"), 0.0f);
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("1001")), "100.1 C refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("-401")), "-40.1 C refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("34.5")), "decimal not accepted as tenths");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("abc")), "text refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("")), "empty refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths(null)), "null refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("+350")), "plus sign refused");
+        yes(Float.isNaN(Vrr.parseBatteryTempTenths("12345")), "five digits refused");
+
+        // --- v0.1.4: the shared thermal line (off / watching / paused / unreadable)
+        is(Vrr.thermalPauseLine(false, false, 31.5f), Lang.s("s_thermal_line_off"));
+        is(Vrr.thermalPauseLine(false, true, 41.2f), Lang.s("s_thermal_line_off"));
+        is(Vrr.thermalPauseLine(true, false, 31.5f), Lang.f("s_thermal_line_watch", "31.5°C"));
+        is(Vrr.thermalPauseLine(true, true, 41.2f), Lang.f("s_thermal_line_paused", "41.2°C"));
+        is(Vrr.thermalPauseLine(true, false, Float.NaN), Lang.s("s_thermal_line_unknown"));
+        is(Vrr.thermalPauseLine(true, false, 100.1f), Lang.s("s_thermal_line_unknown"));
+        final String pausedUnknown = Vrr.thermalPauseLine(true, true, Float.NaN);
+        yes(pausedUnknown.contains(Lang.s("s_doc_state_unknown")), "paused with an unreadable app read still says paused");
+
+        // --- v0.1.4: shouldRevote: an active thermal pause holds automatic re-votes, manual votes are not in this path
+        final long t0 = 6_000_000_000L;
+        yes(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, t0, 0, 0, 0, 20, false), "no thermal pause -> revote allowed");
+        no(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, t0, 0, 0, 0, 20, true), "thermal pause holds the automatic re-vote");
+        no(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, true, t0, 0, 0, 0, 20, true), "thermal pause holds even while charging");
+        yes(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, t0, 0, 0, 0, 20), "old 12-arg call never pauses");
+
+        // --- v0.1.4: Doctor row 4 evidence carries the thermal line; evaluateDoctor keeps the fields consistent
+        final Vrr.DoctorIn tin = goodDoctor();
+        tin.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz");
+        tin.batteryTempC = 41.2f;
+        tin.thermalPause = true;
+        tin.thermalPaused = true;
+        final Vrr.Doctor td = Vrr.evaluateDoctor(tin);
+        yes(td.thermalPause && td.thermalPaused, "Doctor keeps the thermal pause fields");
+        final String tdText = Vrr.docDetailText(td, Vrr.DOC_ACTIVE, "");
+        yes(tdText.contains(Lang.f("s_thermal_line_paused", "41.2°C")), "Doctor row 4 shows the paused line: " + tdText);
+        tin.thermalPaused = false;
+        tin.batteryTempC = 31.5f;
+        final Vrr.Doctor tdWatch = Vrr.evaluateDoctor(tin);
+        yes(Vrr.docDetailText(tdWatch, Vrr.DOC_ACTIVE, "").contains(Lang.f("s_thermal_line_watch", "31.5°C")),
+                "Doctor row 4 shows the watching line");
+        tin.thermalPause = false;
+        tin.thermalPaused = true;
+        final Vrr.Doctor tdOff = Vrr.evaluateDoctor(tin);
+        no(tdOff.thermalPaused, "paused is forced off when the toggle is off");
+        yes(Vrr.docDetailText(tdOff, Vrr.DOC_ACTIVE, "").contains(Lang.s("s_thermal_line_off")), "Doctor row 4 shows off");
+        final Vrr.DoctorIn tUnknownIn = goodDoctor();
+        tUnknownIn.thermalPause = true;
+        tUnknownIn.batteryTempC = Float.NaN;
+        yes(Vrr.docDetailText(Vrr.evaluateDoctor(tUnknownIn), Vrr.DOC_ACTIVE, "").contains(Lang.s("s_thermal_line_unknown")),
+                "Doctor row 4 shows the unreadable line");
+
+        // --- v0.1.4: the unified status report carries the thermal line
+        final Vrr.StatusIn repOff = new Vrr.StatusIn();
+        repOff.now = 1000L;
+        repOff.version = "0.1.4";
+        repOff.batteryTempC = 31.5f;
+        final String repOffText = Vrr.stateReport(repOff);
+        yes(repOffText.contains(Lang.s("s_thermal_line_off")), "report carries the off line: " + repOffText);
+        final Vrr.StatusIn repWatch = new Vrr.StatusIn();
+        repWatch.now = 1000L;
+        repWatch.version = "0.1.4";
+        repWatch.batteryTempC = 31.5f;
+        repWatch.thermalPause = true;
+        yes(Vrr.stateReport(repWatch).contains(Lang.f("s_thermal_line_watch", "31.5°C")), "report carries the watching line");
+        final Vrr.StatusIn repPaused = new Vrr.StatusIn();
+        repPaused.now = 1000L;
+        repPaused.version = "0.1.4";
+        repPaused.batteryTempC = 41.2f;
+        repPaused.thermalPause = true;
+        repPaused.thermalPaused = true;
+        final String repPausedText = Vrr.stateReport(repPaused);
+        yes(repPausedText.contains(Lang.f("s_thermal_line_paused", "41.2°C")), "report carries the paused line");
+        yes(repPausedText.contains(Lang.s("s_battery_heat_caption")), "hot report still carries the heat caption");
+        final Vrr.StatusIn repUnknown = new Vrr.StatusIn();
+        repUnknown.now = 1000L;
+        repUnknown.thermalPause = true;
+        repUnknown.batteryTempC = Float.NaN;
+        yes(Vrr.stateReport(repUnknown).contains(Lang.s("s_thermal_line_unknown")), "report carries the unreadable line");
+
+        // --- v0.1.4: backup JSON thermalPause (optional, default off), diff preview, validation
+        final String baseJson = Vrr.exportBackup(new Vrr.Config());
+        yes(baseJson.contains("\"thermalPause\": false"), "export writes thermalPause false by default");
+        final Vrr.Config tc = new Vrr.Config();
+        tc.thermalPause = true;
+        final String tj = Vrr.exportBackup(tc);
+        yes(tj.contains("\"thermalPause\": true"), "export writes thermalPause true");
+        final Vrr.Backup tb = Vrr.parseBackup(tj);
+        yes(tb.ok && tb.config.thermalPause, "thermalPause roundtrip: " + tb.error);
+        final String oldNoThermal = baseJson.replace(",\n  \"thermalPause\": false", "");
+        no(oldNoThermal.equals(baseJson), "old-style backup really lacks thermalPause");
+        final Vrr.Backup ot = Vrr.parseBackup(oldNoThermal);
+        yes(ot.ok && !ot.config.thermalPause, "backup without thermalPause restores with it off: " + ot.error);
+        final Vrr.Backup badT = Vrr.parseBackup(baseJson.replace("\"thermalPause\": false", "\"thermalPause\": 1"));
+        no(badT.ok, "thermalPause as number refused");
+        is(badT.error, "field:thermalPause:not_boolean");
+        no(Vrr.parseBackup(baseJson.replace("\"thermalPause\": false", "\"thermalPause\": \"true\"")).ok, "thermalPause as string refused");
+        final Vrr.Diff tdDiff = Vrr.diffBackup(new Vrr.Config(), tc);
+        yes(tdDiff.fields.contains("thermalPause"), "diff lists thermalPause: " + tdDiff.fields);
+        is(tdDiff.before.get(tdDiff.fields.indexOf("thermalPause")), "false");
+        is(tdDiff.after.get(tdDiff.fields.indexOf("thermalPause")), "true");
+        yes(Vrr.diffBackup(tc, tc).noChange(), "same thermalPause has no diff");
+
+        // --- v0.1.4 audit: new mask patterns (assembled at runtime, no token literals in the source)
+        final String slackHook = "https://hooks.slack.com/" + "services/T" + "12345678/B" + "12345678/" + "x".repeat(24);
+        final String swMasked = Vrr.mask("hook " + slackHook + " end");
+        no(swMasked.contains("x".repeat(24)), "v0.1.4 Slack webhook masked: " + swMasked);
+        is(swMasked, "hook [webhook] end");
+        yes(Vrr.mask("see https://hooks.slack.com/other/path end").contains("https://hooks.slack.com/other/path"),
+                "ordinary Slack URL untouched");
+        final String glrt = cat("glrt-", "abcdefghijklmnopqrstuvwx123456");
+        final String xbearer = "A".repeat(24) + "abcdefghijklmnopqrstuvwx";
+        final String tok2 = Vrr.mask("a " + glrt + " b " + xbearer + " end");
+        no(tok2.contains(glrt) || tok2.contains(xbearer), "v0.1.4 GitLab runner / X bearer tokens masked: " + tok2);
+        yes(tok2.startsWith("a [token] b [token]"), "v0.1.4 token text around masked: " + tok2);
+        final String keep2 = "key-value services AC power 2026-12-28 ver 0.1.4";
+        is(Vrr.mask(keep2), keep2);
+
+        // --- v0.1.4 audit: JSON numbers with a leading zero are refused as numbers, not as a later comma error
+        try {
+            Vrr.parse("01");
+            yes(false, "leading zero number must be refused");
+        } catch (Vrr.Bad e) {
+            yes(e.getMessage().startsWith("number"), "leading zero reports number: " + e.getMessage());
+        }
+        try {
+            Vrr.parse("{\"a\": 00}");
+            yes(false, "00 value must be refused");
+        } catch (Vrr.Bad e) {
+            yes(e.getMessage().startsWith("number"), "00 value reports number: " + e.getMessage());
+        }
+        try {
+            Vrr.parse("[01]");
+            yes(false, "01 in an array must be refused");
+        } catch (Vrr.Bad e) {
+            yes(e.getMessage().startsWith("number"), "01 in an array reports number: " + e.getMessage());
+        }
+        yes(Vrr.parse("0.5").num.equals("0.5"), "0.5 still parses");
+        yes(Vrr.parse("0e1").num.equals("0e1"), "0e1 still parses");
+        yes(Vrr.parse("-0").num.equals("-0"), "-0 still parses");
+    }
+
     private static java.util.Map<String, Integer> hostilePresets(int n) {
         final java.util.HashMap<String, Integer> m = new java.util.HashMap<>();
         for (int i = 0; i < n; ++i) {
@@ -2834,7 +3026,8 @@ public class VrrTest {
                 "mask pypi long", "mask url query long", "mask landline long", "mask amex long",
                 "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge",
                 "mask ntn long", "mask secret legacy long", "mask google refresh long", "mask dotted phone long", "mask ipv6 trailing colons",
-                "mask gsk long", "mask xai long", "mask dotted mac long", "mask intl phone long", "mask twilio sid long", "pruneListText huge"};
+                "mask gsk long", "mask xai long", "mask dotted mac long", "mask intl phone long", "mask twilio sid long", "pruneListText huge",
+                "mask slack webhook long", "mask glrt long", "mask xbearer long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -2946,7 +3139,10 @@ public class VrrTest {
                     final java.util.ArrayList<String> huge = new java.util.ArrayList<>();
                     for (int i = 0; i < 2000; ++i) huge.add("x".repeat(500));
                     Vrr.pruneListText(huge, Vrr.PRUNE_LIST_MAX);
-                }};
+                },
+                () -> Vrr.mask("https://hooks.slack.com/services/T12345678/B12345678/" + a200),
+                () -> Vrr.mask("glrt-" + a200),
+                () -> Vrr.mask("A".repeat(22) + a200)};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -2995,6 +3191,7 @@ public class VrrTest {
         v011();
         v012();
         v013();
+        v014();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

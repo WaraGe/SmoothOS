@@ -7,8 +7,8 @@
 안드로이드 화면의 프레임 사이에 새 프레임을 넣어 주는 앱 **SmoothOS**입니다. 오픈소스 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25(엔진 2)** 를 바탕으로, OPPO Pad Mini **OPD2515 (ColorOS 17.0.1.201 CN01)** 의 **TouchIdle(OTI)** 정책 때문에 마지막 터치 후 2.5~3.5초가 지나면 SW 그리기만 60Hz로 떨어지는 문제를 **비루팅(순정)과 임시 루팅(su) 두 모드**에서 최대한 해결하도록 고친 수정판입니다.
 
 - 앱 이름: **SmoothOS** · 패키지: **`dev.warage.smoothos`** · 저장소: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 지금 버전은 **0.1.3** (versionCode 13)이고, 엔진 **2**가 들어 있습니다.
-- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.1.3.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
+- 지금 버전은 **0.1.4** (versionCode 14)이고, 엔진 **2**가 들어 있습니다.
+- [**내려받기**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.1.4.apk` + `.sha256`) · [변경 내역](CHANGELOG.md) · [ColorOS 17 기술 메모](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **실기기 검증 전입니다.** OPD2515 순정과 임시 루팅 어느 쪽에서도 아직 실기기로 확인하지 않았고, 코드·단위 테스트(JVM)만 통과했습니다. TouchIdle 해제·120Hz 투표·주사율 설정·자동 재투표·게임 어시스턴트 우회는 모두 기기에서 결과를 직접 확인해야 합니다. 앱 안에도 같은 한계를 표시합니다.
@@ -77,6 +77,9 @@
 - **미설치 앱 프리셋만 일괄 정리 (v0.1.3):** `appRate.*` 프리셋 중 실제로 `NameNotFoundException`으로 확인된 미설치 앱이 1개 이상일 때만 앱별 주사율 접기에 **`[미설치 프리셋 정리 (N개)]`** 버튼이 나타납니다. 탭하면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`에 지울 패키지 목록(최대 20개, 나머지는 “외 N개”)을 보여 주고, 확인하면 해당 `appRate.*`만 삭제합니다(설치된 앱 프리셋·전역 120Hz 투표·설정·테마 유지). 설치 여부는 `NameNotFoundException`만 미설치로 보고 제한·오류는 설치됨으로 보수 처리합니다.
 - **배터리 온도 한 줄 표시 (v0.1.3):** 120Hz 페이지 상태 요약·진단 요약·통합 상태 보고서에 **`배터리 XX.X°C`** 한 줄을 표시합니다(권한 없는 `ACTION_BATTERY_CHANGED` 스티키 읽기, 20초 캐시, 읽기 실패 시 `미확인`). 40°C 이상이면 시스템이 화면을 60Hz로 제한할 수 있다는 발열 보호 주의 캡션을 붙이고, 뜨거운 동안은 자동 재투표를 잠시 끄도록 안내합니다.
 - **자체 발굴 (v0.1.3, `web_search` 1회 — 원리만 참고, 코드 미복사) + v0.1.3 감사:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 README 문제 해결 표의 “기기가 너무 뜨거움 → 홈의 120Hz 유지를 끄면 시스템이 60Hz로 내려가도록 두고, 그동안 60fps 게임 보간은 쉽니다”를 발열 보호 캡션에 반영했습니다. 감사에서는 유효한 이모지(서로게이트 쌍)가 검색·정리에서 사라지던 문제(`clean`/`foldSpaces`), 토큰 마스킹 누락(xAI·Groq·Perplexity·Linear·Replicate·Neon·Supabase·Vercel·Docker·DigitalOcean OAuth·Mailgun·Twilio SID·점 MAC·+82 휴대전화), 타일 연타 경합(`AtomicBoolean`), `setDynamicShortcuts` 반환값 미확인, `ColorOs.readDisplay` 부분 갱신, `restoreSettings(null)` NPE, `importConfig` 값 정제 누락, `Update` 작업 스레드 `Error` 시 `busy` 고착, `Broker` 상태 필드 가시성(`volatile`)과 인자 가드를 고쳤습니다. **권한 9개 그대로, `.github/workflows` 추가 없음.**
+- **과열 시 자동 재투표 일시 중단 토글 (v0.1.4, 기본 OFF):** 120Hz 페이지 자동 재투표 접기에 **`[과열 시 자동 재투표 일시 중단]`** 토글을 추가했습니다(새 권한 없음). 켜 두면 배터리가 **40.0°C 이상**일 때 **자동 재투표만** 일시 중단하고 **38.0°C 이하**로 내려오면 자동 재개합니다(히스테리시스). **수동 투표·앱별 지정·빠른 설정 타일은 언제든 허용**되고, 온도를 읽지 못하면(NaN·범위 밖) 멈추지 않습니다. `Broker`가 sysfs 배터리 온도를 20초 캐시로 읽어 실제로 자동 재투표를 멈추고 `STATUS`에 `thermalPaused`를 담습니다.
+- **일관된 표시·백업 (v0.1.4):** 토글 상태·현재 일시 중단 여부·배터리 온도가 **120Hz 페이지 상태 줄**·**120Hz Doctor 4번 행 근거**·**진단 요약**·**통합 상태 보고서**에 같은 문장(`꺼짐 / 감시 중 / 작동 중 / 온도 미확인`, 6개 언어)으로 표시됩니다. 40°C 발열 캡션도 “[과열 시 자동 재투표 일시 중단]을 켜 두세요”를 함께 안내합니다. 백업/복원 JSON·복원 Diff 미리보기에는 선택 필드 `thermalPause`가 들어가며(0.1.3 이하 백업은 꺼짐으로 복원), 앱의 `ColorOs.export`/`importConfig`에도 반영합니다.
+- **자체 발굴 (v0.1.4, `web_search` 1회 — 원리만 참고, 코드 미복사) + v0.1.4 감사:** [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)의 “투표는 시스템이 받아들인 요청일 뿐이고 유휴·발열·앱 정책이 실제 모드를 낮출 수 있다”는 설명과 **발열 보호(80) > `PRIORITY_MEMC`(70)** 우선순위 표, [snoozeGG/LSFG4-Android](https://github.com/snoozeGG/LSFG4-Android) 2026-12-24 사전판의 기본 꺼짐 `Keep 120 Hz (test)` 안내를 토글 설명에 반영했습니다. 감사에서는 `Broker.tell()` 스레드 시작 실패 고착·`appops` 출력 스트림 누수, `MainActivity` `act`/`reread`/`applyBackup`의 `Error`·예외 시 고착, `Vrr.mask` 누락(Slack 인커밍 웹훅·GitLab 러너 토큰·X API Bearer), JSON 숫자 선행 0(`01`) 오류를 고쳤습니다. **권한 9개 그대로, `.github/workflows` 추가 없음.**
 - **상태 변화 감지 · 최근 점검 변화 이력 (v0.0.9):** `120Hz Doctor`·진단이 끝날 때마다 주요 스냅샷(`boot_id`/부팅 시각, `TouchIdle mEnable`, `mount --bind`, `force_pad_floor_fps`, `peak_refresh_rate`, `min_refresh_rate`, 실제 활성 모드)을 이 기기에 **최대 16건**(`SharedPreferences`, 권한 추가 없음) 저장합니다. 직전 기록과 비교해 풀림·변경(`mEnable false → true`, `mount 유지 → 해제`, `floor 60 → 0`, `peak 120 → 60`, 활성 모드 하락, 재부팅 감지)이 있으면 **120Hz 페이지 맨 위에 변화 경고 배지**를 표시하고, 접이식 **최근 점검 변화 이력** 카드에서 최신순 기록과 **`[이력 비우기 (N건)]`**(불투명 `Ui.dialog`가 지울 개수를 표시)를 제공합니다. 같은 상태가 반복되면 새 줄 대신 시각만 갱신하고, 손상된 JSON·비정상 필드·8KB 경계 잘림은 완전한 항목만 살려 안전하게 복구합니다(실패해도 앱은 멈추지 않음).
 - **비루팅(순정) 실전 체크 3가지 (v0.0.9):** Doctor 카드 아래 접이식 안내에 ① 시스템 디스플레이 설정(화면 주사율 ‘높음’/‘자동’ — ‘표준/60Hz’면 투표도 무시) ② 게임 어시스턴트에 게임 등록 ③ 전역 120Hz 투표와 앱별 지정의 배타성(Doctor 6번 행 충돌 안내)을 6개 언어로 정리했습니다. 해외 기기·앱 보고 기반이며 OPD2515에서 모두 확인하지 못했다고 앱에 명시합니다.
 - **자체 발굴 (v0.0.9, `web_search` 1회 — 원리만 참고, 코드 미복사):** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG 0.23.5·0.24에서 OPD2515(Android 17)는 앱의 낮은 주사율 요청을 막는 설정을 넣자 화면이 120Hz로 돌아왔고, 30초 안에 6번 떨어지면 1·2·4·8분으로 쉬는 이유는 “자주 오르내리면 60Hz에 머무는 것보다 보기 나쁘다”는 관찰이 있었습니다. 반영: 자동 재투표 접기에 6개 언어 주의문(`s_autorevote_caution`: 잦은 되돌림은 오르내림이 더 눈에 띌 수 있고 10분 8회·쿨다운으로 제한하니 계속 떨어지면 쿨다운을 늘리라)을 추가했습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·릴리스 노트에 기록했습니다.
@@ -112,7 +115,7 @@
 
 ## 설치와 사용
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.1.3.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-0.1.4.apk`를 받아 설치합니다 (Android 12 이상, arm64). 원본과 패키지명이 달라 나란히 설치할 수 있습니다.
 2. 보간을 쓰려면 앱의 **연결** 페이지에서 이 기기에 등록하거나(와이파이 + 무선 디버깅) 같은 기기의 adb로 연결합니다. 등록·자동 연결 방식은 원본 v0.25와 같고, **별도 Shizuku 앱은 필요 없습니다** (앱의 adb 셸 도우미가 같은 역할).
 3. **120Hz** 페이지에서:
    - 상태 배지(임시 루팅/비루팅)와 TouchIdle·마운트·현재 주사율을 확인합니다.
@@ -157,6 +160,7 @@ bash tools/test.sh
 - **v0.1.1 미검증:** Doctor 행 탭 다이얼로그(판정·근거·용어·복사 명령)의 360dp·태블릿 가로 레이아웃과 TalkBack, `[보고서 공유]`의 Android 공유 시트 동작·공유 대상 앱, 활성 모드 주의점 표시, 용어 2개 추가는 OPD2515 실기기에서 확인 전입니다.
 - **v0.1.2 미검증:** 앱 필터 칩 3개(전체/지정됨/미지정·개수)와 `(미설치)` 표시, 0건 안내·초기화 버튼, Doctor 요약 배지·탭 전환의 360dp·태블릿 가로 레이아웃과 TalkBack, 배터리 온도(`ACTION_BATTERY_CHANGED` 스티키 브로드캐스트) 읽기와 40°C 발열 보호 주의 표시는 OPD2515 실기기에서 확인 전입니다. 배터리 온도를 못 읽으면 발열 주의를 표시하지 않으며, 발열 보호 주의는 배터리 온도만 보는 보수적 안내입니다. `(미설치)` 판정은 이름 없음만 미설치로 보고 제한·오류는 설치됨으로 보수 처리하며, 미설치 앱의 프리셋은 자동 삭제하지 않습니다.
 - **v0.1.3 미검증:** `[미설치 프리셋 정리 (N개)]` 버튼·확인 창(최대 20개+외 N개)과 삭제 동작, 120Hz 페이지 상태 요약의 `배터리 XX.X°C` 줄·40°C 발열 캡션, 진단 요약·통합 보고서의 배터리 줄은 OPD2515 실기기에서 확인 전입니다. 배터리 온도를 못 읽으면 `미확인`으로 표시하며, 40°C 기준은 보수적 안내입니다. 미설치 판정은 이름 없음만 미설치로 보고 제한·오류는 설치됨으로 처리하며, 설치된 앱 프리셋·전역 투표·설정은 건드리지 않습니다.
+- **v0.1.4 미검증:** `[과열 시 자동 재투표 일시 중단]` 토글·120Hz 페이지 상태 줄·Doctor 4번 행 문장·진단 요약·통합 보고서·백업 Diff의 360dp·태블릿 가로 줄바꿈과 TalkBack, sysfs `/sys/class/power_supply/battery/temp`의 adb shell 읽기 권한과 실제 40°C 이상 일시 중단·38°C 이하 재개 동작은 OPD2515 실기기에서 확인 전입니다. 40.0°C/38.0°C는 보수적 기준이며 온도를 못 읽으면 멈추지 않습니다. 앱 표시는 Broker `STATUS.thermalPaused`(미연결 시 앱 배터리 읽기 기준)를 씁니다.
 - **v0.0.9 미검증:** 변화 경고 배지·최근 점검 변화 이력 카드·이력 비우기 확인 창의 360dp·태블릿 가로 줄바꿈과 TalkBack, 비루팅 체크 3가지·자동 재투표 주의문 표시, 8KB 경계 복구 동작은 OPD2515 실기기에서 확인 전입니다. 스냅샷은 앱이 진단을 완료했을 때만 기록되며, 비루팅·`dumpsys` 실패 시 `mount`·`TouchIdle`은 미상으로 남아 변화 비교에서 빠집니다.
 - **비루팅:** TouchIdle JSON 자체는 끌 수 없습니다. `force_pad_floor_fps`는 유휴 하한을 최대 60Hz까지만 올립니다. ColorOS 17은 `peak_refresh_rate`/`min_refresh_rate`를 덮어쓸 수 있습니다.
 - **임시 루팅:** 완전 재부팅하면 bind-mount가 풀려 순정으로 돌아갑니다. 소프트 리부팅 중에는 화면이 10~20초 꺼질 수 있습니다. 키가 하나라도 없으면 적용을 거부합니다.
@@ -192,8 +196,9 @@ SmoothOS는 아직 OPD2515 실기기 확인 전이라 비어 있습니다. 원�
   - v0.1.1: Doctor 행별 원탭 상세/조치 다이얼로그(판정·근거·용어·복사 전용 명령), 보고서 공유(ACTION_SEND·마스킹·새 권한 없음), 용어 2개 추가(보간 도우미/임시 루팅·활성 모드), 활성 모드 주의점(자체 발굴), 감사 수정.
   - v0.1.2: 앱별 프리셋 필터 칩(전체/지정됨/미지정·개수·미설치 표시), 0건 원인 안내·초기화, Doctor 요약 배지·필터 개수 연동, 배터리 40°C 발열 보호 주의점(자체 발굴), 감사 수정(첫 빌드 Doctor 필터 크래시·NaN·이력 경합·60Hz 최대값·체크섬·단조 시계·마스킹).
   - v0.1.3: 미설치 앱 프리셋만 일괄 정리(확인 창·최대 20개+외 N개, 설치된 프리셋·전역 투표·설정 유지), 120Hz 페이지·진단·통합 보고서의 배터리 XX.X°C 한 줄과 40°C 발열 보호 캡션(자체 발굴), 감사 수정(이모지 서로게이트 쌍 보존·마스킹 확대·타일 경합·바로가기 반환값·표시 상태 부분 갱신·가져오기 정제·Error 시 busy 고착·Broker 가시성).
+  - v0.1.4: 과열 시 자동 재투표 일시 중단 토글(기본 OFF·40.0/38.0°C 히스테리시스·수동 투표 항상 허용·온도 미확인 시 멈추지 않음), Broker sysfs 배터리 온도 읽기와 STATUS thermalPaused, 120Hz 페이지·Doctor 4번 행·진단·통합 보고서·백업 JSON/Diff 반영, 감사 수정(Broker tell 고착·appops 누수, act/reread/applyBackup 고착, Slack 웹훅·GitLab 러너 토큰·X Bearer 마스킹, JSON 선행 0).
   - v0.0.9: Doctor 상태 변화 감지·최근 점검 변화 이력(최대 16건·8KB 안전 복구·이력 비우기), 비루팅 실전 체크 3가지, 자동 재투표 주의(자체 발굴), JSON 파서·마스킹·업데이트·브로커 감사 수정.
-  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.1.3(versionCode 13), 새 런처 아이콘(adaptive + legacy + round).
+  - 패키지명 `local.fg.control` → `dev.warage.smoothos`, 앱 이름 SmoothOS, 버전 0.1.4(versionCode 14), 새 런처 아이콘(adaptive + legacy + round).
   - ColorOS 17 TouchIdle 해제: `oplus_vrr_config.json` 키 검사·비파괴 사본 패치·`nsenter -t 1 -m mount --bind`·소프트 리부팅·원탭 `umount` 복원·진단.
   - 비루팅 주사율 방어: 120Hz 투표, 보간 중 자동 재투표(쿨다운/배터리/횟수 제한), 5개 주사율 설정 읽기·적용·원상복구, 게임 어시스턴트 안내.
   - 6개 언어 추가 UI, 순수 화이트/블랙 테마(시스템/라이트/다크), 아코디언 설정, WaraGe/SmoothOS 자동 업데이트(진행률·재시도·기존 APK 보존·sha256), 진단 마스킹, 설정 백업/복원 JSON, CMD/PowerShell/Shell 명령 도우미.

@@ -247,6 +247,7 @@ final class Link {
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         b.putBoolean("autoRevote", prefs.getBoolean("autoRevote", true));
+        b.putBoolean("thermalPause", prefs.getBoolean("thermalPause", false));  // v0.1.4: thermal auto-pause (default OFF)
         b.putInt("revoteCooldownSec", prefs.getInt("revoteCooldownSec", 20));
         b.putBoolean("backoffReset", backoffReset.getAndSet(false));  // v0.1.0: one-shot manual back-off reset
         SEND.execute(() -> {
