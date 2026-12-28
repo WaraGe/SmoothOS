@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.3.0 (2026-12-28)
+
+`v0.2.9` 위에 업데이트할 수 있는 마이너 버전입니다(versionCode 30). 이번 버전은 **120Hz Doctor의 발열·온도 판정 행(4번 행)과 행 상세 다이얼로그에 배터리 온도 만료 사유를 통합**해 만료된 온도를 단순 `미확인`이 아니라 **`갱신 오래됨(5분 초과 · 마지막 성공 N분 전)`** 또는 **`갱신 시각 역행으로 만료(기기 시계가 뒤로 감)`**으로 정직하게 구분해 보여 주고(`Vrr.Doctor`·`DoctorIn`의 `batteryStaleKind`·`batteryStaleAgeMs`, 5인자 `Vrr.thermalPauseLine`, `ColorOs.refreshDoctor`), 자체 발굴로 **상류 PR #54(2026-12-24)의 ‘30fps 게임을 120fps로’ 최근 24장 평균 판단·간격 고르게 연동**을 Glossary SmoothEngine 3 주의문(`g_smoothengine_caveat`, 6개 언어)에 더했으며, 심층 감사로 **`Vrr.batteryStaleKind`·`batteryStale`의 `now - goodAt` 오버플로**, **`Packs.take` 실패 시 직전 엔진 파일 유실**, **`Packs.custom(false)`의 대기 중 `asking` 잔존**을 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
+
+### 120Hz Doctor 배터리 온도 만료 사유 통합 (v0.3.0)
+
+- **문제:** `v0.2.9`는 배터리 온도가 5분 넘게 갱신되지 않아 만료됐을 때 진단 요약·통합 보고서·120Hz 페이지의 배터리 줄과 발열 일시 중단 줄에는 사유를 보여 줬지만, 화면 맨 위 **120Hz Doctor의 4번 행(실제 활성 디스플레이 모드)과 행 상세 다이얼로그**에는 발열 줄이 `발열 일시 중단: 꺼짐` 또는 `…배터리 온도를 읽지 못해 멈추지 않음`으로만 보여, 왜 온도를 확인할 수 없는지(한 번도 못 읽음 / 5분 넘게 갱신 실패 / 시계 역행)가 드러나지 않았습니다.
+- **판정 전달:** `Vrr.DoctorIn`·`Vrr.Doctor`에 `batteryStaleKind`(0 신선·모름, 1 갱신 오래됨, 2 시계 역행)·`batteryStaleAgeMs`(마지막 성공 이후 ms, 기록 없으면 -1)를 추가했습니다. `Vrr.evaluateDoctor`는 신선한 온도면 사유를 OK/-1로 정규화해 남은 사유가 신선한 값에 붙지 않게 하고, `ColorOs.refreshDoctor`가 `readBatteryTempC`가 기억한 `batteryStaleKind`·`batteryStaleAgeMs`를 그대로 전달합니다.
+- **문구:** 5인자 `Vrr.thermalPauseLine(enabled, paused, tempC, staleKind, staleAgeMs)`를 추가했습니다. 신선한 값이면 기존 3인자와 **바이트 그대로 같은 문장**(`발열 일시 중단: 꺼짐`, `켜짐 — 감시 중 (배터리 31.5°C, 40.0°C 이상에서 멈춤)`, `일시 중단 중 (배터리 40.2°C, 38.0°C 이하에서 재개)`)이고, 만료된 값(비정상·범위 밖·미확인)이면 기존 문장 끝에 ` · `와 기존 6개 언어 만료 사유 문구(`s_battery_stale_reason`·`s_battery_stale_clock`)를 붙입니다. 토글이 기본 OFF여도 만료 사유는 표시되며, 한 번도 못 읽은 값은 사유 없이 기존 문장 그대로입니다. 새 문자열 키는 추가하지 않았습니다.
+- **표시 경로:** `Vrr.docDetailText`의 4번 행 근거가 5인자 `thermalPauseLine`을 쓰므로 Doctor 카드와 행 상세 다이얼로그(`Vrr.docRowDialogText`가 같은 `docDetailText`를 근거로 사용)에 자동 반영되고, `Vrr.stateReport`의 통합 보고서 발열 줄과 `MainActivity.refreshSmooth`의 120Hz 페이지 발열 줄도 같은 5인자 문장을 씁니다. 새 권한은 없습니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** 상류 [qoqoqi/android-frame-interpolation PR #54](https://github.com/qoqoqi/android-frame-interpolation/pull/54) “30fps 게임을 120fps로: 기준 근처에서 오가던 것과 간격 고르게를 끄면 안 되던 것 고침”(2026-12-24 병합, +72 -28 in 10 files).
+- **내용:** 실험실의 **30fps 게임을 120fps로**는 120Hz에서 48fps 바로 아래나 26.6fps 근처처럼 기준 근처 fps에서 그림을 한 장 넣는 방식과 여러 장 넣는 방식을 1분에 수백 번 오가던 문제를 최근 24장의 평균 간격으로 판단하고 기준을 확실히 넘어야 방식을 바꾸도록 고쳤고, 이 옵션을 켜면 **간격 고르게(Even spacing)** 가 함께 켜지며 간격 고르게를 끄면 이 옵션도 꺼지도록 했습니다. 상류 PR의 Retroid Pocket Duo 시험 표에는 47.9fps가 0.22.1에서 약 114fps(간격 들쭉날쭉) → 이 PR에서 약 96fps(한 방식 유지), 26.6fps가 약 76fps → 약 119fps로 적혀 있고, 30/40/60fps는 약 118/120/118fps였습니다.
+- **반영:** Glossary SmoothEngine 3 주의문 `g_smoothengine_caveat`(6개 언어)에 “120Hz에서 48fps 바로 아래·26.6fps 근처는 최근 24장 평균으로 판단하고, 켜면 ‘간격 고르게’가 함께 켜집니다(상류 PR #54, 2026-12-24, OPD2515 미측정)”를 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다. 코드는 복사하지 않았고 상류 고지·라이선스(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다.
+
+### 심층 감사 — 버그 수정 3건 + `VrrTest` v030 회귀
+
+- **① 시계 역행 판정의 뺄셈 오버플로 (`Vrr.batteryStaleKind`·`Vrr.batteryStale`):** 두 함수가 `now - goodAt`을 먼저 계산한 뒤 음수인지 봤습니다. `now`가 `Long.MIN_VALUE`, `goodAt`이 양수처럼 극단적인 값이면 뺄셈이 큰 양수로 넘쳐 **시계 역행이 “갱신 오래됨(5분 초과)”로 잘못 분류**될 수 있었습니다. 이제 `now < goodAt`을 먼저 검사해 오버플로 없이 `BATTERY_AGE_CLOCK`/stale로 판정합니다(`batteryAgeMs`는 기존처럼 `now <= goodAt`이면 0). `VrrTest`에 `Long.MIN_VALUE`/`Long.MAX_VALUE` 경계 회귀를 추가했습니다.
+- **② 새 엔진 이동 실패 시 직전 엔진 파일 유실 (`Packs.take`):** 기존 엔진을 `engine-before.dll`로 옮긴 뒤 새 엔진을 `engine.dll` 자리에 옮기다 `IOException`이 나면, 예외만 위로 던지고 **`engine.dll`은 사라진 채** 메모리의 `pack`은 옛 엔진을 가리키고 `before`도 `engine-before.dll`을 가리켜 다음 재시작 시 내장 엔진으로 폴백되고 복구 파일이 고아가 될 수 있었습니다. 이제 실패 시 `engine-before.dll`을 `engine.dll`로 되돌리고 `before`를 이전 값으로 복원합니다(복원까지 실패하면 `before`에 옛 엔진을 남겨 `drop()`이 되돌릴 수 있게 함).
+- **③ 직접 만든 엔진을 끌 때 대기 중 신뢰 질문 잔존 (`Packs.custom(false)`):** 서명 확인 대화상자(`Packs.asking`)가 떠 있는 상태에서 사용자가 직접 만든 엔진 허용을 끄면 `asking`이 남아 다음 새로 고침에서 다시 “믿고 쓰기” 대화상자가 뜨고, 그 버튼을 눌러도 `custom()`이 꺼져 있어 `take()`가 거부하며 문제 메시지만 남겼습니다. 이제 `custom(c, false)`가 `asking = null`로 대기 질문을 함께 취소합니다.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했고 위 항목 외 새 결함은 발견되지 않았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 30`, `Update.VERSION = "0.3.0"`(`USER_AGENT = SmoothOS/0.3.0`), `AndroidManifest.xml` versionCode 30 / versionName 0.3.0, `tools/test.sh` 기대값 30.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.3.0 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,672 checks**(v0.3.0 회귀 116건 추가), `api check ok (minSdk 31)`(10,339개 참조/104클래스, API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. Doctor 4번 행·상세 다이얼로그의 배터리 만료 사유 표시(`batteryStaleKind`·`batteryStaleAgeMs`·5인자 `thermalPauseLine`), `Packs.take` 복구, `Packs.custom(false)`의 `asking` 정리는 JVM 테스트·코드 점검·컴파일 기준입니다.
+- 상류 PR #54의 48fps·26.6fps 기준 근처 동작과 47.9/26.6fps 표 수치는 상류 PR 기록(Retroid Pocket Duo 시험)이며 OPD2515에서 측정하지 않았습니다.
+
 ## 0.2.9 (2026-12-28)
 
 `v0.2.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 29). 이번 버전은 배터리 온도가 5분 넘게 갱신되지 않아 만료됐을 때 단순 `미확인` 대신 **`갱신 오래됨(5분 초과 · 마지막 성공 N분 전)`**처럼 원인을 함께 보여 주도록 진단·통합 보고서·120Hz 페이지의 배터리 줄을 보강했고(`Broker.status`의 `batteryTempStaleKind`·`batteryTempAgeMs`, `Vrr.batteryStaleKind`·`batteryStaleText`·`batteryStaleKo`·`batteryLine`), 자체 발굴로 **해외 ColorOS 17 대응 모듈 OShin v17.1.3955**의 “동영상 재생 중 30/60Hz 잠금·고온 제한(高温限速), 최고 주사율을 잠글 때 최저 주사율도 함께 조정하면 자동 하락이 줄어듦”을 120Hz 투표 안내(`s_vote_note`, 6개 언어)에 더했으며, 심층 감사로 **비동기 dumpsys 폴백 예약이 거부될 때 5분이 안 지난 정상 온도까지 즉시 지우던 `Broker.readBatteryTempC`**와 **연결이 끊긴 브로커의 캐시된 마지막 상태 번들을 읽던 `MainActivity`(`refreshSmooth`·`reportInputs`·`refresh`)**를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).

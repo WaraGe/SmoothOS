@@ -1933,7 +1933,9 @@ public class MainActivity extends Activity {
             // v0.1.4: the thermal auto-pause line (off / watching / paused / unreadable), the same sentence as Doctor row 4 and the report.
             if (smoothThermal != null) {
                 final boolean thermalOn = Link.prefs.getBoolean("thermalPause", false);
-                Ui.say(smoothThermal, Vrr.thermalPauseLine(thermalOn, ColorOs.thermalPausedNow(this, thermalOn, batteryC), batteryC));
+                // v0.3.0: an expired battery reading says why here too (same sentence as Doctor row 4).
+                Ui.say(smoothThermal, Vrr.thermalPauseLine(thermalOn, ColorOs.thermalPausedNow(this, thermalOn, batteryC), batteryC,
+                        ColorOs.batteryStaleKind, ColorOs.batteryStaleAgeMs));
             }
         }
         final String modeList = Vrr.formatHzList(ColorOs.supportedHZ);

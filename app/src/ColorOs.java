@@ -1291,6 +1291,9 @@ final class ColorOs {
         in.fps = t != null ? t.displayRate : -1f;
         in.batteryTempC = readBatteryTempC(c);  // v0.1.2: thermal-protection caution in Doctor row 4
         in.batterySource = batterySource;  // v0.1.5: sysfs / dumpsys / broadcast / ""
+        // v0.3.0: carry why an expired reading is unconfirmed into Doctor row 4 (and its dialog), like the battery line.
+        in.batteryStaleKind = batteryStaleKind;
+        in.batteryStaleAgeMs = batteryStaleAgeMs;
         // v0.1.4: the optional thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = prefs(c).getBoolean("thermalPause", false);
         in.thermalPaused = thermalPausedNow(c, in.thermalPause, in.batteryTempC);

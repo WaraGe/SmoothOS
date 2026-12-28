@@ -100,7 +100,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 29;
+    static final int VERSION_CODE = 30;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2341,8 +2341,10 @@ final class Vrr {
      */
     static boolean batteryStale(long now, long goodAt, long maxAgeMs) {
         if (goodAt <= 0) return true;  // no successful reading on record: the value is NaN already (or untrustworthy)
-        final long age = now - goodAt;
-        return age < 0 || age >= maxAgeMs;
+        // v0.3.0 audit: compare before subtracting. With a far negative now (Long.MIN_VALUE) and a positive goodAt,
+        // now - goodAt overflows to a large positive age; this order keeps the clock-backwards reading stale without it.
+        if (now < goodAt) return true;
+        return now - goodAt >= maxAgeMs;
     }
 
     /**
@@ -2361,9 +2363,11 @@ final class Vrr {
      */
     static int batteryStaleKind(long now, long goodAt, long maxAgeMs) {
         if (goodAt <= 0) return BATTERY_AGE_OK;
-        final long age = now - goodAt;
-        if (age < 0) return BATTERY_AGE_CLOCK;
-        return age >= maxAgeMs ? BATTERY_AGE_OLD : BATTERY_AGE_OK;
+        // v0.3.0 audit: test the backwards clock before subtracting, so now - goodAt cannot overflow (e.g. now =
+        // Long.MIN_VALUE, goodAt = 1 used to wrap to a positive age and be misreported as "갱신 오래됨" instead of
+        // "갱신 시각 역행").
+        if (now < goodAt) return BATTERY_AGE_CLOCK;
+        return now - goodAt >= maxAgeMs ? BATTERY_AGE_OLD : BATTERY_AGE_OK;
     }
 
     /** v0.2.9: age in ms of the last good battery reading (0 when the clock went backwards), -1 when none is on record. */
@@ -2509,6 +2513,22 @@ final class Vrr {
         return Lang.f("s_thermal_line_watch", batteryTempText(tempC));
     }
 
+    /**
+     * v0.3.0: the thermal line that also says why an expired battery reading is unconfirmed, so the 120 Hz Doctor
+     * row 4 (and its row dialog), the 120 Hz page and the unified report agree with the battery line. A fresh reading
+     * is exactly the clean v0.1.4 line; an expired one keeps the base sentence and appends the localized reason, e.g.
+     * " · 갱신 오래됨(5분 초과 · 마지막 성공 7분 전)" or the clock-backwards wording. This is also how the reason
+     * reaches row 4 even while the opt-in thermal auto-pause toggle (default OFF) is off — as long as the reading
+     * expired, it is never silently dropped as a plain unconfirmed.
+     */
+    static String thermalPauseLine(boolean enabled, boolean paused, float tempC, int staleKind, long staleAgeMs) {
+        final String base = thermalPauseLine(enabled, paused, tempC);
+        final boolean sane = !Float.isNaN(tempC) && tempC >= -40f && tempC <= 100f;
+        if (sane) return base;  // a fresh value stays clean even if a caller passes a leftover reason
+        final String why = batteryStaleText(staleKind, staleAgeMs);
+        return why.isEmpty() ? base : base + " · " + why;
+    }
+
     static String docUnset(String v) {
         return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
     }
@@ -2552,7 +2572,9 @@ final class Vrr {
             case DOC_ACTIVE: {
                 // v0.1.4: the thermal auto-pause state (off / watching / paused / unreadable) is always part of this
                 // row's evidence, so the Doctor card, its row dialog and the report agree.
-                final String thermal = thermalPauseLine(d.thermalPause, d.thermalPaused, d.batteryTempC);
+                // v0.3.0: an expired battery temperature also carries its expiry reason here (row 4 and its dialog).
+                final String thermal = thermalPauseLine(d.thermalPause, d.thermalPaused, d.batteryTempC,
+                        d.batteryStaleKind, d.batteryStaleAgeMs);
                 if (!d.activeParsed) return Lang.s("s_doc_r4_unknown") + " · " + thermal;
                 final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
                 final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
@@ -2765,7 +2787,9 @@ final class Vrr {
         final String batteryHeat = batteryHeatCaption(in.batteryTempC);
         if (!batteryHeat.isEmpty()) b.append(batteryHeat).append('\n');
         // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), always present for consistency.
-        b.append(thermalPauseLine(in.thermalPause, in.thermalPaused, in.batteryTempC)).append('\n');
+        // v0.3.0: an expired reading says why here too, matching the battery line and Doctor row 4.
+        b.append(thermalPauseLine(in.thermalPause, in.thermalPaused, in.batteryTempC,
+                in.batteryStaleKind, in.batteryStaleAgeMs)).append('\n');
         final String fps;
         if (in.timestatsParsed && !Float.isNaN(in.fps) && in.fps > 0f && in.fps <= 1000f) {
             fps = String.format(java.util.Locale.ROOT, "%.2f fps", in.fps) + " · "
@@ -3052,6 +3076,10 @@ final class Vrr {
         String batterySource = "";
         /** v0.1.4: the thermal auto-pause toggle and the current paused state. */
         boolean thermalPause, thermalPaused;
+        /** v0.3.0: why batteryTempC is unconfirmed after expiring (BATTERY_AGE_*; 0 fresh or never read). */
+        int batteryStaleKind;
+        /** v0.3.0: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
+        long batteryStaleAgeMs = -1L;
     }
 
     /** The Doctor card's verdict: a state per row, the evidence behind it, and the first thing to do. */
@@ -3077,6 +3105,10 @@ final class Vrr {
         boolean thermalHot;
         /** v0.1.4: thermal auto-pause toggle and current paused state (row 4 evidence). */
         boolean thermalPause, thermalPaused;
+        /** v0.3.0: why the battery temperature is unconfirmed after expiring (row 4 evidence; 0 fresh or never read). */
+        int batteryStaleKind;
+        /** v0.3.0: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
+        long batteryStaleAgeMs = -1L;
 
         /** v0.0.6: an unevaluated Doctor says UNKNOWN everywhere, never the int default 0 (which is DOC_OK). */
         Doctor() {
@@ -3143,6 +3175,12 @@ final class Vrr {
         d.thermalHot = thermalCaution(in.batteryTempC);
         d.thermalPause = in.thermalPause;
         d.thermalPaused = in.thermalPause && in.thermalPaused;
+        // v0.3.0: only a reading that expired (not a fresh one or a plain unknown) carries a reason; anything else is
+        // normalised so a stale reason can never decorate a fresh temperature in Doctor row 4.
+        final boolean batterySane = !Float.isNaN(in.batteryTempC) && in.batteryTempC >= -40f && in.batteryTempC <= 100f;
+        d.batteryStaleKind = batterySane ? BATTERY_AGE_OK
+                : in.batteryStaleKind == BATTERY_AGE_OLD || in.batteryStaleKind == BATTERY_AGE_CLOCK ? in.batteryStaleKind : BATTERY_AGE_OK;
+        d.batteryStaleAgeMs = d.batteryStaleKind == BATTERY_AGE_OK ? -1L : in.batteryStaleAgeMs;
         if (!d.activeParsed) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else if (Float.isNaN(in.maxHz) || in.maxHz < 90f || in.maxHz > 1000f) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else d.state[DOC_ACTIVE] = d.activeHz >= in.maxHz * 0.9f ? DOC_OK : DOC_WARN;

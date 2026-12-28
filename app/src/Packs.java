@@ -83,6 +83,10 @@ final class Packs {
     /** Turns custom engines on, or off: then none stays, and nobody is trusted any more. */
     static void custom(Context c, boolean on) {
         if (!on) {
+            // v0.3.0 audit: a pending "trust this new maker?" answer belongs to custom engines. Turning them off must
+            // withdraw it too; otherwise the next refresh still shows the trust dialog and its button would then fail
+            // (take() refuses a custom engine while custom() is false), leaving a confusing problem message.
+            asking = null;
             synchronized (Packs.class) {
                 if (before != null && !before.maker.isEmpty()) {
                     before = null;
@@ -223,12 +227,29 @@ final class Packs {
             if (want != 0 && p.number != want) throw new IOException(t("받은 엔진의 번호가 다릅니다: ", "The engine has another number: ") + p.number);
             Files.write(next.toPath(), p.dll);
             synchronized (Packs.class) {
-                final Pack was = pack;
-                if (was != null && !was.id.equals(p.id)) {
-                    move(file(c), old(c));
-                    before = was;
+                final Pack was = pack, wasBefore = before;
+                boolean movedOld = false;
+                try {
+                    if (was != null && !was.id.equals(p.id)) {
+                        move(file(c), old(c));
+                        movedOld = true;
+                        before = was;
+                    }
+                    move(next, file(c));
+                } catch (IOException | RuntimeException e) {
+                    // v0.3.0 audit: if putting the new engine in place fails after the old one was moved aside, the
+                    // old engine file used to stay missing (in memory pack still named it, and after a restart the
+                    // app fell back to the built-in engine with engine-before.dll orphaned). Put it back now.
+                    if (movedOld) {
+                        try {
+                            move(old(c), file(c));
+                            before = wasBefore;
+                        } catch (IOException restore) {
+                            before = was;  // old(c) still holds it: drop() can move it back
+                        }
+                    }
+                    throw e;
                 }
-                move(next, file(c));
                 forget();
                 pack = p;
                 Link.prefs.edit().putBoolean("foreign", foreign()).apply();
