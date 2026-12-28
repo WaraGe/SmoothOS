@@ -1,5 +1,40 @@
 # 변경 내역
 
+## 0.3.4 (2026-12-28)
+
+`v0.3.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 34). 성욱님이 최우선으로 지시한 **UI/UX 전면 개편**(순수 Android Java 리퀴드 글래스 플로팅 탭바 `LiquidGlassTabBar`, @leem0gi 4대 공식, 여백 5대 공식)과 **v0.3.3에서 확보한 3대 개선**(엔진 상태/사유 원자적 스냅샷 `Packs.stateSnapshot()`, 복구 불가 백업 1회 정리 `Vrr.engineBackupRetry`, `Packs.custom(false)` 백그라운드 파일 읽기/RSA 검증)을 반영하고, `Live.guard` 연속 실패 판단을 순수 함수 `Guard.failCount`/`givesUp`으로 뽑아 `VrrTest`로 검증했으며 **Kangmori/Hz120Switch 안내**(60Hz 숫자 지정 복귀·90Hz 등 비최고 주사율 한계·`oplusscreenmode` 12)를 6개 언어로 강화했습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 그라데이션 0%, 순수 `#FFFFFF`/`#000000` 배경.
+
+### ① UI/UX 전면 개편 — 리퀴드 글래스 플로팅 탭바 + @leem0gi 공식 + 여백 5대 공식
+
+- **`LiquidGlassTabBar` (새 파일, 순수 Android Java):** `Kashifstar151/rn-liquid-glass-bottom-tabs`(MIT)의 원리만 참고해 새로 작성(코드 미복사, 새 의존성·권한 없음). 하단 여백과 내비게이션 바 인셋 위에 뜨는 플로팅 캡슐 바(바깥 28dp − 패딩 4dp = 안쪽 선택 알약 24dp 동심원 공식), 드래그해서 탭 이동 + 잡는 순간 1.05배 확대(`Glass.GRAB_SCALE`) + 속도 기반 탄성 스냅(감속 스프링 `Glass.springStep`·`tabSnap`), 순수 `#FFFFFF`/`#000000` 위 낮은 알파 반투명(`Ui.GLASS_SURFACE`)+1dp 유리 헤어라인(`Ui.GLASS_LINE`), 그라데이션 0%, 스크롤 하단 패딩 확보(`Glass.scrollBottomSpace`). 각 탭은 포커스 가능한 실제 자식 뷰(TalkBack·게임패드 포커스 링)이고, 태블릿(폭 600dp 이상)에서는 왼쪽 레일의 세로 메뉴 바(`vertical=true`)로 같은 컴포넌트를 씁니다.
+- **@leem0gi 릴스 4대 UI/UX 공식:** ① 동심원 모서리(안쪽 반지름 = 바깥 − 패딩): 바 28−4=24, 패널 32−16=16, 세그먼트 트랙 20−4=16. ② 그림자/엘리베이션 2단계 통일(패널 2dp, 플로팅 바 6dp, 나머지 0). ③ 강조색(단색 반전 채움)은 꼭 눌러야 하는 핵심 CTA 1곳만 — Home은 연결 전 ‘지금 연결’, 연결 후 ‘지금 업데이트’, 안쪽 접이식마다 1개(120Hz 페이지의 2차 적용/읽기는 평면 버튼으로 내림). ④ 아이콘 1세트: 24dp 그리드·4dp 키라인 패딩·1.5dp 선 굵기·둥근 캡 6종(홈·120Hz·화질·실험·연결·정보)을 탭 바에 통일 적용.
+- **여백 5대 공식 (두 번째 @leem0gi 릴스 `Dg9pVx5TEpF`):** ① 여백은 `8·16·24dp`만 사용(캡슐/칩 내부 4dp 미세 패딩과 32dp 패널 반지름만 예외, `Glass.snap8`이 모든 gap/note 여백을 8의 배수·최소 8dp로 스냅). ② 같은 묶음 8dp, 다른 묶음/섹션 24dp(페이지 제목→설명 8dp, 섹션 선 위 24dp·제목→내용 8dp, 패널 위 24dp, 접이식 헤더 위 24dp, 라벨→입력칸 8dp, 버튼 줄 안 8dp). ③ 왼쪽 정렬선 하나(패널 안쪽 16dp 패딩·토글/행 들여쓰기 제거·레일 상태 문구 여분 패딩 제거로 카드 안팎 글자 시작선 통일). ④ 버튼 터치 영역 최소 48×48dp(버튼 48dp, 탭 슬롯 48dp, 앱 목록 체크박스 44→48dp, 입력칸 48dp). ⑤ 인접한 두 버튼 최소 8dp 간격(같은 묶음 버튼 8dp, `Ui.sep` 8dp 스냅). 중첩 박스 제거: 보조 버튼은 테두리 없는 평면 리플 알약, 패널은 저알파 유리+1dp 헤어라인 하나, 세그먼트/필터 칩은 같은 동심원 유리 트랙(20−4=16)으로 통일.
+
+### ② 엔진 상태 원자적 스냅샷·복구 불가 백업 정리·메인 I/O 분리
+
+- **`Packs.State` + `Packs.stateSnapshot()`:** `state`/`stateDetail`을 불변 레코드 `(kind, detail)` 하나와 단일 `volatile` 참조로 묶었습니다. `ColorOs.diagnoseLocked`·`Starter.report`(새 `engineStateReport`)·`MainActivity.reportInputs`·`MainActivity.engine()`·`Vrr.stateReport`가 한 번의 스냅샷을 읽어 새 상태에 옛 사유가 붙는 불일치를 차단합니다. 같은 (kind, detail)이면 SharedPreferences에 다시 쓰지 않습니다.
+- **`Vrr.engineBackupRetry(failed, moveFailed, permanent)`:** `Packs.load`가 `engine-before.dll`을 되돌릴 때 읽기/이동 실패(일시적)만 다음 `load`에 재시도하고, 영구히 쓸 수 없는 백업(`Pack.Overtaken`·다른 판·`custom=false` 직접 만든 엔진·알 수 없는 서명·손상)은 한 번 삭제하고 `ENGINE_CORRUPT` 사유(‘복구할 수 없는 백업이라 정리했습니다’)로 정직하게 표시합니다. 전에는 이런 백업도 `send()`/`engine()`마다 최대 16MB를 다시 읽고 서명·ZIP을 재검증했습니다.
+- **`Vrr.recoveredNotice(recoveredNow, customTakenOut, notice, prefix)`:** 복구 안내 표시 전이를 순수 함수로 뽑아 성공 시 유지·실패 시 지움·사라진 직접 만든 엔진이 공식 백업으로 돌아오면 ‘직접 만든 엔진을 뺐습니다.’ 접두를 붙이는 결정을 `VrrTest`로 고정했습니다.
+- **`Packs.custom(false)` 백그라운드 분리:** 설정을 먼저 저장한 뒤 `fg-custom` 데몬 스레드에서 남은 백업의 16MB 읽기·RSA 검증(`Packs.official`)과 외부 엔진 빼기(`Packs.drop`)를 수행합니다. 메인 스레드 설정 화면이 멈추지 않습니다(스레드 시작 거부 시 정직한 문제 문구).
+
+### ③ `Live.guard` 순수 함수 JVM 테스트 · Kangmori/Hz120Switch 안내 강화
+
+- **`live/Guard.java` (새 파일, 순수 Java):** `Guard.failCount(fails, ok)`·`Guard.givesUp(fails)`(한도 5)로 `Live.guard`의 연속 실패 판단을 추출하고 `live/Live.java`가 이를 사용합니다. 빈 응답과 예외가 하나의 카운터를 공유하고, 성공 시 0으로 초기화하며, 음수/`Integer.MAX_VALUE`도 안전합니다. `live/build.py`가 `Guard.java`를 함께 컴파일·dex에 포함합니다.
+- **Kangmori/Hz120Switch 안내 강화 (6개 언어 `s_subtop_note`):** 공개 README 관찰 기준으로 — 최고 주사율은 설정 키 특수값 `1`, `60Hz`는 숫자 60이 ColorOS에서 다시 올라가 설정 키 계단에 없음(앱별 지정만), `90Hz` 등 최고 미만은 제조사 2차 페이지가 덮어 `peak_refresh_rate`/`min_refresh_rate` 키만으로 유지되지 않아 `oplusscreenmode` 12로 앱별 지정, 전역 잠금/120Hz 투표와 앱별 지정은 서로 배타, 재부팅·ColorOS 업데이트 후 재적용, 일부 게임·시스템 앱은 전역 최고에서만 고프레임, 최고 고정은 발열·배터리 소모가 더 크고 게임 자체 렌더 fps를 올리지 않음. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 34`, `Update.VERSION = "0.3.4"`(`USER_AGENT = SmoothOS/0.3.4`), `AndroidManifest.xml` versionCode 34 / versionName 0.3.4, `tools/test.sh` 기대값 34.
+- `Lang.java` 6개 언어: `s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` v0.3.4 이력·`s_subtop_note` 강화.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.4 블록. 권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **17,442 checks**(v0.3.3 17,160 → v034 회귀 **282검사 추가**): `VERSION_CODE` 34·백업 versionCode 34, 6개 언어 What's New/credit/Hz120Switch 안내, `engineBackupRetry` 7조합, `recoveredNotice` 8조합, `Guard.failCount`·`givesUp` 전이, `Glass` 동심원·8/16/24 스냅·탭 슬롯/위치/근접/스냅·스프링 수렴/오버슈트/적대 입력·스크롤 하단 여백, `belowTopSetting` 유지.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 리퀴드 글래스 탭바의 실제 드래그·1.05배 확대·탄성 스냅·반투명/헤어라인·내비게이션 인셋·스크롤 하단 패딩, 여백/동심원/터치 영역 개편, `Packs.stateSnapshot()`·`Vrr.engineBackupRetry`·`Vrr.recoveredNotice`·`Packs.custom(false)` 백그라운드 정리·`Guard.failCount`는 JVM 기하·상태 테스트(`Glass`·`Guard`·`VrrTest v034`)·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다.
+- Hz120Switch 안내는 그 프로젝트의 README 관찰을 옮긴 것이고 OPD2515에서 측정하지 않았습니다.
+- `Kashifstar151/rn-liquid-glass-bottom-tabs`는 iOS 26 전용 React Native 라이브러리이고 Android에서는 일반 JS 탭 줄만 제공하므로, 이번 구현은 그 파일·라이브러리를 쓰지 않고 원리만 참고한 독립 Android Java 구현입니다.
+
 ## 0.3.3 (2026-12-28)
 
 `v0.3.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 33). 이번 버전은 **v0.3.2의 엔진 자동 복구(Packs.recover)·복구 표시(Packs.recovered)·Packs.official 서명 확인·브로커 재동기화(Link.engine)·Live.guard 5회 실패 카운트를 끝까지 감사해 실제 버그를 수정**하고(`Pack.officialDll`·`Vrr.engineBackupKeep`·`Vrr.ENGINE_CHUNK`·`engineChunks`·`engineChunkEnd`·`Vrr.stateReport`의 엔진 복구 줄), 자체 발굴로 **상류 PR #68(2026-12-27 열린 연구, 2026-12-28 갱신)의 저해상도 에뮬레이터 미러·NPU 업스케일 주의**를 Glossary SmoothEngine 3 주의문에 6개 언어로 반영했으며, `VrrTest` v033 회귀를 추가했습니다. 권한 9개 유지, `.github/workflows` 추가 없음.

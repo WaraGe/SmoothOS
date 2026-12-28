@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     private Ui.Frames frames;
     private TextView state, detail;
     private ScrollView scroll;
-    private final Button[] tabs = new Button[PAGES.length];
+    private LiquidGlassTabBar bar;
     private final LinearLayout[] pages = new LinearLayout[PAGES.length];
 
     // home
@@ -237,77 +237,73 @@ public class MainActivity extends Activity {
         scroll = new ScrollView(this);
         scroll.setDefaultFocusHighlightEnabled(false);  // with a gamepad the whole page would turn grey
         scroll.setFillViewport(true);
-        final int p = Ui.dp(this, wide ? 28 : 20);
-        body.setPadding(p, Ui.dp(this, 20), p, Ui.dp(this, 32));
-        final FrameLayout left = new FrameLayout(this);
-        left.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        scroll.addView(left);
 
         final LinearLayout all = new LinearLayout(this);
-        final LinearLayout now = Ui.column(this), ways = new LinearLayout(this);
+        final LinearLayout now = Ui.column(this);
         now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, wide ? 34 : 26)));
         now.addView(state);
         now.addView(detail);
-        Ui.gap(state, wide ? 14 : 10);
-        Ui.gap(detail, 2);
-        for (int i = 0; i < tabs.length; ++i) {
-            final int k = i;
-            final Button t = tabs[i] = Ui.button(this, ways, Lang.s(TAB_KEYS[i]), false);
-            t.setBackground(Ui.press(this, 0, Ui.FIELD, 10));
-            t.setMinWidth(0);
-            t.setMinimumWidth(0);
-            t.setOnClickListener(v -> go(k));
-            final LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) t.getLayoutParams();
-            l.topMargin = wide ? Ui.dp(this, 2) : 0;
-            if (wide) {
-                l.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                t.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                t.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
-            } else {
-                l.width = 0;
-                l.weight = 1;
-                t.setPadding(0, 0, 0, 0);
-            }
-        }
+        Ui.gap(state, wide ? 16 : 12);
+        Ui.gap(detail, 4);
+        // v0.3.4: the floating liquid-glass capsule bar (bottom on a phone, a vertical menu bar in the tablet rail).
+        bar = new LiquidGlassTabBar(this, wide);
+        final String[] tabNames = new String[TAB_KEYS.length];
+        for (int i = 0; i < tabNames.length; ++i) tabNames[i] = Lang.s(TAB_KEYS[i]);
+        bar.setLabels(tabNames);
+        bar.setOnTabSelected(this::go);
+        final int p = Ui.dp(this, wide ? 24 : 16);
+        body.setPadding(p, Ui.dp(this, 24), p, Ui.dp(this, wide ? 24 : 16));
+        final FrameLayout left = new FrameLayout(this);
+        left.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.addView(left);
+        scroll.setClipToPadding(false);  // content scrolls under the translucent bar for the glass look
         if (wide) {
-            ways.setOrientation(LinearLayout.VERTICAL);
+            all.setOrientation(LinearLayout.HORIZONTAL);
             final LinearLayout rail = Ui.column(this);
             final int r = Ui.dp(this, 16);
-            rail.setPadding(r, Ui.dp(this, 20), r, r);
-            now.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            rail.setPadding(r, Ui.dp(this, 24), r, r);
+            now.setPadding(0, 0, 0, 0);
             rail.addView(now);
-            rail.addView(ways);
-            Ui.gap(ways, 18);
+            rail.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            Ui.gap(bar, 16);
             final ScrollView s = new ScrollView(this);  // for large text on a low screen
             s.setDefaultFocusHighlightEnabled(false);
             s.setFillViewport(true);
             s.setBackgroundColor(Ui.RAIL);
             s.addView(rail);
             all.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            rail.setMinimumWidth(Ui.dp(this, 232));
-            now.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 200), ViewGroup.LayoutParams.WRAP_CONTENT));
+            rail.setMinimumWidth(Ui.dp(this, 248));
+            now.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 216), ViewGroup.LayoutParams.WRAP_CONTENT));
             all.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            final int bottomGap = Ui.dp(this, 16);
             around(all, i -> {
                 s.setPadding(i.left, i.top, 0, i.bottom);
-                scroll.setPadding(0, i.top, i.right, i.bottom);
+                scroll.setPadding(0, i.top, i.right, i.bottom + bottomGap);
             });
+            setContentView(all);
         } else {
             all.setOrientation(LinearLayout.VERTICAL);
-            now.setPadding(p, Ui.dp(this, 16), p, Ui.dp(this, 14));
+            now.setPadding(p, Ui.dp(this, 16), p, Ui.dp(this, 16));
             now.setBackgroundColor(Ui.RAIL);
             all.addView(now, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-            final int r = Ui.dp(this, 8);
-            ways.setPadding(r, r, r, r);
-            ways.setBackgroundColor(Ui.RAIL);
-            around(all, i -> {
-                now.setPadding(p + i.left, Ui.dp(this, 16) + i.top, p + i.right, Ui.dp(this, 14));
-                scroll.setPadding(i.left, 0, i.right, 0);
-                ways.setPadding(r + i.left, r, r + i.right, r + i.bottom);
+            final FrameLayout root = new FrameLayout(this);
+            root.addView(all, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            final FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.gravity = Gravity.BOTTOM;
+            root.addView(bar, blp);
+            final int margin = Ui.dp(this, Glass.BAR_MARGIN);
+            around(root, i -> {
+                now.setPadding(p + i.left, Ui.dp(this, 16) + i.top, p + i.right, Ui.dp(this, 16));
+                // keep the last item clear of the floating bar (scroll bottom padding), while content scrolls under it
+                scroll.setPadding(i.left, 0, i.right, Glass.scrollBottomSpace(Ui.dp(this, Glass.BAR_HEIGHT), margin, i.bottom));
+                blp.leftMargin = i.left;
+                blp.rightMargin = i.right;
+                blp.bottomMargin = margin + i.bottom;
+                bar.setLayoutParams(blp);
             });
-            all.addView(ways, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            setContentView(root);
         }
-        setContentView(all);
         go(page);
     }
 
@@ -325,13 +321,11 @@ public class MainActivity extends Activity {
     }
 
     private void go(int to) {
+        if (to < 0 || to >= pages.length) return;
         if (page != to) scroll.scrollTo(0, 0);
         page = to;
-        for (int i = 0; i < tabs.length; ++i) {
-            Ui.show(pages[i], i == to);
-            tabs[i].setSelected(i == to);
-            tabs[i].setTypeface(i == to ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        }
+        for (int i = 0; i < pages.length; ++i) Ui.show(pages[i], i == to);
+        if (bar != null) bar.setSelected(to, true);
     }
 
     @Override
@@ -363,7 +357,7 @@ public class MainActivity extends Activity {
         freshHow = Ui.note(this, fresh, "", 4);
         final LinearLayout both = Ui.actions(this, fresh);
         Ui.gap(both, 14);
-        update = Ui.button(this, both, "", true);
+        update = Ui.button(this, both, "", false);  // v0.3.4: primary only while connected (the one filled CTA on Home)
         update.setOnClickListener(v -> {
             final boolean app = Update.newest(this) != null;  // it brings its engine with it
             if (!bg("smoothos-update-go", () -> {
@@ -397,7 +391,7 @@ public class MainActivity extends Activity {
         Ui.gap(helpRows, 6);
         helpUsb = new Ui.Row(this, helpRows, Health.Need.USB, "!", roomy());
         helpWifi = new Ui.Row(this, helpRows, Health.Need.WIFI, "!", roomy());
-        connect = Ui.button(this, help, t("지금 연결", "Connect now"), true);
+        connect = Ui.button(this, help, t("지금 연결", "Connect now"), false);  // v0.3.4: primary while not connected
         connect.setOnClickListener(v -> recover());
         viaPc = Ui.column(this);
         help.addView(viaPc);
@@ -436,7 +430,7 @@ public class MainActivity extends Activity {
         games.setOnClickListener(v -> startActivity(new Intent(this, GamesActivity.class)));
         icons = new LinearLayout(this);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        l.leftMargin = Ui.dp(this, 14);
+        l.leftMargin = Ui.dp(this, 16);
         line.addView(icons, l);
 
         final LinearLayout foldPlay = Ui.fold(this, in, t("게임하는 동안", "While you play"));
@@ -521,7 +515,7 @@ public class MainActivity extends Activity {
             final int which = i;
             final TextView b = Ui.badge(this, "", i == 1);
             final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            if (i > 0) bl.leftMargin = Ui.dp(this, 6);
+            if (i > 0) bl.leftMargin = Ui.dp(this, 8);
             badges.addView(b, bl);
             b.setOnClickListener(v -> {
                 final int want = which == 1 ? 1 : 0;
@@ -564,7 +558,7 @@ public class MainActivity extends Activity {
             final LinearLayout r = Ui.column(this);
             r.setClickable(true);
             r.setFocusable(true);
-            r.setBackground(Ui.press(this, 0, 0, 10));
+            r.setBackground(Ui.press(this, 0, Ui.GLASS, Glass.PILL_RADIUS));
             final int rp = Ui.dp(this, 8);
             r.setPadding(rp, rp, rp, rp);
             doc.addView(r);
@@ -613,7 +607,7 @@ public class MainActivity extends Activity {
         // v0.1.6 (self discovery, Macyear): right after a reboot the system service may not be ready yet.
         Ui.note(this, smoothRebootBanner, Lang.s("s_reboot_wait_note"), 6);
         final LinearLayout rbLine = Ui.actions(this, smoothRebootBanner);
-        smoothRebootApply = Ui.button(this, rbLine, Lang.s("s_reboot_apply"), true);
+        smoothRebootApply = Ui.button(this, rbLine, Lang.s("s_reboot_apply"), false);
         smoothRebootApply.setOnClickListener(v -> {
             ColorOs.clearRebootBanner(this);
             reapplyPresets();
@@ -770,7 +764,7 @@ public class MainActivity extends Activity {
             smoothMessage = Lang.s("s_values_read") + valPeak.getText() + " / " + valMin.getText() + " / " + valUser.getText() + " / " + valOplus.getText();
             refreshSmooth();
         });
-        smoothApplyVals = Ui.button(this, f2vals, Lang.s("s_apply_values"), true);
+        smoothApplyVals = Ui.button(this, f2vals, Lang.s("s_apply_values"), false);
         Ui.sep(smoothApplyVals, 8);
         smoothApplyVals.setOnClickListener(v -> {
             final Map<String, String> vals = new LinkedHashMap<>();
@@ -923,7 +917,7 @@ public class MainActivity extends Activity {
         Ui.gap(f2cline, 10);
         smoothFpsStart = Ui.button(this, f2cline, Lang.s("s_fps_start"), true);
         smoothFpsStart.setOnClickListener(v -> act(() -> ColorOs.timestatsEnable()));
-        smoothFpsRead = Ui.button(this, f2cline, Lang.s("s_fps_read"), true);
+        smoothFpsRead = Ui.button(this, f2cline, Lang.s("s_fps_read"), false);
         Ui.sep(smoothFpsRead, 8);
         smoothFpsRead.setOnClickListener(v -> act(() -> ColorOs.measureTimestats()));
         smoothFpsStop = Ui.button(this, f2cline, Lang.s("s_fps_stop"), false);
@@ -992,7 +986,7 @@ public class MainActivity extends Activity {
         smoothCmdSerialClear.setMinimumHeight(Ui.dp(this, 48));
         smoothCmdSerialClear.setMinWidth(0);
         smoothCmdSerialClear.setMinimumWidth(0);
-        smoothCmdSerialClear.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        smoothCmdSerialClear.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         smoothCmdSerialClear.setSingleLine(false);
         smoothCmdSerialClear.setStateListAnimator(null);
         smoothCmdSerialClear.setElevation(0);
@@ -1172,7 +1166,7 @@ public class MainActivity extends Activity {
         b.setMinimumHeight(Ui.dp(this, 48));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        b.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         b.setSingleLine(false);
         b.setStateListAnimator(null);
         b.setElevation(0);
@@ -1180,7 +1174,7 @@ public class MainActivity extends Activity {
         b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
         b.setOnClickListener(v -> Ui.dialog(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = Ui.dp(this, 10);
+        l.topMargin = Ui.dp(this, 8);
         into.addView(b, l);
     }
 
@@ -1192,6 +1186,7 @@ public class MainActivity extends Activity {
         e.setText("null".equals(value) || "?".equals(value) ? "0" : value);
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         box.addView(e);
+        Ui.gap(e, 8);
         return e;
     }
 
@@ -1258,8 +1253,8 @@ public class MainActivity extends Activity {
                 Ui.size(c, 15, 1.2f);
                 c.setTextColor(Ui.TEXT);
                 c.setButtonTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.ACCENT, Ui.DIM}));
-                c.setMinHeight(Ui.dp(this, 44));
-                c.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+                c.setMinHeight(Ui.dp(this, 48));
+                c.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
                 appChecks.put(pkg, c);
                 appLabels.put(pkg, appLabel(pkg));
                 appInstalled.put(pkg, appIsInstalled(pkg));
@@ -1541,8 +1536,10 @@ public class MainActivity extends Activity {
         in.engine = Packs.number();
         in.engineBuiltin = Packs.builtinNumber();
         // v0.3.1: engine.dll missing / damaged / rollback failed and the last engine problem go into the report.
-        in.engineState = Packs.state();
-        in.engineDetail = Packs.stateDetail();
+        // v0.3.4: one atomic snapshot of the (kind, detail) pair.
+        final Packs.State engState = Packs.stateSnapshot();
+        in.engineState = engState.kind;
+        in.engineDetail = engState.detail;
         in.engineProblem = Packs.problem;
         // v0.3.3: the last automatic engine recovery (Packs.recovered) goes into the unified report too.
         in.engineRecovered = Packs.recovered;
@@ -2156,8 +2153,8 @@ public class MainActivity extends Activity {
         gpuLine.setGravity(Gravity.CENTER_VERTICAL);
         gpuLine.setMinHeight(Ui.dp(this, 48));
         gpuLine.setMinimumHeight(Ui.dp(this, 48));
-        gpuLine.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        gpuLine.setBackground(Ui.press(this, 0, Ui.FIELD, 10));
+        gpuLine.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        gpuLine.setBackground(Ui.press(this, 0, Ui.GLASS, Glass.PILL_RADIUS));
         gpuLine.setContentDescription(gpuDesc(gpuShown));
         gpuLine.setOnClickListener(v -> Ui.dialog(this, Glossary.name("smoothengine"), Glossary.body("smoothengine"), Lang.s("s_close"), null, null));
         final LinearLayout fold = Ui.fold(this, in, t("화질과 지연 설정", "Picture and latency settings"));
@@ -2315,7 +2312,12 @@ public class MainActivity extends Activity {
         custom = Ui.toggle(this, foldDll, t("직접 만든 엔진 허용", "Allow custom engines"), t("소스를 고쳐 직접 빌드한 엔진이나, 다른 사람이 만든 엔진을 DLL 파일로 넣을 수 있습니다. 만드는 방법은 GitHub의 docs/CUSTOM_ENGINE.md에 있습니다. 끄면 그 엔진을 빼고 믿기로 한 서명도 모두 잊습니다.", "Lets you put in an engine you built from the changed source, or one somebody else made, as a DLL. docs/CUSTOM_ENGINE.md on GitHub says how to make one. Turning this off takes it out and forgets every signature you trusted."), false);
         custom.setOnCheckedChangeListener((v, on) -> {
             if (filling) return;
-            if (!on) Packs.custom(getApplicationContext(), false);
+            if (!on) {
+                // v0.3.4: the cleanup (16 MB read + RSA check, foreign engine drop) runs on a background thread;
+                // refresh again soon after so the engine card shows the result without waiting for the 1 s poll.
+                Packs.custom(getApplicationContext(), false);
+                main.postDelayed(this::refresh, 300);
+            }
             refresh();
             if (on) Ui.dialog(this, t("직접 만든 엔진을 허용할까요?", "Allow custom engines?"),
                     t("엔진은 화면을 읽고 adb와 같은 권한으로 돕니다. AYN·레트로이드 기기에서는 루트 권한까지 쓸 수 있습니다. 나쁜 엔진은 기기의 정보를 빼내거나 망가뜨릴 수 있습니다.\n\n직접 만들었거나 믿는 사람이 만든 엔진만 넣으세요. 처음 보는 서명은 넣을 때 다시 묻습니다.", "An engine reads the screen and runs with the same rights as adb. On AYN and Retroid devices it can even use root. A bad one can steal data from the device or damage it.\n\nOnly put in engines you built yourself or that come from somebody you trust. You will be asked again about every new signature."),
@@ -2369,8 +2371,9 @@ public class MainActivity extends Activity {
         final Pack p = Packs.pack;
         // v0.3.3 audit: one snapshot of the volatile engine state for the whole card, so the text and the warning
         // colour cannot come from two different moments (recovered text with a DIM colour and the like).
+        // v0.3.4: the state kind comes from the same immutable (kind, detail) snapshot Packs exposes.
         final String recovered = Packs.recovered, problem = Packs.problem;
-        final int state = Packs.state();
+        final int state = Packs.stateSnapshot().kind;
         final boolean foreign = p != null && !p.maker.isEmpty();
         final String about = p == null ? "" : t(p.korean, p.english);
         Ui.say(engineNow, (foreign ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + (p == null ? Packs.builtinNumber() : p.number)) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
@@ -2749,6 +2752,9 @@ public class MainActivity extends Activity {
         Ui.show(help, !live);
         if (!live) help(recovery, again);
         advise(live, known && !again);
+        // v0.3.4: one filled primary CTA per surface — on Home: Connect while not connected, Update once connected.
+        Ui.look(connect, !live);
+        Ui.look(update, live);
 
         // the state, in view on every page
         if (!live) {

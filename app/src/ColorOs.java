@@ -1371,12 +1371,15 @@ final class ColorOs {
         // v0.2.0: say which engine is built into the app and which one is in use (SmoothEngine N).
         b.append(Lang.ko("- SmoothEngine: ")).append(Packs.label()).append(Lang.ko(" · 내장 엔진: SmoothEngine ")).append(Packs.builtinNumber()).append("\n");
         // v0.3.1: engine.dll missing / damaged / rollback failed is stated honestly here too, never hidden as success.
-        if (Packs.state() != Vrr.ENGINE_OK) b.append(Lang.ko("- 엔진 상태: ")).append(Vrr.engineStateKo(Packs.state(), Packs.stateDetail())).append("\n");
+        // v0.3.4: one atomic snapshot of (kind, detail), plus the recovery notice and problem once each.
+        final Packs.State engState = Packs.stateSnapshot();
+        final String engRecoveredKo = Packs.recoveredKo, engProblem = Packs.problem;
+        if (engState.kind != Vrr.ENGINE_OK) b.append(Lang.ko("- 엔진 상태: ")).append(Vrr.engineStateKo(engState.kind, engState.detail)).append("\n");
         // v0.3.2: an automatic engine recovery (engine-before.dll put back as engine.dll) is stated here too.
-        if (!Packs.recoveredKo.isEmpty()) b.append(Lang.ko("- 엔진 복구: ")).append(Packs.recoveredKo).append("\n");
+        if (!engRecoveredKo.isEmpty()) b.append(Lang.ko("- 엔진 복구: ")).append(engRecoveredKo).append("\n");
         // v0.2.2 (self discovery, upstream CHANGELOG 0.25: a failed update now leaves its reason in the diagnostics): the
         // reason an engine change was refused or failed belongs in the diagnostics summary too (the whole text is masked below).
-        if (!Packs.problem.isEmpty()) b.append(Lang.ko("- 엔진 문제: ")).append(Packs.problem).append("\n");
+        if (!engProblem.isEmpty()) b.append(Lang.ko("- 엔진 문제: ")).append(engProblem).append("\n");
         b.append(Lang.ko("- 실기기 검증: 미검증 (OPD2515 순정/임시 루팅 실기기 확인 전, 코드·단위 테스트만)\n"));
         b.append(Lang.ko("- 모드: ")).append(rooted ? Lang.ko("임시 루팅(su) 사용 가능 — TouchIdle 완전 해제 가능") : Lang.ko("비루팅(순정) — 기본 보간 + 주사율 방어 (TouchIdle JSON은 수정 불가)")).append("\n");
         b.append(Lang.ko("- 기기: ")).append(Build.MANUFACTURER).append(' ').append(Build.MODEL)

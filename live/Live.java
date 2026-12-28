@@ -380,7 +380,9 @@ public class Live {
                     try {
                         final Object shot = take.invoke(null, ask);
                         if (shot == null) {  // also while the screen turns
-                            if (++fails >= 5) {
+                            // v0.3.4: the failure count is a pure function (Guard.failCount), shared with VrrTest.
+                            fails = dev.warage.smoothos.Guard.failCount(fails, false);
+                            if (dev.warage.smoothos.Guard.givesUp(fails)) {
                                 why = "protected windows are not noticed (no answer)";
                                 break;
                             }
@@ -399,7 +401,7 @@ public class Live {
                             } finally {
                                 closeBuffer(shotBuffer);
                             }
-                            fails = 0;
+                            fails = dev.warage.smoothos.Guard.failCount(fails, true);
                             if (now != guarded) {
                                 synchronized (Live.class) {
                                     guarded = now;
@@ -412,7 +414,8 @@ public class Live {
                         if (stopping) break;
                         final Throwable cause = e.getCause() != null ? e.getCause() : e;
                         System.out.println("protected window check: " + cause);
-                        if (++fails >= 5) {
+                        fails = dev.warage.smoothos.Guard.failCount(fails, false);
+                        if (dev.warage.smoothos.Guard.givesUp(fails)) {
                             why = "protected windows are not noticed (" + cause + ")";
                             break;
                         }

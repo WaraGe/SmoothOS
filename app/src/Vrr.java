@@ -122,6 +122,32 @@ final class Vrr {
         return end >= total ? total : (int) end;
     }
 
+    /**
+     * v0.3.4: after Packs.load tried to put a leftover engine-before.dll back as engine.dll, decide whether the next
+     * load should keep the backup for another try or drop it once and show the honest state. `failed`: the recovery
+     * failed; `moveFailed`: moving the file back failed (a transient disk error → keep); `permanent`: reading or
+     * checking the backup refused it for good (overtaken, another edition, custom engines off, unknown maker, damaged
+     * → drop once). Nothing failed → ENGINE_BACKUP_NONE. Pure, so VrrTest checks every combination.
+     */
+    static final int BACKUP_KEEP = 0, BACKUP_DROP = 1, BACKUP_NONE = 2;
+
+    static int engineBackupRetry(boolean failed, boolean moveFailed, boolean permanent) {
+        if (!failed) return BACKUP_NONE;
+        if (moveFailed) return BACKUP_KEEP;
+        return permanent ? BACKUP_DROP : BACKUP_KEEP;
+    }
+
+    /**
+     * v0.3.4: the recovery notice Packs shows after a startup check: cleared when nothing was recovered now, kept as
+     * it is otherwise, and prefixed with "the custom engine was taken out" when a vanished custom engine came back
+     * as the official backup. Pure, so VrrTest checks the transitions.
+     */
+    static String recoveredNotice(boolean recoveredNow, boolean customTakenOut, String notice, String prefix) {
+        if (!recoveredNow || notice == null || notice.isEmpty()) return "";
+        if (!customTakenOut || prefix == null || prefix.isEmpty()) return notice;
+        return prefix + notice;
+    }
+
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
     static final String K_MIN = "min_refresh_rate";
@@ -150,7 +176,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 33;
+    static final int VERSION_CODE = 34;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */

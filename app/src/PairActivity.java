@@ -62,8 +62,8 @@ public class PairActivity extends Activity {
         final LinearLayout all = new LinearLayout(this);
         all.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         final LinearLayout col = Ui.column(this);
-        final int p = Ui.dp(this, 20);
-        col.setPadding(p, p, p, Ui.dp(this, 32));
+        final int p = Ui.dp(this, 16);
+        col.setPadding(p, p, p, Ui.dp(this, 24));
         all.addView(col, new LinearLayout.LayoutParams(Math.min(getResources().getDisplayMetrics().widthPixels, Ui.dp(this, 680)), ViewGroup.LayoutParams.WRAP_CONTENT));
         scroll.addView(all);
         setContentView(scroll);
@@ -72,7 +72,7 @@ public class PairActivity extends Activity {
         state = Ui.text(this, "", 15, Ui.WARN);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         col.addView(state);
-        Ui.gap(state, 6);
+        Ui.gap(state, 8);
 
         before = Ui.column(this);
         col.addView(before);
@@ -86,7 +86,7 @@ public class PairActivity extends Activity {
                 + t("④ 그 화면 그대로, 위에 뜨는 이 앱의 알림에서 '코드 입력'을 눌러 코드를 넣으세요. 알림이 안 보이면 화면 위쪽을 쓸어내리세요.", "④ Stay on that page, press 'Enter code' in this app's notification at the top and type the code. If you do not see the notification, swipe down from the top of the screen."), 15, Ui.TEXT);
         last.setLineSpacing(Ui.dp(this, 4), 1.1f);
         before.addView(last);
-        Ui.gap(last, 6);
+        Ui.gap(last, 8);
         Ui.note(this, before, t("이 앱으로 돌아오지 마세요. 설정 화면을 벗어나면 코드 창이 닫히고 코드도 바뀝니다.", "Do not come back to this app. When you leave the settings page, the code window closes and the code changes."), 10);
         open = Ui.button(this, before, t("설정 열고 코드 넣기", "Open settings and enter the code"), true);
         open.setOnClickListener(v -> begin());

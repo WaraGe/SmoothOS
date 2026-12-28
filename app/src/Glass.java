@@ -1,0 +1,131 @@
+package dev.warage.smoothos;
+
+/**
+ * v0.3.4: pure geometry and motion rules of the UI (the liquid-glass floating tab bar, the concentric corner formula,
+ * the 4 dp spacing grid, the room a page keeps under the bar) so VrrTest can check them on the JVM without Android.
+ *
+ * The UI/UX formulas applied across the app (from the @leem0gi reels, principles only):
+ * 1. concentric corners: inner radius = outer radius - padding (bar 28 - 4 = 24; panel 32 - 16 = 16; segment track
+ *    20 - 4 = 16), 2. one or two elevation levels (panel 2 dp, floating bar 6 dp), 3. one filled primary CTA per
+ *    surface, 4. one line-icon set (24 dp grid, 4 dp keyline padding, 1.5 dp stroke, round caps), 5. spacing only
+ *    on the 8 / 16 / 24 dp scale: 8 dp inside a group, 24 dp between groups and sections, one left alignment
+ *    axis, every button at least 48 x 48 dp and 8 dp apart from the next. Capsule and chip inner padding (4 dp)
+ *    and the 32 dp panel radius are the only micro exceptions.
+ */
+final class Glass {
+    /** v0.3.4 spacing scale: 8 dp inside a group, 16 dp for a larger group, 24 dp between groups and sections. */
+    static final int GRID = 8, GAP_IN = 8, GAP_OUT = 24, GAP_GROUP = 16;
+
+    // Floating capsule tab bar: outer 28 dp - padding 4 dp = 24 dp inner selection pill (exact concentric formula).
+    static final int BAR_RADIUS = 28, BAR_PAD = 4, BAR_PILL = 24, BAR_HEIGHT = 56, BAR_MARGIN = 16, BAR_GAP = 8;
+    static final int BAR_SLOT = 48;  // the inner pill's height (56 - 2 * 4)
+
+    // Cards/panels and segments: panel 32 - padding 16 = 16 inner radius; track 20 - padding 4 = 16 chip radius.
+    static final int PANEL_RADIUS = 32, PANEL_PAD = 16, TRACK_RADIUS = 20, TRACK_PAD = 4, PILL_RADIUS = 16;
+    static final int ELEVATION_1_DP = 2, ELEVATION_2_DP = 6;
+
+    // Icons: one set, 24 dp grid with 4 dp keyline padding, 1.5 dp stroke.
+    static final int ICON_GRID_DP = 24, ICON_PAD_DP = 4;
+    static final float ICON_STROKE_DP = 1.5f;
+
+    // Drag: magnify the pill on grab (1.04..1.06), fling if faster than this many slots per second, then spring-snap.
+    static final float GRAB_SCALE = 1.05f;
+    static final float FLING_SLOTS_PER_SEC = 3f;
+    static final float SPRING_K = 280f, SPRING_C = 22f, SPRING_MAX_DT = 0.032f;
+    static final float SETTLE_POS = 0.5f, SETTLE_VEL = 5f;
+
+    private Glass() {
+    }
+
+    /** Concentric corner formula: inner radius = outer radius - padding (never below zero). */
+    static int innerRadius(int outerDp, int paddingDp) {
+        if (outerDp <= 0) return 0;
+        final int r = outerDp - Math.max(0, paddingDp);
+        return Math.max(0, r);
+    }
+
+    /** Snaps a dp gap or padding to the 8 / 16 / 24 dp scale: zero stays zero, any other gap is a multiple of 8 dp, at least 8. */
+    static float snap8(float dp) {
+        if (Float.isNaN(dp) || Float.isInfinite(dp) || dp == 0f) return 0f;
+        final float sign = dp < 0f ? -1f : 1f;
+        final long steps = Math.round(Math.abs(dp) / GRID);
+        return sign * Math.max(GRID, steps * GRID);
+    }
+
+    /** Width of one tab slot inside the bar's padding (px). 0 for a bar too narrow or no tabs. */
+    static int tabSlotWidth(int barPx, int count, int padPx) {
+        if (count <= 0 || barPx <= 0) return 0;
+        final int inner = barPx - 2 * Math.max(0, padPx);
+        return inner <= 0 ? 0 : inner / count;
+    }
+
+    /** Continuous tab position (0..count-1) under a touch at `xPx` measured from the bar's start. */
+    static float tabPositionAt(float xPx, int barPx, int count, int padPx) {
+        if (count <= 1) return 0f;
+        final int slot = tabSlotWidth(barPx, count, padPx);
+        if (slot <= 0) return 0f;
+        final float p = (xPx - padPx - slot / 2f) / slot;
+        return clamp(p, 0f, count - 1);
+    }
+
+    /** Left (or top) of the selection pill at a continuous tab position, in px. */
+    static float tabPillLeft(int barPx, int count, int padPx, float position) {
+        if (count <= 0) return padPx;
+        final int slot = tabSlotWidth(barPx, count, padPx);
+        if (slot <= 0) return padPx;
+        return padPx + clamp(position, 0f, count - 1) * slot;
+    }
+
+    /** The tab whose slot centre is nearest to a continuous position. */
+    static int tabNearest(float position, int count) {
+        if (count <= 1) return 0;
+        return (int) clamp(Math.round(clamp(position, 0f, count - 1)), 0, count - 1);
+    }
+
+    /**
+     * Where the pill settles after a drag or a tap: the nearest slot, or one slot in the fling direction when the
+     * release velocity is faster than {@link #FLING_SLOTS_PER_SEC} slots per second (deceleration snap).
+     */
+    static int tabSnap(float position, float velocityPxPerSec, float slotPx, int count) {
+        if (count <= 1) return 0;
+        final int nearest = tabNearest(position, count);
+        if (slotPx <= 0f || Float.isNaN(velocityPxPerSec) || Float.isInfinite(velocityPxPerSec)) return nearest;
+        final float slotsPerSec = velocityPxPerSec / slotPx;
+        final int step = slotsPerSec > FLING_SLOTS_PER_SEC ? 1 : slotsPerSec < -FLING_SLOTS_PER_SEC ? -1 : 0;
+        if (step == 0) return nearest;
+        final int next = nearest + step;
+        return next < 0 ? 0 : Math.min(count - 1, next);
+    }
+
+    /**
+     * One step of the damped spring that settles the pill (under-damped: a small elastic overshoot, then rest).
+     * Returns {new position, new velocity}. A hostile or zero dt changes nothing; positions stay finite.
+     */
+    static float[] springStep(float pos, float vel, float target, float dt) {
+        if (Float.isNaN(pos) || Float.isNaN(vel) || Float.isNaN(target)) return new float[]{target, 0f};
+        final float d = (dt > 0f && !Float.isInfinite(dt)) ? Math.min(dt, SPRING_MAX_DT) : 0f;
+        if (d == 0f) return new float[]{pos, vel};
+        final float a = -SPRING_K * (pos - target) - SPRING_C * vel;
+        final float v = vel + a * d;
+        final float p = pos + v * d;
+        if (Float.isNaN(p) || Float.isNaN(v)) return new float[]{target, 0f};
+        return new float[]{p, v};
+    }
+
+    /** True once the spring is close enough to its target to stop animating. */
+    static boolean springSettled(float pos, float vel, float target) {
+        return Math.abs(pos - target) < SETTLE_POS && Math.abs(vel) < SETTLE_VEL;
+    }
+
+    /**
+     * Extra bottom padding a scrolling page keeps under its content so the last item can scroll clear of the
+     * floating bar (bar height + its margin above the navigation bar + the navigation bar inset + a 4 dp grid gap).
+     */
+    static int scrollBottomSpace(int barHeightPx, int marginPx, int insetPx) {
+        return Math.max(0, barHeightPx) + Math.max(0, marginPx) + Math.max(0, insetPx) + GAP_IN;
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : Math.min(v, hi);
+    }
+}

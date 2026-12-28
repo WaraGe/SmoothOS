@@ -42,8 +42,10 @@ import android.widget.TextView;
  */
 final class Ui {
     // SmoothOS: pure #FFFFFF (light) or pure #000000 (dark) backgrounds only; no gradients, no coloured orbs.
+    // v0.3.4: low-alpha translucent glass surfaces with a 1 dp hairline (same tone as the floating tab bar).
     static int BG = 0xFF000000, RAIL = 0xFF000000, CARD = 0xFF000000, FIELD = 0xFF000000, LINE = 0xFF333333,
-            TEXT = 0xFFFFFFFF, DIM = 0xFFA0A0A0, ACCENT = 0xFFFFFFFF, ON_ACCENT = 0xFF000000, WARN = 0xFFFFFFFF;
+            TEXT = 0xFFFFFFFF, DIM = 0xFFA0A0A0, ACCENT = 0xFFFFFFFF, ON_ACCENT = 0xFF000000, WARN = 0xFFFFFFFF,
+            GLASS = 0x14FFFFFF, GLASS_SURFACE = 0xB8000000, GLASS_PILL = 0x29FFFFFF, GLASS_LINE = 0x33FFFFFF;
     static boolean light;
 
     /** Reads the theme setting: system (follows the system's light/dark), light (#FFFFFF), dark (#000000). */
@@ -60,6 +62,10 @@ final class Ui {
             ACCENT = 0xFF000000;
             ON_ACCENT = 0xFFFFFFFF;
             WARN = 0xFF000000;
+            GLASS = 0x0A000000;
+            GLASS_SURFACE = 0xB8FFFFFF;
+            GLASS_PILL = 0x14000000;
+            GLASS_LINE = 0x1F000000;
         } else {
             BG = RAIL = CARD = FIELD = 0xFF000000;
             LINE = 0xFF333333;
@@ -68,6 +74,10 @@ final class Ui {
             ACCENT = 0xFFFFFFFF;
             ON_ACCENT = 0xFF000000;
             WARN = 0xFFFFFFFF;
+            GLASS = 0x14FFFFFF;
+            GLASS_SURFACE = 0xB8000000;
+            GLASS_PILL = 0x29FFFFFF;
+            GLASS_LINE = 0x33FFFFFF;
         }
     }
 
@@ -126,6 +136,7 @@ final class Ui {
         final TextView t = bold(a, s, 22, TEXT);
         t.setAccessibilityHeading(true);
         into.addView(t);
+        gap(t, Glass.snap8(Glass.GAP_IN));
         return t;
     }
 
@@ -134,19 +145,19 @@ final class Ui {
         final View line = new View(a);
         line.setBackgroundColor(LINE);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, 1)));
-        l.topMargin = dp(a, 20);
+        l.topMargin = dp(a, Glass.GAP_OUT);
         into.addView(line, l);
         final TextView t = bold(a, s, 16, TEXT);
         t.setAccessibilityHeading(true);
         into.addView(t);
-        gap(t, 16);
+        gap(t, Glass.snap8(Glass.GAP_IN));
         return t;
     }
 
     static TextView note(Context a, LinearLayout into, String s, float above) {
         final TextView t = text(a, s, 14, DIM);
         into.addView(t);
-        gap(t, above);
+        gap(t, Glass.snap8(above));
         return t;
     }
 
@@ -181,7 +192,7 @@ final class Ui {
     static void sep(View v, float d) {
         final android.view.ViewParent p = v.getParent();
         if (p instanceof LinearLayout && ((LinearLayout) p).getOrientation() == LinearLayout.HORIZONTAL)
-            ((LinearLayout.LayoutParams) v.getLayoutParams()).leftMargin = dp(v, d);
+            ((LinearLayout.LayoutParams) v.getLayoutParams()).leftMargin = dp(v, Glass.snap8(d));
     }
 
     static LinearLayout column(Context a) {
@@ -190,14 +201,15 @@ final class Ui {
         return c;
     }
 
-    /** A filled panel, only for what needs the user now. */
+    /** A translucent panel (low-alpha glass + 1 dp hairline, elevation level 1); one surface per group, no boxes inside. */
     static LinearLayout panel(Context a, LinearLayout into) {
         final LinearLayout c = column(a);
-        c.setBackground(shape(a, CARD, 12, LINE));
-        final int p = dp(a, 18);
-        c.setPadding(p, dp(a, 16), p, p);
+        c.setBackground(shape(a, GLASS, Glass.PANEL_RADIUS, GLASS_LINE));
+        c.setElevation(dp(a, Glass.ELEVATION_1_DP));
+        final int p = dp(a, Glass.PANEL_PAD);
+        c.setPadding(p, p, p, p);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = dp(a, 14);
+        l.topMargin = dp(a, Glass.GAP_OUT);
         into.addView(c, l);
         return c;
     }
@@ -206,7 +218,7 @@ final class Ui {
         final GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(a, radius));
-        if (ring != 0) g.setStroke(dp(a, ring == LINE ? 1 : 2), ring);
+        if (ring != 0) g.setStroke(dp(a, ring == LINE || ring == GLASS_LINE ? 1 : 2), ring);
         return g;
     }
 
@@ -219,8 +231,9 @@ final class Ui {
         s.addState(new int[]{android.R.attr.state_focused}, shape(a, color, radius, ring));
         s.addState(new int[]{android.R.attr.state_checked}, shape(a, on, radius, 0));
         s.addState(new int[]{android.R.attr.state_selected}, shape(a, on, radius, 0));
-        s.addState(new int[]{}, shape(a, color, radius, color == FIELD ? LINE : 0));
+        s.addState(new int[]{}, shape(a, color, radius, color == GLASS ? GLASS_LINE : color == FIELD ? LINE : 0));
         // v0.0.4 audit: a theme-matched monochrome press ripple instead of a fixed white tint (invisible on #FFFFFF).
+        // v0.3.4: the ripple mask uses the same concentric radius as the pressed pill.
         return new RippleDrawable(ColorStateList.valueOf(light ? 0x22000000 : 0x33FFFFFF), s, shape(a, 0xFFFFFFFF, radius, 0));
     }
 
@@ -238,7 +251,7 @@ final class Ui {
         b.setElevation(0);
         look(b, primary);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = into.getOrientation() == LinearLayout.VERTICAL ? dp(a, 12) : 0;  // in a line, the line has the space above
+        l.topMargin = into.getOrientation() == LinearLayout.VERTICAL ? dp(a, "stack".equals(into.getTag()) ? Glass.GAP_IN : Glass.GAP_GROUP) : 0;  // stacked buttons stay 8 dp apart
         if (into.getOrientation() == LinearLayout.VERTICAL) {
             // A full-width button wraps its label instead of running past the edge of a 360 dp screen.
             l.width = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -256,10 +269,13 @@ final class Ui {
     }
 
     static void look(Button b, boolean primary) {
+        if (Boolean.valueOf(primary).equals(b.getTag()) && b.getBackground() != null) return;  // refreshed every second: keep the same ripple
+        b.setTag(primary);
         b.setTypeface(primary ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         // v0.0.4 audit: disabled labels stay in the pure monochrome palette (the old teal-greys were leftovers).
         b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{light ? 0xFF9A9A9A : 0xFF666666, primary ? ON_ACCENT : TEXT}));
-        b.setBackground(press(b.getContext(), primary ? ACCENT : FIELD, FIELD, 10));
+        // v0.3.4: the one filled accent pill is the core CTA only; every other button is a flat ripple pill (no nested box).
+        b.setBackground(press(b.getContext(), primary ? ACCENT : 0, primary ? ACCENT : GLASS, Glass.PILL_RADIUS));
     }
 
     /** A switch with its explanation as one thing to press and to read out. */
@@ -271,13 +287,12 @@ final class Ui {
         w.setLineSpacing(0, 1.12f);
         w.setGravity(Gravity.CENTER_VERTICAL);
         w.setMinHeight(dp(a, 56));
-        w.setSwitchPadding(dp(a, 20));
-        w.setPadding(dp(a, 8), dp(a, 8), dp(a, 8), dp(a, 8));
-        w.setBackground(press(a, 0, 0, 10));
+        w.setSwitchPadding(dp(a, 16));
+        w.setPadding(0, dp(a, 8), 0, dp(a, 8));
+        w.setBackground(press(a, 0, 0, Glass.PILL_RADIUS));
         w.setThumbTintList(tint());
         w.setChecked(on);
         into.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        side(w, -8);
         return w;
     }
 
@@ -304,8 +319,9 @@ final class Ui {
     static RadioGroup choice(Context a, LinearLayout into, int first, float textSp, String... names) {
         final RadioGroup g = new RadioGroup(a);
         g.setOrientation(LinearLayout.HORIZONTAL);
-        g.setBackground(shape(a, CARD, 12, 0));
-        final int p = dp(a, 4);
+        // v0.3.4: the same concentric translucent pill track as the floating bar (20 - 4 = 16 dp chips).
+        g.setBackground(shape(a, GLASS, Glass.TRACK_RADIUS, GLASS_LINE));
+        final int p = dp(a, Glass.TRACK_PAD);
         g.setPadding(p, p, p, p);
         for (int i = 0; i < names.length; ++i) {
             final RadioButton r = new RadioButton(a);
@@ -321,11 +337,11 @@ final class Ui {
             r.setMinimumWidth(0);
             r.setPadding(p, p, p, p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));
-            r.setBackground(press(a, 0, TEXT, 9));  // not teal: "off" can be the chosen one
+            r.setBackground(press(a, 0, TEXT, Glass.innerRadius(Glass.TRACK_RADIUS, Glass.TRACK_PAD)));
             g.addView(r, new RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = dp(a, 12);
+        l.topMargin = dp(a, Glass.GAP_IN);
         into.addView(g, l);
         return g;
     }
@@ -343,7 +359,7 @@ final class Ui {
         t.setTypeface(Typeface.DEFAULT_BOLD);
         size(t, 13, 1.2f);
         badgeStyle(t, strong);
-        final int px = dp(a, 8), py = dp(a, 6);
+        final int px = dp(a, 8), py = dp(a, 8);
         t.setPadding(px, py, px, py);
         t.setMinHeight(dp(a, 48));
         t.setMinimumHeight(dp(a, 48));
@@ -358,15 +374,16 @@ final class Ui {
         if (was != null && was == strong) return;  // the screen refreshes every second: do not rebuild the ripple needlessly
         t.setTag(strong);
         t.setTextColor(strong ? ON_ACCENT : TEXT);
-        t.setBackground(press(t.getContext(), strong ? TEXT : FIELD, strong ? TEXT : FIELD, 18));
+        // v0.3.4: a weak badge is a flat pill (no box inside the panel); only a strong badge is filled.
+        t.setBackground(press(t.getContext(), strong ? TEXT : 0, strong ? TEXT : GLASS, Glass.PILL_RADIUS));
     }
 
     /** A vertical list of radios, one per line, for theme/language/floor/cooldown. Same look as choice(), stacked. */
     static RadioGroup radioList(Context a, LinearLayout into, int first, String... names) {
         final RadioGroup g = new RadioGroup(a);
         g.setOrientation(LinearLayout.VERTICAL);
-        g.setBackground(shape(a, CARD, 12, LINE));
-        final int p = dp(a, 4);
+        g.setBackground(shape(a, GLASS, Glass.TRACK_RADIUS, GLASS_LINE));
+        final int p = dp(a, Glass.TRACK_PAD);
         g.setPadding(p, p, p, p);
         for (int i = 0; i < names.length; ++i) {
             final RadioButton r = new RadioButton(a);
@@ -376,14 +393,14 @@ final class Ui {
             r.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             size(r, 15, 1.2f);
             r.setSingleLine(false);
-            r.setMinHeight(dp(a, 44));
-            r.setPadding(dp(a, 14), p, dp(a, 14), p);
+            r.setMinHeight(dp(a, 48));
+            r.setPadding(dp(a, 16), p, dp(a, 16), p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));
-            r.setBackground(press(a, 0, TEXT, 9));
+            r.setBackground(press(a, 0, TEXT, Glass.innerRadius(Glass.TRACK_RADIUS, Glass.TRACK_PAD)));
             g.addView(r, new RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = dp(a, 10);
+        l.topMargin = dp(a, Glass.GAP_IN);
         into.addView(g, l);
         return g;
     }
@@ -391,8 +408,10 @@ final class Ui {
     /** A line that opens and closes a body below it (closed to begin with). Returns the body; add its views there. */
     static LinearLayout fold(Context a, LinearLayout into, String title) {
         final Button head = button(a, into, "\u25B8  " + title, false);
+        head.setBackground(press(a, GLASS, GLASS, Glass.PILL_RADIUS));
         head.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        head.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
+        head.setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 8));
+        if (into.getOrientation() == LinearLayout.VERTICAL) gap(head, Glass.GAP_OUT);
         head.setContentDescription(title);
         head.setStateDescription(t("접힘", "closed"));
         final LinearLayout body = column(a);
@@ -407,14 +426,14 @@ final class Ui {
         return body;
     }
 
-    /** Space above a view that is already in a LinearLayout. */
+    /** Space above a view that is already in a LinearLayout, snapped to the 4 dp grid. */
     static void gap(View v, float d) {
-        ((LinearLayout.LayoutParams) v.getLayoutParams()).topMargin = dp(v, d);
+        ((LinearLayout.LayoutParams) v.getLayoutParams()).topMargin = dp(v, Glass.snap8(d));
     }
 
     private static void side(View v, float d) {
         final LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) v.getLayoutParams();
-        l.leftMargin = l.rightMargin = dp(v, d);
+        l.leftMargin = l.rightMargin = dp(v, Glass.snap8(d));
     }
 
     static void show(View v, boolean on) {
@@ -464,23 +483,23 @@ final class Ui {
             mark = bold(a, number, 15, DIM);
             mark.setGravity(Gravity.CENTER);
             mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(mark, new LayoutParams(dp(a, 28), dp(a, 28)));
-            if (!roomy) gap(mark, 10);
+            addView(mark, new LayoutParams(dp(a, 32), dp(a, 32)));
+            if (!roomy) gap(mark, 8);
             words = text(a, "", 16, TEXT);
             final LayoutParams w = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            w.leftMargin = dp(a, 14);
+            w.leftMargin = dp(a, 16);
             w.topMargin = w.bottomMargin = dp(a, 8);
             if (roomy) {
                 addView(words, w);
                 fix = button(a, this, "", false);
                 gap(fix, 0);
-                ((LayoutParams) fix.getLayoutParams()).leftMargin = dp(a, 12);
+                ((LayoutParams) fix.getLayoutParams()).leftMargin = dp(a, 16);
             } else {
                 final LinearLayout both = column(a);
                 addView(both, w);
                 both.addView(words);
                 fix = button(a, both, "", false);
-                gap(fix, 6);
+                gap(fix, 8);
             }
             fix.setOnClickListener(v -> Health.fix(a, need));
             into.addView(this, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -494,7 +513,7 @@ final class Ui {
             words.setContentDescription(i.name + ", " + (i.ok ? t("됨", "done") : t("확인 필요", "needs attention")) + ". " + i.about);
             mark.setText(i.ok ? "\u2713" : number);
             mark.setTextColor(i.ok ? ON_ACCENT : number.equals("!") ? ON_ACCENT : TEXT);
-            mark.setBackground(shape(getContext(), i.ok ? ACCENT : number.equals("!") ? WARN : FIELD, 14, 0));
+            mark.setBackground(shape(getContext(), i.ok ? ACCENT : number.equals("!") ? WARN : FIELD, 16, 0));
             fix.setText(i.button);
             fix.setContentDescription(i.name + ": " + i.button);
             show(fix, !i.ok);
@@ -559,9 +578,9 @@ final class Ui {
         e.setHintTextColor(DIM);
         e.setTextColor(TEXT);
         size(e, sp, 1.2f);
-        e.setBackground(shape(a, FIELD, 10, LINE));
-        final int p = dp(a, 12);
-        e.setPadding(p, p, p, p);
+        e.setBackground(shape(a, GLASS, Glass.PILL_RADIUS, GLASS_LINE));
+        e.setMinHeight(dp(a, 48));
+        e.setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 8));
         if (multiline) {
             e.setSingleLine(false);
             e.setGravity(Gravity.TOP | Gravity.START);
@@ -608,7 +627,7 @@ final class Ui {
             final int k = i;
             final Button b = button(a, body, items[i], false);
             b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            b.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
+            b.setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 8));
             b.setOnClickListener(v -> {
                 if (dlg[0] != null) dlg[0].dismiss();
                 if (onPick != null) onPick.accept(k);
@@ -626,7 +645,7 @@ final class Ui {
         final boolean hasTitle = title != null && !title.isEmpty();
         final LinearLayout root = column(a);
         root.setBackgroundColor(CARD);
-        root.setPadding(pad, dp(a, 16), pad, dp(a, 14));
+        root.setPadding(pad, dp(a, 16), pad, dp(a, 16));
         if (hasTitle) {
             final TextView t = bold(a, title, 18, TEXT);
             t.setAccessibilityHeading(true);
@@ -637,7 +656,7 @@ final class Ui {
         scroll.setVerticalScrollBarEnabled(true);
         scroll.setDefaultFocusHighlightEnabled(false);
         scroll.addView(body, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final int top = hasTitle ? dp(a, 12) : 0;
+        final int top = hasTitle ? dp(a, 16) : 0;
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) scroll.getLayoutParams();
         slp.topMargin = top;
