@@ -29,6 +29,10 @@ public class FeedbackTest {
         check(b.matches("[A-Za-z0-9:/?&=._%+*-]+"), "nothing left to escape");
         check(Feedback.engine(2, "0.24-e2", false, false).equals("SmoothEngine 2") && Feedback.engine(3, "x", false, true).equals("SmoothEngine 3 (시험판 x)")
                 && Feedback.engine(3, "x", true, true).equals("SmoothEngine 3 (직접 만든 것 x)"), "engine");
+        // v0.2.1 audit: an out-of-range log offset or null fields must not throw; the report is still packed whole.
+        check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", null, small, 99999), "entry.34")).equals(small), "offset past the end");
+        check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", small, -5), "entry.34")).equals(small), "negative offset");
+        check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", null, 10), "entry.34")).isEmpty(), "null report");
         System.out.println("feedback address ok");
     }
 

@@ -1087,8 +1087,9 @@ public class MainActivity extends Activity {
         smoothCredit = Ui.text(this, Lang.s("s_credit_text"), 13, Ui.TEXT);
         f8.addView(smoothCredit); Ui.gap(smoothCredit, 10);
         // v0.2.0: the engine built into this app is named SmoothEngine N and stated here honestly (never hides upstream).
-        final TextView engineNote = Ui.note(this, f8, Lang.f("s_credit_engine", Packs.builtinNumber()), 0);
-        engineNote.setTextColor(Ui.TEXT);
+        // v0.2.1: a ? button beside the engine note opens the SmoothEngine 3 glossary term (range.comp, limits, license).
+        final TextView engineNote = Ui.text(this, Lang.f("s_credit_engine", Packs.builtinNumber()), 14, Ui.TEXT);
+        helpRow(f8, engineNote, 0, "smoothengine");
         Ui.note(this, f8, Lang.s("s_upstream_engine_note"), 4);
         smoothLegal = Ui.button(this, f8, Lang.s("s_credit_legal"), false);
         smoothLegal.setOnClickListener(v -> Ui.list(this, Lang.s("s_credit_fold"),
@@ -2407,7 +2408,9 @@ public class MainActivity extends Activity {
         Ui.gap(in, 10);
         Ui.note(this, in, Lang.s("s_credit_text"), 0);
         // v0.2.0: the built-in engine (SmoothEngine N) and where it comes from, in the app's six languages.
-        Ui.note(this, in, Lang.f("s_credit_engine", Packs.builtinNumber()), 4);
+        // v0.2.1: the ? button opens the SmoothEngine 3 glossary term beside the engine note.
+        final TextView engineNote = Ui.text(this, Lang.f("s_credit_engine", Packs.builtinNumber()), 14, Ui.TEXT);
+        helpRow(in, engineNote, 4, "smoothengine");
         // v0.1.9 (self discovery, qoqoqi Releases): upstream v0.25 files were swapped to engine 3 without a version bump.
         Ui.note(this, in, Lang.s("s_upstream_engine_note"), 4);
         Ui.note(this, in, t("프레임 보간: qoqoqi\n소스가 공개된 앱입니다. 라이선스는 GPL-3.0-or-later이고, 출처를 밝히면 소스를 공개하지 않고도 쓸 수 있는 예외가 있습니다. 보증은 없습니다.", "Frame interpolation by qoqoqi\nThe source is open. The license is GPL-3.0-or-later, with an exception for use without publishing the source if you name where it comes from. There is no warranty."), 0);
@@ -2494,7 +2497,8 @@ public class MainActivity extends Activity {
         String tail = report.substring(log), cut = "";
         for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first
             final Uri u = Uri.parse("https://github.com/WaraGe/SmoothOS/issues/new").buildUpon()
-                    .appendQueryParameter("title", "SmoothOS " + Update.installed(this) + " · " + Build.MODEL + ": ")
+                    // v0.2.1 (self discovery, upstream CHANGELOG 0.25): the issue title also names the engine in use.
+                    .appendQueryParameter("title", "SmoothOS " + Update.installed(this) + " (" + Packs.label() + ") · " + Build.MODEL + ": ")
                     .appendQueryParameter("body", versions() + "\n\n" + head + cut + tail).build();
             final int line = tail.indexOf('\n');
             if (u.toString().length() < 4500 || line < 0) return u;

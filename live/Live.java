@@ -152,14 +152,18 @@ public class Live {
         } else {
             // from pixels of the screen to ours
             final float across = W / (float) screenW, down = H / (float) screenH;
-            final int w = Math.max(1, Math.round(Integer.parseInt(s[3]) * across)), h = Math.max(1, Math.round(Integer.parseInt(s[4]) * down));
-            hudX = Math.round(Float.parseFloat(s[1]) * across);
-            hudY = Math.round(Float.parseFloat(s[2]) * down);
+            // v0.2.1 audit: the watch stream is parsed without trusting it. Numbers must be finite and the box is
+            // clamped to our picture (and to a sane HUD size), so a bad or huge line cannot allocate a huge bitmap or
+            // place the overlay off screen; a malformed line still throws and is counted by the caller (hudFails).
+            final float fx = finite(s[1]), fy = finite(s[2]), fw = finite(s[3]), fh = finite(s[4]), fdp = finite(s[5]);
+            final int w = clampInt(Math.round(fw * across), 1, Math.min(W, 1024)), h = clampInt(Math.round(fh * down), 1, Math.min(H, 512));
+            hudX = clampInt(Math.round(fx * across), 0, Math.max(0, W - 1));
+            hudY = clampInt(Math.round(fy * down), 0, Math.max(0, H - 1));
             if (guarded) s[6] = s[7] = "–";  // what is counted then are pictures nobody sees
             final boolean on = s.length > 8 && s[8].equals("on") && !guarded, small = s.length > 9 && s[9].equals("small");
             final String text = s[6] + " " + s[7] + " " + w + "x" + h + (on ? " on" : "") + (small ? " small" : "");
             final boolean fresh = !hudText.equals(text);
-            if (fresh) paint(w, h, Float.parseFloat(s[5]) * across, s[6], s[7], on, small);
+            if (fresh) paint(w, h, Math.max(0f, Math.min(fdp * across, 64f)), s[6], s[7], on, small);
             hudInside = drawHud(fresh ? hudPixels : null, hudX, hudY, w, h);
             hudText = text;
         }
@@ -167,6 +171,18 @@ public class Live {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             if (hudLayer(t)) t.apply();
         }
+    }
+
+    /** v0.2.1 audit: a finite float from the watch stream (NaN/Infinity and parse errors are refused). */
+    static float finite(String s) {
+        final float v = Float.parseFloat(s);
+        if (Float.isNaN(v) || Float.isInfinite(v)) throw new NumberFormatException("not finite");
+        return v;
+    }
+
+    /** v0.2.1 audit: clamps a rounded value into [lo, hi]. */
+    static int clampInt(long v, int lo, int hi) {
+        return (int) Math.max(lo, Math.min(hi, v));
     }
 
     // The text is drawn in dots of our own: this process has no fonts (apps get theirs from the process they are forked from),
@@ -323,7 +339,12 @@ public class Live {
     static boolean overlayWanted = true, mirrorWanted = true;
 
     static void guard() {
-        final long every = System.getenv("FG_GUARD") != null ? Long.parseLong(System.getenv("FG_GUARD")) : 400;
+        long parsed = 400;
+        try {
+            if (System.getenv("FG_GUARD") != null) parsed = Long.parseLong(System.getenv("FG_GUARD").trim());
+        } catch (NumberFormatException ignored) {  // v0.2.1 audit: a bad value must not end the process before run()
+        }
+        final long every = Math.max(0L, parsed);
         final SurfaceControl what = apps != null ? apps : copy;
         if (every <= 0 || what == null) return;
         final Thread t = new Thread(() -> {

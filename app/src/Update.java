@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.2.0";
+    static final String VERSION = "0.2.1";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -87,7 +87,7 @@ public class Update extends JobService {
         c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("updatePopup", on).apply();
     }
 
-    /** Upstream's engine-list hook: SmoothOS has none of its own (it bundles engine 2). */
+    /** Upstream's engine-list hook: SmoothOS has none of its own (it bundles the built-in SmoothEngine 3). */
     static News news() {
         return null;
     }

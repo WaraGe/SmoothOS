@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.2.1 (2026-12-28)
+
+`v0.2.0` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 21). **`SmoothEngine 3` 안내를 Glossary·출처·라이선스에 6개 언어로 추가**하고, **SmoothEngine 3 통합 영역(`Pack`/`Packs`/`live/Live.java`/`Feedback`/`tools/feedback/devices.py`)과 앱 전반의 보안·파서·UI/UX를 심층 감사**해 실제 결함을 고쳤습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다. 일반판 엔진 3의 화질·GPU 시간은 상류도 PC 시험만 거쳤고 OPD2515 실기기에서는 여전히 미검증입니다.
+
+### 새 기능
+
+- **SmoothEngine 3 안내 — Glossary · 출처 · 라이선스 (v0.2.1, 6개 언어):**
+  - Glossary에 **`smoothengine`** 항목(`g_smoothengine_name`·`g_smoothengine_core`·`g_smoothengine_caveat`, 한국어·English·简体中文·繁體中文·日本語·ไทย)을 추가했습니다. 한 줄 핵심: 내장 엔진 3, motion 셰이더에 새로 들어간 **`range.comp`**, 상류 PC 측정 참고 GPU 시간 **+0.3~0.5ms/프레임**(Retroid Pocket Duo 1080p), 새 스위치 없이 항상 적용. 한 줄 주의: **폭발처럼 앞뒤가 많이 다른 장면은 찢어지는 대신 겹쳐 흐려 보이고 빠른 불꽃은 흐려질 수 있음**, 상류도 일반판 엔진 3은 PC 시험만 했고 **OPD2515 실기기 미검증**, 출처는 **GPL-3.0-or-later + `LICENSE-EXCEPTION.md`(출처 표시 예외) 유지**.
+  - **출처 · 라이선스** 접기(두 곳: SmoothOS 페이지·앱 정보)의 엔진 안내 옆에 **`?` 버튼**(`helpRow`)을 두어 이 항목을 바로 엽니다. `s_credit_text`는 `SmoothOS v0.2.1` 기준으로 머리말을 바꾸고 v0.2.1 변경 줄을 덧붙였으며(v0.2.0 이하 이력 유지), `s_upstream_engine_note`의 `SmoothOS 0.2.0은` 문구는 버전에 매이지 않게 다듬었습니다. `s_whats_new_title`·`s_whats_new_1..3`도 v0.2.1 내용으로 갱신했습니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) + 피드백 도구 회귀 테스트 (v0.2.1):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **CHANGELOG 0.25**(2026-12-27)는 엔진이 앱과 따로 업데이트되므로 **피드백의 기기 칸에 앱 버전과 엔진 번호를 함께 채우도록** 고쳤다고 기록합니다(“앱 버전만으로는 어느 엔진에서 생긴 문제인지 알 수 없었습니다”). SmoothOS는 이미 기기 칸(`versions()`)에 `SmoothEngine N`을 넣고 있었고, 이번에 **GitHub 이슈 제목에도 엔진을 표시**(`SmoothOS 0.2.1 (SmoothEngine 3) · 기기`)합니다.
+  - `tools/feedback/devices.py`가 v0.2.0의 새 표기(`SmoothEngine 번호:`, 기기 칸 `SmoothEngine N`, `(시험판 …)` 포함)와 이전 표기(`엔진 번호:`, `엔진 N`)를 모두 읽는지 **회귀 테스트를 `devices_test.py`에 추가**했습니다. 같은 검색에서 엔진 3 릴리스가 “일반판의 이 파일은 PC 시험만 거쳤고 실제 게임과 다른 기기는 확인하지 못했습니다”라고 밝힌 점도 Glossary·출처 안내와 문서에 정직하게 적었습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·성능·UI/UX 심층 감사 (발견·수정)
+
+- **`engine.txt` 파싱 엄격성 (`Pack.engineNumber`·`Packs.init`):** 이전에는 `Packs.init`이 `l.startsWith("number ")`인 줄을 찾아 `Integer.parseInt(l.substring(7).trim())`만 했습니다 — 잘못된 값(`number x`, `number 3 x`), 중복 `number` 줄, 탭 구분(`number	3` → 조용히 무시되어 0), 범위 밖 값이 앱 시작(`LinkProvider.onCreate` → `Link.init` → `Packs.init`)에서 처리되지 않은 `NumberFormatException`으로 앱을 죽일 수 있었습니다. 이제 **`Pack.engineNumber(String)`** 하나로 내장 asset과 넣은 엔진 모두를 검사합니다: 주석(`#`)과 모르는 줄은 무시하고, `number N` 줄은 **정확히 하나**, `N`은 `1..999999`의 부호 없는 정수(앞자리 0·탭·여분 공백·덧붙은 글자·중복 거부). `Pack` 생성자는 잘못된 줄을 `bad("number")`로 거부하고, `Packs.init`은 문제를 `IllegalStateException("engine.txt: …")`로 감쌉니다. `PackTest`에 정상·거부 13건 + 중복 `number` 줄 엔진 거부 회귀를 추가했습니다.
+- **보간 표시창(HUD) 경계 (`live/Live.java`):** 앱이 보내는 watch 줄을 그대로 믿고 `w`·`h`·`x`·`y`를 계산해 `new int[w * h]` 비트맵을 만들던 경로를 제한했습니다. 숫자는 **유한값만**(`finite`, NaN/Infinity 거부), 표시창 크기는 `1..min(W,1024) × 1..min(H,512)`, 위치는 화면(`0..W-1`, `0..H-1`) 안으로 **clamp**(`clampInt`), dp도 `0..64`로 제한합니다. `FG_GUARD` 환경값 파싱은 예외를 삼키고 기본 400ms로 돌아가며 음수는 0으로 막습니다(이전에는 잘못된 값이면 `guard()`에서 `NumberFormatException`으로 프로세스가 끝났습니다). 잘못된 줄은 기존대로 호출부 `hudFails`가 세어 5회에 표시창을 끕니다.
+- **피드백 주소 로그 위치 (`Feedback.address`):** `log`가 범위 밖(음수·본문 길이 초과)이거나 `report`/`device`가 null이면 `StringIndexOutOfBoundsException`/NPE가 났습니다. 범위로 clamp하고 null을 빈 문자열로 다뤄 **보고서를 통째로 담아** 보냅니다. `FeedbackTest`에 범위 초과·음수·null 회귀 3건을 추가했습니다.
+- **`Vrr.mask` 누락 패턴:** Grafana Cloud API 키 `glc_`(+base64 JSON, 기존 `eyJrIjoi`와 같은 형태)를 추가했습니다. 원문 접두 문자열 가드가 있어 선형이며, `VrrTest`에 런타임 조합(`cat(...)`) 테스트와 짧은 값 유지 확인, ReDoS 적대 입력 `mask glc long`(129종)을 추가했습니다(가짜 토큰 리터럴 없음).
+- **`Update.java` 정리:** `news()` 주석의 낡은 “bundles engine 2”를 내장 SmoothEngine 3으로 고치고 `VERSION`/`USER_AGENT`를 `0.2.1`로 올렸습니다.
+- **SmoothEngine 3 통합 영역 전수 재점검:** `live/java/Plan.java`(커널 목록 15개·`range` 연산·이미지 인덱스 0..31·`v` 12..17 범위, `OP=44` 안에서 `i`/`f` 인덱스 확인), `motion/mplan.py`↔`Plan.java` 플랜 일치(44 plans equal), `Packs.java`(엔진 교체·실패 시 이전 엔진 복귀·`builtinNumber`), `Pack.java`(ZIP 이름 allowlist·서명·크기 상한), `Feedback.java`, `tools/feedback/devices.py`를 다시 점검했고 위 항목 외 새 결함은 없었습니다.
+- **앱 전수 재점검 요약:** `Vrr.java`(JSON 파서 선행 0·비유한 숫자·단독 서로게이트·중복 키·깊이 40·뒤따르는 쓰레기, `clip`/`clipCodePoints`, `mask` 가드 `hasKeywordValueShape`·`MaskScan`, 백업/이력/이벤트 파싱, `sortApps`, `stateReport`), `ColorOs.java`(잠금 `AtomicBoolean`/`ROOT_LOCK`/`HIST_LOCK`/`EV_LOCK`, `exec` 리더 스레드·타임아웃 정리, `diagnoseLocked`의 `Packs.label()`/`builtinNumber` 표시), `Broker.java`(`ask` 감시·자식 정리, `kill` 닫기 스레드, `moved` 재시작, `ended` 크래시 창), `Update.java`(리다이렉트 allowlist·체크섬 실패 거부·세션 정리), `MainActivity.java`(스레드 시작 가드 `bg`/`act`/`reread`/`import`, 클립보드 덮어쓰기 방지, 신규 `helpRow` 배치), `Glossary.java`(IDS 12개·`PAGE_TERMS`·Doctor 행 용어), `Shortcuts.java`(백오프 `elapsedRealtime`, `setDynamicShortcuts` 반환값), `SmoothOsTileService.java`(연타 `AtomicBoolean`, 스레드 시작 실패 복구)에서 이번 버전에 새로 고칠 결함은 위 항목 외에 발견되지 않았습니다.
+- **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식(아코디언) 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), **권한 9개 그대로(신규 없음)**, 6개 언어(`ko`, `en`, `zh-CN`, `zh-TW`, `ja`, `th`), `.github/workflows` 추가 없음. 새 `?` 버튼은 기존 `helpRow` 패턴을 그대로 써서 360dp에서 제목이 남는 너비를 차지하고 버튼은 48dp 터치 영역을 유지합니다.
+- **버전:** `Vrr.VERSION_CODE = 21`, `Update.VERSION = 0.2.1`, `AndroidManifest.xml` versionCode 21 / versionName 0.2.1, `tools/test.sh` 기대값 21(오류 문구의 낡은 “expected 19”도 21로 수정), README 6종·CHANGELOG·docs·Lang 6개 언어 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.1 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,084개 참조/103클래스), 다국어 441문장 쌍, frame probe, PackTest `engineNumber` 회귀 등 모두 OK.
+- `VrrTest` **15,125검사** 통과 — 신규 `v021()`: 6개 언어 `g_smoothengine_*`(이름·`range.comp`·0.3/0.5·GPL-3.0-or-later·LICENSE-EXCEPTION.md·한 줄), `s_whats_new_title` v0.2.1·`s_credit_text` v0.2.1·v0.2.0 이력·SmoothEngine 3·qoqoqi 유지, `s_upstream_engine_note` 출처 유지, `VERSION_CODE 21`·백업 export `versionCode 21`, 새 `glc_` 마스킹(런타임 조합)·짧은 값 유지·기존 `eyJrIjoi`/`sb_secret_` 유지. ReDoS 적대 입력 **129종**: 최대 약 36ms(`mask RRN long`), 전체 약 918ms.
+- `FeedbackTest` 범위 밖·음수 로그 위치·null 보고서 회귀 3건, `devices_test.py` SmoothEngine 표기 회귀 6건, `PackTest` `engineNumber` 정상 2·거부 13·중복 줄 엔진 1건 추가.
+- APK: `SmoothOS-0.2.1.apk` (880,308 bytes, 860 KiB), **기존 키스토어 재사용**, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. SHA-256 `b81fa6a81819d9f27efa3a6172ee89c7e9e25e91222eef771251830e818f26b8`. APK 안 `assets/engine.txt`는 `number 3`, `assets/live/range.spv` 포함, `assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함(v0.2.1), 권한 9개, versionCode 21 / versionName 0.2.1.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 새 Glossary `smoothengine` 항목과 출처의 `?` 버튼 배치(360dp/태블릿 가로 줄바꿈·TalkBack), HUD 크기 제한과 `FG_GUARD` 가드의 실제 보간 표시창 동작, `engine.txt` 엄격 파서 오류 경로는 OPD2515 실기기에서 확인하지 않았습니다.
+- 일반판 **SmoothEngine 3**의 실제 화질·GPU 시간(상류 PC 측정 +0.3~0.5ms/프레임)과 폭발 장면 겹침·빠른 불꽃 흐림은 상류도 PC 시험만 거쳤고 OPD2515에서는 측정하지 않았습니다.
+- 감사 수정은 PC JVM 테스트·컴파일·정적 API 31 검사 기준이며 Android 12/12L·OPD2515 실행은 하지 않았습니다. ReDoS 129종 적대 입력 시간은 PC JVM 결과이고 기기 ART 속도는 별도 측정하지 않았습니다.
+
 ## 0.2.0 (2026-12-28)
 
 `v0.1.9` 바로 위에 업데이트할 수 있는 마이너 버전입니다(versionCode 20). **내장 엔진을 상류 2026-12-28 엔진 3 소스로 실제 업데이트해 SmoothEngine 3으로 표시**, **API 31(minSdk 31) 정적 검사(`tools/api_check.py`) 추가와 live 코드 API 33 호출 수정**, **`Vrr.mask` 키워드:값 선형 가드(적대 입력 약 31ms → 약 2.5ms, 27,310건 0차이)**, **출처·라이선스/진단/통합 상태 보고서의 정직한 SmoothEngine 표시**, **보안·파서·UI/UX 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.

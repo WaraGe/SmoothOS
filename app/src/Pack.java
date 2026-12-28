@@ -85,16 +85,20 @@ final class Pack {
             final int s = l.indexOf(' ');
             if (s < 0) continue;
             final String k = l.substring(0, s), v = l.substring(s + 1).trim();
-            if (k.matches("api|for|number|name|ko|en")) m.put(k, v);
+            if (k.matches("api|for|name|ko|en")) m.put(k, v);
         }
         name = m.getOrDefault("name", "");
         korean = m.getOrDefault("ko", "");
         english = m.getOrDefault("en", korean);
         if (!name.matches("[0-9A-Za-z._-]{1,40}")) throw bad("name");
+        try {
+            number = engineNumber(said);
+        } catch (IllegalArgumentException e) {
+            throw bad("number");
+        }
         final int api;
         try {
             api = Integer.parseInt(m.getOrDefault("api", ""));
-            number = Integer.parseInt(m.getOrDefault("number", ""));
         } catch (NumberFormatException e) {
             throw bad("api");
         }
@@ -105,6 +109,29 @@ final class Pack {
 
     private static IOException bad(String what) {
         return new IOException(t("엔진 파일의 내용이 잘못되었습니다", "The engine file is damaged") + " (" + what + ")");
+    }
+
+    /**
+     * v0.2.1 audit: the engine number in an engine.txt, read strictly. Exactly one plain `number N` line is required
+     * (N a whole number 1..999999): a duplicate, a sign, extra text, a tab or a leading zero is refused instead of
+     * being silently skipped or half-parsed. Comment lines (# ...) and lines of a kind this reader does not know are
+     * ignored as before. Used for the built-in asset (Packs.init) and for any engine that is put in (this class).
+     */
+    static int engineNumber(String said) {
+        if (said == null) throw new IllegalArgumentException("no number line");
+        int found = -1;
+        for (String raw : said.split("\n", -1)) {
+            final String l = raw.trim();
+            if (l.isEmpty() || l.startsWith("#")) continue;
+            if (!l.equals("number") && !l.startsWith("number ") && !l.startsWith("number\t")) continue;
+            if (found >= 0) throw new IllegalArgumentException("duplicate number line");
+            if (!l.matches("number [1-9][0-9]{0,5}")) throw new IllegalArgumentException("bad number line");
+            final int v = Integer.parseInt(l.substring(7));
+            if (v < 1 || v > 999999) throw new IllegalArgumentException("number out of range");
+            found = v;
+        }
+        if (found < 0) throw new IllegalArgumentException("no number line");
+        return found;
     }
 
     /**

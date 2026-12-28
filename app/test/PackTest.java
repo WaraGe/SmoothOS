@@ -143,6 +143,19 @@ public class PackTest {
         final byte[] forged = dll.clone();
         forged[shell.length + file.length / 2] ^= 1;
         noInside(forged, k, "a changed engine in a library");
+        // v0.2.1 audit: engine.txt number line parsed strictly (one plain `number N` line, comments ignored)
+        if (Pack.engineNumber("\n# comment number 9\nnumber 3\nname x\n") != 3 || Pack.engineNumber("number 123456\r\n") != 123456)
+            throw new AssertionError("engineNumber valid");
+        for (String badNum : new String[]{"", "# number 3\n", "number\n", "number 0\n", "number -3\n", "number 03\n",
+                "number 3 x\n", "number  3\n", "number\t3\n", "number 3\nnumber 4\n", "number 1234567\n", "number 3.0\n", null}) {
+            try {
+                Pack.engineNumber(badNum);
+                throw new AssertionError("engineNumber accepted: " + badNum);
+            } catch (IllegalArgumentException expected) {
+                ++refused;
+            }
+        }
+        no(sign(zip(ok.replace("\nnumber " + number + "\n", "\nnumber " + number + "\nnumber " + (number + 1) + "\n"), parts), k, Pack.PURPOSE), k, "two number lines");
         System.out.println("engine file: read, and " + refused + " bad ones refused ok");
     }
 }

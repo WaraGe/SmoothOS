@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 20;
+    static final int VERSION_CODE = 21;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -3124,6 +3124,8 @@ final class Vrr {
         if (sc.tHas(t, "dapi") && digit) t = t.replaceAll("\\bdapi[0-9a-f]{32}\\b", "[token]");
         if (sc.tHas(t, "api_org_")) t = t.replaceAll("\\bapi_org_[A-Za-z0-9]{20,}\\b", "[token]");
         if (sc.tHas(t, "eyJrIjoi")) t = t.replaceAll("\\beyJrIjoi[A-Za-z0-9+/=_-]{20,}", "[token]");
+        // v0.2.1 audit: Grafana Cloud API keys (glc_ + base64 JSON; the same shape as the older eyJrIjoi tokens).
+        if (sc.tHas(t, "glc_")) t = t.replaceAll("\\bglc_[A-Za-z0-9+/=_-]{20,}", "[token]");
         if (digit && dashes > 0 && digitRun >= 5) t = maskBizNumbers(t);
         if (colons > 0 && sc.lowHas("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");

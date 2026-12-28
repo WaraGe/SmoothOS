@@ -271,12 +271,14 @@ final class Packs {
     static void init(Context c) {
         try (InputStream in = c.getAssets().open("engine.txt")) {
             final String said = new String(Pack.read(in, 1 << 20), java.nio.charset.StandardCharsets.UTF_8);
-            for (String l : said.split("\n")) if (l.startsWith("number ")) number = Integer.parseInt(l.substring(7).trim());
+            // v0.2.1 audit: strict single `number N` line (no silent skip of a malformed or duplicated line, no
+            // uncaught NumberFormatException on a trusted-at-build asset that is still parsed at startup).
+            number = Pack.engineNumber(said);
             final Choices ours = Choices.parse(said);
             here(ours);
             own = ours;
-        } catch (IOException e) {  // it is in the app
-            throw new IllegalStateException(e);
+        } catch (IOException | RuntimeException e) {  // it is in the app
+            throw new IllegalStateException("engine.txt: " + e.getMessage(), e);
         }
     }
 

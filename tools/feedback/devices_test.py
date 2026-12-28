@@ -59,6 +59,16 @@ class Test(unittest.TestCase):
         self.assertIn('앱 0.24 엔진 2 ·', a.text())
         self.assertEqual(d.Answer(answer('', device='A B, Android 15, 앱 0.24, 엔진 3')).engine, 3)  # the diagnostics were taken out
         self.assertEqual(d.Answer(self.good[0]).engine, 0)
+        # v0.2.1 regression: the SmoothEngine notation (v0.2.0+) in the report line and in the device field.
+        s = d.Answer(answer(report(app='0.2.1').replace('연결: 됨', '연결: 됨\nSmoothEngine 번호: 3, 앱에 든 것')))
+        self.assertEqual(s.engine, 3)
+        self.assertIn('앱 0.2.1 엔진 3 ·', s.text())
+        self.assertEqual(d.Answer(answer('', device='OPPO PDBM00, Android 17, 앱 0.2.1, SmoothEngine 3')).engine, 3)
+        self.assertEqual(d.Answer(answer('', device='OPPO PDBM00, Android 17, 앱 0.2.1, SmoothEngine 3 (시험판 e3)')).engine, 3)
+        self.assertEqual(d.Answer(answer(report(app='0.2.1').replace('연결: 됨', '연결: 됨\nSmoothEngine 번호: 2, 앱에 든 것'))).engine, 2)
+        old = d.Answer(answer(report(app='0.24').replace('연결: 됨', '연결: 됨\n엔진 번호: 2, 앱에 든 것')))
+        self.assertEqual(old.engine, 2)
+        self.assertEqual(d.Answer(answer('', device='A B, Android 15, 앱 0.24, SmoothEngine 3\n직접 만든 엔진: e1')).engine, 3)
         works = e(2), e(2, '12-25 11:00:00')
         self.assertEqual(judge(*works, e(1, '12-20 09:00:00', result='문제 있음')), '사용자 확인')  # mended by an engine alone
         self.assertEqual(judge(*works, e(2, '12-26 09:00:00', result='문제 있음')), '엇갈림')

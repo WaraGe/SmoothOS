@@ -14,7 +14,9 @@ final class Glossary {
             // v0.1.1: every Doctor row now has at least one plain-language term (rows 1 and 4 used to have none).
             "helper", "active_mode",
             // v0.1.5: the ColorOS refresh-rate priority reference table (dsk66625 material, marked unverified on OPD2515).
-            "priority_table"
+            "priority_table",
+            // v0.2.1: the built-in SmoothEngine 3 (range.comp, upstream PC +0.3~0.5 ms/frame, honest limits, GPL-3.0-or-later).
+            "smoothengine"
     };
 
     /** Terms shown beside each 120Hz Doctor row; the index is Vrr.DOC_HELPER .. Vrr.DOC_FPS. */
@@ -29,7 +31,7 @@ final class Glossary {
     };
 
     /** Terms placed beside the 120Hz page controls (status rows and folds). */
-    static final String[] PAGE_TERMS = {"touchidle", "adfr", "bind_mount", "floor", "oplusscreenmode", "priority_memc", "timestats", "soft_reboot"};
+    static final String[] PAGE_TERMS = {"touchidle", "adfr", "bind_mount", "floor", "oplusscreenmode", "priority_memc", "timestats", "soft_reboot", "smoothengine"};
 
     static boolean known(String id) {
         if (id == null) return false;

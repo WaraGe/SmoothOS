@@ -20,9 +20,14 @@ final class Feedback {
 
     /** `log` is where the log starts in `report`; its oldest lines go first when all of it would be too long. */
     static String address(String form, String deviceEntry, String diagEntry, String device, String report, int log) throws IOException {
+        if (report == null) report = "";
+        if (device == null) device = "";
+        // v0.2.1 audit: an out-of-range log offset (negative, past the end, or 0 from a missing marker) used to throw
+        // StringIndexOutOfBounds; clamp it instead so the whole report is still packed and sent.
+        final int at = Math.max(0, Math.min(log, report.length()));
         final String start = form + "?usp=pp_url&" + deviceEntry + "=" + java.net.URLEncoder.encode(device, "UTF-8") + "&" + diagEntry + "=";
-        final String head = report.substring(0, log);
-        String tail = report.substring(log), cut = "";
+        final String head = report.substring(0, at);
+        String tail = report.substring(at), cut = "";
         for (; ; ) {
             final String all = start + pack(head + cut + tail);
             final int line = tail.indexOf('\n');
