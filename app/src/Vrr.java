@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 23;
+    static final int VERSION_CODE = 24;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1763,9 +1763,12 @@ final class Vrr {
     }
 
     private static String historyEntryJson(Snapshot s) {
-        return "{\"at\":" + Math.max(0L, s.at)
+        // v0.2.4 audit: historyFrom refuses at or stamp above Long.MAX_VALUE - 1; clamp exports into its range so an
+        // exported entry is never silently dropped when read back.
+        final long max = Long.MAX_VALUE - 1;
+        return "{\"at\":" + Math.max(0L, Math.min(s.at, max))
                 + ",\"boot\":" + q(bootValue(s.bootId))
-                + ",\"stamp\":" + Math.max(0L, s.bootStamp)
+                + ",\"stamp\":" + Math.max(0L, Math.min(s.bootStamp, max))
                 + ",\"touch\":" + q("true".equals(s.touch) || "false".equals(s.touch) ? s.touch : "")
                 + ",\"mount\":" + q("on".equals(s.mount) || "off".equals(s.mount) ? s.mount : "")
                 + ",\"floor\":" + q(snapSetting(s.floor))
@@ -1931,7 +1934,8 @@ final class Vrr {
         }
 
         Event(long at, int kind, String detail) {
-            this.at = Math.max(0L, at);
+            // v0.2.4 audit: the parser accepts at <= MAX_TIME_MS; clamp here too so an exported event always reads back
+            this.at = Math.max(0L, Math.min(at, RevoteBackoff.MAX_TIME_MS));
             this.kind = kind;
             this.detail = eventDetail(detail);
         }
@@ -2023,7 +2027,10 @@ final class Vrr {
     }
 
     private static String eventJson(Event e) {
-        return "{\"at\":" + Math.max(0L, e.at) + ",\"kind\":" + e.kind + ",\"detail\":" + q(eventDetail(e.detail)) + "}";
+        // v0.2.4 audit: exportEvents promises that its output reads back; eventFrom refuses at > MAX_TIME_MS, so
+        // normalise the timestamp into the parser's range (0 = unknown time, already clamped for negative values).
+        final long at = Math.max(0L, Math.min(e.at, RevoteBackoff.MAX_TIME_MS));
+        return "{\"at\":" + at + ",\"kind\":" + e.kind + ",\"detail\":" + q(eventDetail(e.detail)) + "}";
     }
 
     /** Writes the timeline as compact ASCII JSON no larger than EVENT_BYTES, dropping the oldest entries first. */
@@ -2526,6 +2533,8 @@ final class Vrr {
         List<Event> events;
         /** v0.2.0: the SmoothEngine number in use and the one built into the app (0 = not given, line omitted). */
         int engine, engineBuiltin;
+        /** v0.2.4: the device's Build.VERSION.SDK_INT (0 = not given, the protected-window line is omitted). */
+        int sdk;
     }
 
     /**
@@ -2541,6 +2550,9 @@ final class Vrr {
             b.append(Lang.f("s_report_engine", in.engine > 0 ? in.engine : in.engineBuiltin, in.engineBuiltin)).append('\n');
         if (in.device != null && !in.device.isEmpty())
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
+        // v0.2.4: the honest protected-window limit by Android version (the same principle as s_guard_note in the
+        // picture settings): Android 12/13 (API 31-33) cannot detect capture-blocked windows; Android 14+ pauses.
+        if (in.sdk > 0) b.append(Lang.s(in.sdk < 34 ? "s_guard_limit" : "s_guard_support")).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');

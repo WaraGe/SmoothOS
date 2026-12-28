@@ -1,5 +1,52 @@
 # 변경 내역
 
+## 0.2.4 (2026-12-28)
+
+`v0.2.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 24). 이번 버전은 **Android 12·13(API 31~33) 보호 창 한계를 진단·통합 보고서·120Hz Doctor 카드에도 1줄로 정직하게 표시**하고, **상류 0.25 README의 기기 검증 한계(Snapdragon/Adreno 4종뿐)를 자체 발굴로 반영**했으며, **이력·이벤트 내보내기 시각 경계 왕복 버그를 수정**한 심층 감사를 담았습니다. `CHANGELOG.md`의 v0.2.3 API 참조 수 오기(`10,148` → `10,149`)도 정정했습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### Android 12·13 보호 창 한계를 진단·통합 보고서·Doctor 카드에 표시 (v0.2.4)
+
+- **같은 원리를 세 곳으로 연결:** v0.2.3에서 화질과 지연 설정에 넣은 `s_guard_note`(Android 14 이상은 보호 창이 앞에 오면 보간을 잠시 멈추고 원래 화면을 보여 주지만, Android 12·13은 시스템이 알려 주지 않아 검게 보일 수 있음)를 진단 요약·통합 120Hz 상태 보고서·120Hz Doctor 카드에도 연결했습니다.
+- **진단 요약(`ColorOs.diagnoseLocked`):** `Build.VERSION.SDK_INT < 34`이면 `- 보호 창(비밀 모드·은행 앱): 미지원 — Android 12·13은 화면 캡처를 막는 창을 시스템이 알려 주지 않아 감지하지 못합니다(검게 보이면 보간을 끄거나 일반 탭 사용; Android 14 이상에서 지원)` 한 줄, Android 14 이상이면 `지원 — …보간을 잠시 멈추고 원래 화면을 보여 줍니다` 한 줄을 남깁니다.
+- **통합 보고서(`Vrr.stateReport`, 6개 언어):** `Vrr.StatusIn`에 `sdk`(기기의 `Build.VERSION.SDK_INT`, 0이면 생략)를 추가하고, 기기 환경 다음 줄에 `sdk < 34`이면 `s_guard_limit`, `sdk >= 34`이면 `s_guard_support`를 한 줄 표시합니다. 문장은 `Vrr.mask`를 그대로 통과합니다.
+- **120Hz Doctor 카드(`MainActivity`):** Doctor 카드에 `smoothDocGuard` 1줄을 추가해 Android 12·13은 경고색으로 `s_guard_limit`, Android 14 이상은 `s_guard_support`를 표시합니다.
+- **6개 언어:** `s_guard_limit`("보호 창(비밀 모드·은행 앱) 미지원: Android 12·13은 화면 캡처를 막는 창을 시스템이 알려 주지 않아 감지하지 못합니다 — 검게 보이면 보간을 끄거나 일반 탭을 쓰세요.")와 `s_guard_support`("보호 창(비밀 모드·은행 앱): Android 14 이상은 그런 창이 앞에 오면 보간을 잠시 멈추고 원래 화면을 보여 줍니다.")를 ko·en·zh-CN·zh-TW·ja·th로 추가했습니다.
+
+### 자체 발굴 (`web_search` 1회 + 공개 GitHub 이슈 확인 — 원리만 참고, 코드 미복사)
+
+- **출처:** [qoqoqi/android-frame-interpolation README.en.md](https://github.com/qoqoqi/android-frame-interpolation/blob/main/README.en.md)의 v0.25 **Devices tested** 표는 네 기기(Retroid Pocket Nova·Duo, AYN Odin3, Lenovo TB324ZC)가 모두 **Snapdragon(Adreno)** 이고 “GPUs of other makers have not been tested”라고 밝힙니다. 같은 저장소의 최신 이슈 [#68](https://github.com/qoqoqi/android-frame-interpolation/issues/68)(2026-12-28 갱신)은 NPU 고스팅·초해상도(SuperScale SPAN/RealPLKSR)·AHB 직접 출력 연구로 **모두 기본 적용 보류**이며, “고해상도로 제출 중일 때 축소 후 복원하면 정보가 손실”된다고 적습니다. 0.25 릴리스 노트도 “지원하지 않는 GPU의 안내 문구는 확인하지 못했습니다”라고 남깁니다.
+- **반영:** SmoothEngine 3 용어 설명의 주의(`g_smoothengine_caveat`, 6개 언어)에 “상류 검증 기기는 스냅드래곤(Adreno) 4종뿐이라 다른 GPU 제조사는 미검증입니다.”를 추가해, 보간이 되지 않는 비-Adreno 기기에서 GPU 지원 여부를 의심할 근거를 앱 안에서 바로 보이게 했습니다. OPD2515의 GPU 제조사·지원 여부도 실기기에서 확인하지 않았습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·릴리스 노트에 기록했습니다.
+
+### 심층 감사 — 이력·이벤트 내보내기 시각 경계 왕복 버그 (버그 수정)
+
+- **증상:** `Vrr.exportEvents`는 이벤트 `at`을 `Math.max(0, at)`만 해서 쓰는데, `Vrr.eventFrom`은 `at <= RevoteBackoff.MAX_TIME_MS(253,402,300,799,000)`만 받아들입니다. 따라서 `at`이 그 상한을 넘는 이벤트를 내보내 저장하면 다시 읽을 때 **그 항목이 조용히 사라졌습니다**. `Vrr.exportHistory`도 `at`·`stamp`를 `Long.MAX_VALUE - 1`까지만 받아들이는 `historyFrom`과 달리 `Long.MAX_VALUE`를 그대로 써서 같은 경계에서 스냅샷이 사라졌습니다. 개발 중 경계값 퍼징(무작위 극단 시각 3,000회)에서 왕복 실패가 다수 확인되었습니다.
+- **수정:** `Event` 생성자와 `eventJson`이 `at`을 `[0, MAX_TIME_MS]`로, `historyEntryJson`이 `at`·`stamp`를 `[0, Long.MAX_VALUE - 1]`로 정규화합니다(음수 → 0은 기존 동작 유지). 이제 어떤 64비트 시각을 담아도 내보낸 JSON은 그대로 다시 읽혀 같은 항목 수가 돌아오고, 다시 내보내면 같은 JSON이 됩니다(고정점).
+- **검증:** `VrrTest` `v024()`에 경계 목록(`Long.MAX_VALUE`·`MAX_TIME_MS+1`·`Long.MIN_VALUE`·`-1` 등)과 고정 시드 200회 왕복 회귀를 추가했습니다. 개발 중 고정 시드 3,000회 극단 시각 퍼징에서도 수정 후 왕복 실패 0건을 확인했습니다.
+
+### 전수 재점검 (v0.2.4)
+
+- **`Vrr.java`:** JSON 파서·`patch`/`inspect`·`parseDumpsys`/`parseDisplayDumpsys`/`parseActiveMode`/`parseTimestats`/`serviceResult`·백업 `parseBackup`/`exportBackup`/`diffBackup`·이력·이벤트·`evaluateDoctor`/`docDetailText`/`doctorFixText`/`docRowDialogText`·`stateReport`·`mask`/`maskBizNumbers`(200,000건 멱등 퍼징 0차이, 사업자번호 선형 스캔 정규식 동등성 200,000건 0차이)·`withAdbSerial`·명령 빌더를 임의 문자·극단 숫자·null 퍼징(파서 150,000건, 상태 보고서 30,000건, Doctor 50,000건)으로 재점검했습니다. 위 시각 경계 외 새 예외·불일치는 발견되지 않았습니다.
+- **`ColorOs.java`·`Broker.java`:** 진단 줄 추가 외에 잠금·`exec` 타임아웃·`apply`/`restore`·투표·앱별 지정·`observeEvents`·`importConfig`/`intOr`, 브로커의 `shell`/`engine`/`ask`/`start`/`ended`/`kill`·배터리 폴백·리보트 백오프를 다시 확인했고 새 결함은 없었습니다.
+- **`Update.java`·`Pack.java`·`Packs.java`:** 리다이렉트 allowlist·체크섬 필수 경로·ZIP 엔트리 상한(64)·엔진 서명·`engine.txt` 엄격 파싱·임시 파일 정리를 다시 확인했고 새 결함은 없었습니다.
+- **`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`:** 마스킹 일관성·null 가드·HUD 경계·보호 창 감지(SDK 34 이상)·바로가기/타일 스레드 가드·Doctor 카드/배지/필터 갱신을 다시 확인했고, 새 보호 창 안내 줄의 null 가드(`smoothDocGuard`)를 포함해 새 결함은 없었습니다. **권한 9개 그대로, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지, 테스트 코드에 가짜 토큰 리터럴 없음(런타임 조합).**
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 24`, `Update.VERSION = "0.2.4"`(`USER_AGENT = SmoothOS/0.2.4`), `AndroidManifest.xml` versionCode 24 / versionName 0.2.4, `tools/test.sh` 기대값 24.
+- README 6종(`README.md`·`README.en.md`·`README.zh-CN.md`·`README.zh-TW.md`·`README.ja.md`·`README.th.md`)의 버전·다운로드 파일명·변경 요약·미검증 항목·변경 이력, `CHANGELOG.md`, `docs/COLOROS.md`, `THIRD_PARTY.md`, `Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`·`s_guard_limit`·`s_guard_support`)를 최신화했습니다.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.4 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,165개 참조/103클래스, API 31 초과 0), `api_check_test.py` 5 tests OK, 443개 다국어 문장 쌍, frame probe OK.
+- `VrrTest` **15,947검사** 통과(기존 15,254 + 693) — 신규 `v024()`: 6개 언어 What's New/credit·`s_guard_limit`·`s_guard_support`·`g_smoothengine_caveat`(Adreno), `VERSION_CODE 24`·백업 export `versionCode 24`, 보고서 SDK 경계(31·33·34·35·0)와 한 줄·마스킹 유지, 이력·이벤트 극단 시각 왕복·고정점. ReDoS 적대 입력 **133종** 최대 약 50ms, 전체 약 1.1초.
+- APK: `SmoothOS-0.2.4.apk`, **기존 키스토어** `/workspace/smoothos-keystore/smoothos-release.jks` 재사용, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. `assets/engine.txt`는 `number 3`, `assets/live/range.spv`·`assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 새 보호 창 안내 1줄(진단 요약·통합 보고서·120Hz Doctor 카드)의 360dp/태블릿 가로 줄바꿈·TalkBack, Android 12·13과 Android 14 이상에서의 실제 표시, 이력·이벤트 시각 정규화는 PC JVM 테스트·컴파일·정적 API 31 검사 기준이며 OPD2515 실기기에서 확인하지 않았습니다.
+- 보호 창 보호(`Live.guard`)는 Android 14(API 34) 이상에서만 동작하고 Android 12·13에서는 감지할 수 없습니다(진단·보고서에서 정직하게 안내). Android 14·15 기기에서의 실제 감지 동작도 OPD2515(Android 17)에서 확인하지 않았습니다. 일반판 SmoothEngine 3의 실제 화질·GPU 시간(상류 PC 측정 +0.3~0.5ms/프레임)과 폭발 장면 겹침·빠른 불꽃 제한은 OPD2515에서 측정하지 않았고, 상류 검증 기기는 Snapdragon(Adreno) 4종뿐입니다.
+- ReDoS 133종 시간은 PC JVM 결과이고 기기 ART 속도는 별도 측정하지 않았습니다.
+
 ## 0.2.3 (2026-12-28)
 
 `v0.2.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 23). 이번 버전은 **`Vrr.mask` 멱등성(idempotence) 수정**과 **`tools/` 보조 스크립트 경계값 감사**, **상류 0.25/Engine 2 고지 기반 자체 발굴 1건**, 그리고 `Vrr`·`ColorOs`·`Broker`·`Update`·`Pack`·`Packs`·`Feedback`·`MainActivity`·`Live`의 심층 감사를 담았습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
@@ -24,7 +71,7 @@
 
 ### 테스트
 
-- `bash tools/test.sh` 전체 통과: `version 0.2.3 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,148개 참조/103클래스), `api_check_test.py` 5 tests OK, 다국어 문장 쌍, frame probe 등.
+- `bash tools/test.sh` 전체 통과: `version 0.2.3 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,149개 참조/103클래스), `api_check_test.py` 5 tests OK, 다국어 문장 쌍, frame probe 등.
 - `VrrTest` **15,254검사** 통과(기존 15,167 + 87) — 신규 `v023()`: 6개 언어 What's New/credit v0.2.3 및 이력 유지, `s_guard_note` 6개 언어, `VERSION_CODE 23`·백업 export `versionCode 23`, 마스킹 멱등성(신고 사례·경계 씨드·정확도·퍼징 9,000건). ReDoS 적대 입력 **133종**: PC JVM 최대 약 51ms, 전체 약 1.09초.
 - `devices_test.py` 9 tests OK(경계 테스트 1건 추가: 5,000자리 숫자·큰 CSV 필드·NUL/깨진 파일·채움점 없는 README).
 - APK: `SmoothOS-0.2.3.apk`, **기존 키스토어 재사용**, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. APK 안 `assets/engine.txt`는 `number 3`, `assets/live/range.spv`·`assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함(v0.2.3), 권한 9개, versionCode 23 / versionName 0.2.3.

@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     private LinearLayout smoothRebootBanner;
     private Switch smoothRebootNotice;
     // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
-    private TextView smoothDocFirst, smoothDocEmpty, smoothDocLast, smoothSubTopNote, smoothDocTapHint;
+    private TextView smoothDocFirst, smoothDocEmpty, smoothDocLast, smoothDocGuard, smoothSubTopNote, smoothDocTapHint;
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
@@ -518,6 +518,10 @@ public class MainActivity extends Activity {
         smoothDocTapHint = Ui.note(this, doc, Lang.s("s_doc_tap_hint"), 4);
         // v0.0.8: last Doctor/diagnostics check time, with a recheck hint after 24 hours or when never checked.
         smoothDocLast = Ui.note(this, doc, "", 2);
+        // v0.2.4: the protected-window limit by Android version (same principle as s_guard_note): on Android 12/13
+        // (API 31-33) the system does not report capture-blocked windows; Android 14+ pauses interpolation for them.
+        smoothDocGuard = Ui.note(this, doc, Lang.s(Build.VERSION.SDK_INT < 34 ? "s_guard_limit" : "s_guard_support"), 4);
+        smoothDocGuard.setTextColor(Build.VERSION.SDK_INT < 34 ? Ui.WARN : Ui.DIM);
         smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 13f, Lang.f("s_doc_all_n", 0), Lang.f("s_doc_action_n", 0));
         smoothDocFilter.setOnCheckedChangeListener((g, id) -> {
             if (id < DOC_FILTER || id > DOC_FILTER + 1) return;
@@ -1469,6 +1473,8 @@ public class MainActivity extends Activity {
     /** Draws the Doctor card from ColorOs.doctor (main thread). */
     private void renderDoctor() {
         if (smoothDocFirst == null || smoothDocEmpty == null || docRow[0] == null) return;  // v0.1.2: not built yet
+        // v0.2.4: the protected-window line follows the Android version (single line, six languages).
+        if (smoothDocGuard != null) Ui.say(smoothDocGuard, Lang.s(Build.VERSION.SDK_INT < 34 ? "s_guard_limit" : "s_guard_support"));
         final Vrr.Doctor d = ColorOs.doctor;
         if (d == null) return;
         final long lastCheck = ColorOs.lastCheckAt(this);
@@ -1513,6 +1519,7 @@ public class MainActivity extends Activity {
     private Vrr.StatusIn reportInputs() {
         final Vrr.StatusIn in = new Vrr.StatusIn();
         in.version = Update.VERSION;
+        in.sdk = Build.VERSION.SDK_INT;  // v0.2.4: protected-window support line in the unified report
         in.engine = Packs.number();
         in.engineBuiltin = Packs.builtinNumber();
         in.doctor = ColorOs.doctor;

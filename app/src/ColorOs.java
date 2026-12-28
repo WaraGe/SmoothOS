@@ -1258,6 +1258,12 @@ final class ColorOs {
         if (!oplus.isEmpty()) b.append(", oplusrom ").append(oplus);
         if (!ota.isEmpty()) b.append(", ota ").append(ota);
         b.append("\n");
+        // v0.2.4: the protected-window limit (browser secret mode, banking apps) by Android version, the same honest
+        // notice as s_guard_note in the picture settings and s_guard_limit/s_guard_support in the unified report.
+        if (Build.VERSION.SDK_INT < 34)
+            b.append(Lang.ko("- 보호 창(비밀 모드·은행 앱): 미지원 — Android 12·13은 화면 캡처를 막는 창을 시스템이 알려 주지 않아 감지하지 못합니다(검게 보이면 보간을 끄거나 일반 탭 사용; Android 14 이상에서 지원)\n"));
+        else
+            b.append(Lang.ko("- 보호 창(비밀 모드·은행 앱): 지원 — Android 14 이상은 보호 창이 앞에 오면 보간을 잠시 멈추고 원래 화면을 보여 줍니다\n"));
         b.append(Lang.ko("- 현재 주사율: ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz / 최대 %.1f Hz", hz, maxHz)).append("\n");
         final float batteryC = readBatteryTempC(c);
         final boolean batterySane = !Float.isNaN(batteryC) && batteryC >= -40f && batteryC <= 100f;
