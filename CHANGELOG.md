@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.2.8 (2026-12-28)
+
+`v0.2.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 28). 이번 버전은 **배터리 온도 캐시 수명(stale) 안전 가드와 정직 표시**를 넣었고(`Broker.batteryGoodAt`·`Vrr.BATTERY_STALE_MS`·`Vrr.batteryStale`·`Vrr.freshBatteryTemp`, 5분 넘게 갱신 실패 시 NaN/미확인으로 만료), 자체 발굴로 **상류 engine-3 릴리스(커밋 `6f69420`)의 움직이는 물체 주변 조각·가는 선 감소와 빠른 화면 회전 시 난간 같은 밝고 가는 것 유지**를 Glossary SmoothEngine 3 핵심(`g_smoothengine_core`, 6개 언어)에 더했으며, 심층 감사로 **테마 전환·시스템 라이트/다크 변경 시 창 배경·시스템 막대 아이콘 갱신 누락(`MainActivity.applyWindowTheme`·`onConfigurationChanged`)**과 **보간 프로그램 연결이 끊긴 뒤에도 캐시된 `thermalPaused`를 믿던 `ColorOs.thermalPausedNow`**를 고쳤습니다. 새 권한은 없습니다.
+
+### 배터리 온도 캐시 수명(stale) 안전 가드 · 정직 표시 (v0.2.8)
+
+- **문제:** `v0.2.7`에서 `dumpsys battery` 폴백 실패가 직전 유효 온도를 NaN으로 덮지 않고 유지하도록 고쳤지만, 읽기 실패가 오래(예: 5분 이상) 이어져도 그 값이 최신인 것처럼 남아 과열 일시 중단을 붙잡거나 반대로 낡은 온도를 최신으로 보여 줄 수 있었습니다.
+- **마지막 성공 시각 기록:** `Broker.readBatteryTempC()`에 `batteryGoodAt`(마지막 정상 읽기의 `elapsedRealtime`)을 기록합니다. sysfs 성공·비동기 `dumpsys battery` 폴백 성공(-40~100°C) 모두 성공 시각을 갱신하고, 실행기 거부 경로는 0으로 되돌립니다.
+- **5분 만료:** `Vrr.BATTERY_STALE_MS = 5 * 60 * 1000`(5분)과 순수 헬퍼 `Vrr.batteryStale(now, goodAt, maxAge)`·`Vrr.freshBatteryTemp(tempC, now, goodAt, maxAge)`를 추가했습니다. `goodAt <= 0`(성공 기록 없음)·`age >= 5분`·단조 시계가 뒤로 간 경우(`age < 0`)를 만료로 보고, `readBatteryTempC()`가 20초 캐시 확인보다 먼저 만료를 검사해 `batteryTempC = NaN`·출처 `""`·`batteryGoodAt = 0`으로 정직하게 만듭니다. `Vrr.thermalPaused`는 NaN 온도에서 일시 중단을 풀지(재개 조건) 않으므로, 만료된 온도는 과열 일시 중단을 영원히 붙잡지 않습니다.
+- **STATUS 번들도 정직하게:** `Broker.status()`가 `freshBatteryTemp(...)`로 만료된 값을 `batteryTempC = NaN`·`batteryTempSource = ""`로 보고하고, 온도가 만료됐으면 `thermalPaused`를 `false`로 보고합니다(다음 tick을 기다리지 않고도 낡은 상태·거짓 일시 중단이 보이지 않음). 기존 20초 캐시·비동기 폴백은 그대로 유지합니다.
+- **표시:** 발열 자동 일시 중단 안내·진단·통합 보고서·Doctor 4행은 기존 `Vrr.batteryTempText`/`Vrr.batteryLine`/`Vrr.thermalPauseLine` 경로로 NaN을 `미확인`으로 표시하며, `ColorOs.readBatteryTempC`는 브로커가 만료 NaN을 주면 기존처럼 sticky broadcast 폴백을 사용합니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** [qoqoqi/android-frame-interpolation Releases](https://github.com/qoqoqi/android-frame-interpolation/releases)의 **engine-3 Pre-release**(2026-12-28 07:21 UTC, 커밋 `6f69420`) 릴리스 노트: “0.24부터 움직이는 물체 주변에 조각과 가는 선이 더 보이던 장면을 틀린 움직임을 덜 뽑고, 움직임이 갈리는 테두리는 따로 그려 섞음”, “화면을 빠르게 돌릴 때 난간처럼 밝고 가는 것이 지워지던 것을 줄임”, “빠르게 튀는 불꽃은 0.23보다 흐림”(일반판 파일은 PC 시험만, Retroid Pocket Duo 전용 엔진 5는 60→120·30→60 확인).
+- **반영:** Glossary SmoothEngine 3 핵심(`g_smoothengine_core`, 6개 언어)에 위 개선(engine-3, 0.24, 6f69420 표기)을 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README·`s_whats_new_2`·`s_credit_text`에 기록했고, 상류 고지·라이선스(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다. 같은 검색에서 상류 최신 공개판은 여전히 0.25(2026-12-27, `2eb63c9`)이고 engine-3는 Pre-release로 확인됐습니다. OPD2515에서 화질은 측정하지 않았습니다.
+
+### 심층 감사 — 버그 수정 2건 + 필수 가드 + `VrrTest` v028 회귀
+
+- **① 테마 전환·시스템 라이트/다크 변경 시 창 배경·시스템 막대 아이콘 갱신 누락 (`MainActivity`):** 테마 라디오를 바꾸거나 백업을 복원하면 `Ui.applyTheme(this)`만 불러 정적 view 색만 바뀌고 **창 decor 배경과 시스템 막대 아이콘 밝기(appearance)**는 이전 테마 그대로였습니다. 어두운 테마에서 밝은 테마로 바꾸면 새 검은 글씨가 이전 검은 배경 위에 그려져 읽기 어려울 수 있었고, `uiMode`가 `configChanges`에 있어 `onConfigurationChanged`로 들어오는 **시스템 라이트/다크 변경**은 아예 `applyTheme`을 부르지 않아 앱이 열려 있는 동안 테마를 따라가지 않았습니다. `MainActivity.applyWindowTheme()`을 추가해 `Ui.window(this)`(테마 적용·decor 배경·시스템 막대 아이콘 appearance) 뒤 onCreate와 같은 edge-to-edge 투명 막대(`setStatusBarColor(0)`·`setNavigationBarColor(0)`)를 유지하도록 하고, `onCreate`·테마 라디오 리스너·`applyBackup`·`onConfigurationChanged`에서 부르게 했습니다. `onConfigurationChanged`는 `Ui.light`가 바뀐 경우에도 `build()`·`refresh()`로 다시 그립니다.
+- **② 연결이 끊긴 브로커의 캐시된 `thermalPaused`를 믿던 문제 (`ColorOs.thermalPausedNow`):** `thermalPausedNow`는 `Link.statusCached(null)`의 `lastStatus` 번들을 연결 여부와 상관없이 읽었습니다. 브로커가 죽은 직후(또는 다음 STATUS 조회가 끝나기 전)에는 마지막 번들이 남아 있어 화면·Doctor 4행에 낡은 “발열 일시 중단 중” 상태가 보일 수 있었습니다. 이제 `Link.alive()`일 때만 브로커 상태를 사용하고, 아니면 앱 자체 배터리 온도의 40°C 임계값(`Vrr.thermalPaused(true, false, batteryTempC)`)으로 판정합니다.
+- **③ 배터리 stale 가드 회귀:** `VrrTest` `v028()`에 `Vrr.batteryStale`·`Vrr.freshBatteryTemp` 경계(성공 기록 없음·음수 goodAt·299,999ms 신선·정확히 300,000ms 만료·300,001ms 만료·단조 시계 역행·-40/100 경계·범위 밖·NaN·만료 시 NaN·`thermalPaused(true,true,NaN)`이 false로 풀림) 회귀를 추가했습니다.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했고 위 항목 외 새 결함은 발견되지 않았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 28`, `Update.VERSION = "0.2.8"`(`USER_AGENT = SmoothOS/0.2.8`), `AndroidManifest.xml` versionCode 28 / versionName 0.2.8, `tools/test.sh` 기대값 28.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_core`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.8 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,410 checks**(v0.2.8 회귀 87건 추가), `api check ok (minSdk 31)`(10,307개 참조/104클래스, API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. 배터리 온도 5분 만료 가드와 `ColorOs.thermalPausedNow`의 `Link.alive()` 확인은 JVM 테스트·코드 점검 기준, 테마 전환·시스템 라이트/다크 변경 시 창 배경·시스템 막대 갱신(`MainActivity.applyWindowTheme`·`onConfigurationChanged`)은 PC 컴파일·정적 API 31 검사 기준입니다.
+- engine-3 릴리스의 조각·난간 개선과 빠른 불꽃이 0.23보다 흐려지는 한계는 상류 릴리스 노트 기록이며 OPD2515에서 화질·GPU 시간을 측정하지 않았습니다.
+
 ## 0.2.7 (2026-12-28)
 
 `v0.2.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 27). 이번 버전은 **화질과 지연 카드의 GPU 상태 1줄을 탭하면 SmoothEngine 3 도움말(Glossary `smoothengine`)이 바로 열리도록 연결**했고, 자체 발굴로 **철망·타일 같은 촘촘히 반복되는 무늬와 아주 작고 빠른 물체의 보간 한계**를 Glossary에 더했으며, 심층 감사로 **`Vrr.belowTopSetting` 특수값 1 오탐·`Vrr.eventDetail` 영하 온도·`Live` watch 빈 줄·`Broker` 배터리 폴백** 네 가지를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).

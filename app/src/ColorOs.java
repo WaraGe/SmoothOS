@@ -474,11 +474,16 @@ final class ColorOs {
      * v0.1.4: the thermal auto-pause state for display: the broker's hysteresis state when it is connected (its
      * STATUS bundle carries thermalPaused), otherwise the plain 40 °C threshold from the app's own battery read.
      * Off (false) whenever the toggle is off. Never blocks by itself; the broker is what actually pauses.
+     * v0.2.8 audit: only a connected broker's STATUS is live. Link.lastStatus can briefly keep the last bundle of a
+     * broker that has gone away (or while the next fetch is pending), and trusting its thermalPaused showed a stale
+     * "paused" state on screen. Gate the bundle on Link.alive(); otherwise use the app's own reading on the threshold.
      */
     static boolean thermalPausedNow(Context c, boolean enabled, float batteryTempC) {
         if (!enabled) return false;
-        final Bundle st = Link.statusCached(null);
-        if (st != null && st.containsKey("thermalPaused")) return st.getBoolean("thermalPaused", false);
+        if (Link.alive()) {
+            final Bundle st = Link.statusCached(null);
+            if (st != null && st.containsKey("thermalPaused")) return st.getBoolean("thermalPaused", false);
+        }
         return Vrr.thermalPaused(true, false, batteryTempC);
     }
 

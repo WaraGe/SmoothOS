@@ -60,6 +60,11 @@ final class Vrr {
      * (an older helper that sends none, a corrupted bundle) becomes "" and the plain line is used instead.
      */
     static final String SRC_SYSFS = "sysfs", SRC_DUMPSYS = "dumpsys", SRC_BROADCAST = "broadcast";
+    /**
+     * v0.2.8: how long a last good battery temperature read stays valid without a new successful read (5 minutes).
+     * After that the Broker expires it honestly to NaN/미확인 (Vrr.batteryStale) instead of keeping a stale value for ever.
+     */
+    static final long BATTERY_STALE_MS = 5L * 60L * 1000L;
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -89,7 +94,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 27;
+    static final int VERSION_CODE = 28;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2320,6 +2325,27 @@ final class Vrr {
     /** v0.1.5: only the three known reading sources (sysfs, dumpsys, broadcast) pass; anything else is "". */
     static String batterySource(String s) {
         return SRC_SYSFS.equals(s) || SRC_DUMPSYS.equals(s) || SRC_BROADCAST.equals(s) ? s : "";
+    }
+
+    /**
+     * v0.2.8: true when a battery temperature reading must be expired: no successful reading is on record (goodAt <= 0),
+     * the last good reading is at least maxAgeMs old (elapsedRealtime, monotonic), or the monotonic clock went backwards.
+     * A dead sensor (sysfs and the dumpsys fallback both failing) must neither look like a fresh reading nor hold a
+     * thermal auto-pause for ever; the caller then shows NaN/unconfirmed (Vrr.freshBatteryTemp returns NaN).
+     */
+    static boolean batteryStale(long now, long goodAt, long maxAgeMs) {
+        if (goodAt <= 0) return true;  // no successful reading on record: the value is NaN already (or untrustworthy)
+        final long age = now - goodAt;
+        return age < 0 || age >= maxAgeMs;
+    }
+
+    /**
+     * v0.2.8: the battery temperature to show: a sane reading (-40..100 °C) only while its last good reading time is
+     * still fresh; anything else becomes NaN (shown as unconfirmed), never a stale value as if it were current.
+     */
+    static float freshBatteryTemp(float tempC, long now, long goodAt, long maxAgeMs) {
+        if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return Float.NaN;
+        return batteryStale(now, goodAt, maxAgeMs) ? Float.NaN : tempC;
     }
 
     /**

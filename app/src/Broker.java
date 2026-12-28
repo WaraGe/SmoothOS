@@ -63,6 +63,8 @@ public class Broker extends Binder {
     /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" or "" (unreadable); STATUS carries it. */
     volatile String batteryTempSource = "";
     private volatile long batteryTempAt;
+    /** v0.2.8: elapsedRealtime of the last successful (sane) battery temperature read; 0 = none yet. */
+    private volatile long batteryGoodAt;
     // v0.1.5: at most one dumpsys battery fallback read in flight; it runs on the asks thread, never on the main one.
     private final java.util.concurrent.atomic.AtomicBoolean batteryDumpPending = new java.util.concurrent.atomic.AtomicBoolean();
     // v0.1.6 audit: generation of the battery reading. An async dumpsys fallback that finishes after a newer sysfs
@@ -340,9 +342,12 @@ public class Broker extends Binder {
             b.putString("engineWhy", packWhy);
             b.putBoolean("autoRevote", autoRevote);
             b.putBoolean("thermalPause", thermalPause);
-            b.putBoolean("thermalPaused", thermalPaused);
-            b.putFloat("batteryTempC", batteryTempC);
-            b.putString("batteryTempSource", batteryTempSource);
+            // v0.2.8: STATUS is honest about the reading's age too: a reading whose last success is over 5 minutes old
+            // (or the clock went back) is reported as NaN/미확인 and never as paused, even before the next tick clears it.
+            final float batteryShown = Vrr.freshBatteryTemp(batteryTempC, SystemClock.elapsedRealtime(), batteryGoodAt, Vrr.BATTERY_STALE_MS);
+            b.putBoolean("thermalPaused", thermalPaused && !Float.isNaN(batteryShown));
+            b.putFloat("batteryTempC", batteryShown);
+            b.putString("batteryTempSource", Float.isNaN(batteryShown) ? "" : batteryTempSource);
             b.putInt("revotes", revotesTotal);
             b.putInt("revotesWindow", revotesInWindow);
             b.putLong("lastRevoteAt", lastRevoteAt);
@@ -820,9 +825,19 @@ public class Broker extends Binder {
      * `temperature: NNN` line (0.1 °C units, Vrr.parseDumpsysBatteryTemp). That fallback runs on the asks thread,
      * at most one at a time, and its answer is cached 20 s like sysfs; until it lands the last known value is kept
      * (NaN on a first failure), so an unreadable temperature still never pauses. STATUS reports the source.
+     * v0.2.8: batteryGoodAt records when the last sane read succeeded. If reads keep failing so that it is 5 minutes
+     * (Vrr.BATTERY_STALE_MS) or more old, the kept value is expired honestly to NaN/unconfirmed — a stale temperature
+     * must neither hold a thermal auto-pause for ever nor look like a current reading. The 20 s cache and the async
+     * dumpsys fallback stay as they were.
      */
     private float readBatteryTempC() {
         final long now = SystemClock.elapsedRealtime();
+        // v0.2.8: check the reading's age before the 20 s cache: a cached failure schedule must not keep a stale value.
+        if (Vrr.batteryStale(now, batteryGoodAt, Vrr.BATTERY_STALE_MS)) {
+            batteryTempC = Float.NaN;
+            batteryTempSource = "";
+            batteryGoodAt = 0;
+        }
         if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L) return batteryTempC;
         float v = Float.NaN;
         try {
@@ -833,6 +848,7 @@ public class Broker extends Binder {
             batteryTempC = v;
             batteryTempSource = Vrr.SRC_SYSFS;
             batteryTempAt = now;
+            batteryGoodAt = now;
             batteryGen.incrementAndGet();  // a fallback still in flight is now stale and will not overwrite this
             return v;
         }
@@ -849,6 +865,7 @@ public class Broker extends Binder {
                         if (batteryGen.get() == gen && !Float.isNaN(dv) && dv >= -40f && dv <= 100f) {
                             batteryTempC = dv;
                             batteryTempSource = Vrr.SRC_DUMPSYS;
+                            batteryGoodAt = SystemClock.elapsedRealtime();  // v0.2.8: the fallback is a good read too
                         }
                     } catch (Throwable e) {
                         // keep the last known reading (NaN on a first failure)
@@ -861,9 +878,10 @@ public class Broker extends Binder {
                 batteryDumpPending.set(false);
                 batteryTempC = Float.NaN;
                 batteryTempSource = "";
+                batteryGoodAt = 0;
             }
         }
-        return batteryTempC;  // last known reading (NaN until a first fallback answer lands)
+        return batteryTempC;  // last known reading (NaN until a first fallback answer lands, or once it expires)
     }
 
     /** SmoothOS: sends the 120 Hz vote again when the display has dropped during interpolation. Main thread. */

@@ -170,13 +170,24 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Starter.prepareFolder(this);
+        applyWindowTheme();
+        if (b != null) page = b.getInt("page");
+        build();
+        wake(getIntent());
+    }
+
+    /**
+     * v0.2.8 audit: applies the theme to the window as well as to the static view colours — the decor background and
+     * the light/dark system bar icon appearance follow the theme. Ui.window() does all of that and MainActivity then
+     * keeps its edge-to-edge transparent bars, exactly as onCreate set them. Theme switches, backup restores and
+     * system light/dark changes (onConfigurationChanged) call this too; before, only view colours were updated, so
+     * the old background (and the wrong bar icon tint) stayed behind the new text.
+     */
+    private void applyWindowTheme() {
         Ui.window(this);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
         getWindow().setNavigationBarColor(0);
-        if (b != null) page = b.getInt("page");
-        build();
-        wake(getIntent());
     }
 
     @Override
@@ -188,10 +199,15 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        // v0.2.8 audit: uiMode (system light/dark) is in configChanges, so switching the system theme while the app
+        // is open arrives here. Re-apply the theme to the window too and rebuild when the light/dark state changed,
+        // not only when the width or orientation did; otherwise the old background and bar icons stayed behind.
+        final boolean wasLight = Ui.light;
+        applyWindowTheme();
         // v0.0.7 audit: rotating a tablet (or changing the width) within the same wide class must rebuild the rows,
         // because roomy() and Ui.actions() orientation are decided at build time (otherwise labels stay stacked/clipped).
         final int ori = c.orientation, wdp = c.screenWidthDp;
-        if (Ui.wide(this) != wide || ori != cfgOrientation || wdp != cfgWidthDp) {
+        if (Ui.wide(this) != wide || ori != cfgOrientation || wdp != cfgWidthDp || Ui.light != wasLight) {
             build();
             refresh();
         }
@@ -1049,7 +1065,7 @@ public class MainActivity extends Activity {
             if (smoothFilling || id < THEMES) return;
             final String th = THEME_VALUES[id - THEMES];
             Link.prefs.edit().putString("theme", th).apply();
-            Ui.applyTheme(this);
+            applyWindowTheme();
             build();
             refresh();
         });
@@ -1847,7 +1863,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
-                    Ui.applyTheme(this);
+                    applyWindowTheme();
                     build();
                     refresh();
                 });
