@@ -1,0 +1,115 @@
+# SmoothOS
+
+[한국어](README.md) | [English](README.en.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | **日本語** | [ไทย](README.th.md)
+
+<img src="docs/icon.png" width="160" alt="SmoothOS アイコン">
+
+**SmoothOS** は Android 画面のフレーム間へ新しいフレームを挿入するアプリです。オープンソースの [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（エンジン 2）** をベースに、OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）** 向けに修正しました。ColorOS 17 の **TouchIdle (OTI)** ポリシーが最後のタッチから 2.5〜3.5 秒後にパネルは 120Hz のまま描画 (SW) だけ 60Hz へ落とす問題を、**非 root（純正）と一時 root（su）の 2 モード**でできる限り抑えます。
+
+- アプリ: **SmoothOS** · パッケージ: **`dev.warage.smoothos`** · リポジトリ: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
+- 現在のバージョン **0.0.1**（versionCode 1）、エンジン **2** 同梱。
+- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.1.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
+
+> [!IMPORTANT]
+> **実機では未検証です。** OPD2515 の純正・一時 root のどちらも実機確認はなく、コードと JVM 単体テストのみ通過しています。TouchIdle 解除、120Hz 投票、リフレッシュレート設定、自動再投票、ゲームアシスタント回避はすべて端末で確認してください。アプリ内にも同じ制限を表示します。
+
+---
+
+## デュアルモード: 非 root（純正）+ 一時 root（su）
+
+| | 非 root（純正）— 基本補間 + リフレッシュレート防御 | 一時 root（su）— TouchIdle を完全解除 |
+|---|---|---|
+| 補間（元 v0.25、エンジン 2） | ✅ | ✅ |
+| 120Hz 投票（`service call oplusscreenmode 4 i32 1 i32 3`） | ✅ 補間ヘルパー（adb シェル権限）経由 | ✅ |
+| 補間中に 60Hz へ落ちたら自動再投票 | ✅（クールダウン、電池 15%、10 分 8 回） | ✅ |
+| `force_pad_floor_fps`・`peak_refresh_rate`・`min_refresh_rate`・`user_refresh_rate`・`oplus_customize_screen_refresh_rate` の読取/適用/復元 | ✅ | ✅ |
+| ゲームアシスタントのホワイトリスト案内とショートカット | ✅（未検証のコミュニティ報告） | ✅ |
+| TouchIdle（`oplus_vrr_config.json`）を切る | ❌ 読み取り専用パーティション、起動時に一度だけ読む | ✅ コピーを bind-mount + ソフトリブート |
+| ワンタップ復元 | — | ✅ `umount` + ソフトリブート |
+
+### 1. 一時 root（su）— TouchIdle 解除
+
+1. `/my_product/etc/oplus_vrr_config.json` の**元ファイルは上書きしません**。
+2. 先に元 JSON を検査し、**`touch_idle`・`hw_enable`・`sw_enable`・`touch_frame_change`** がすべて存在して true/false かを確認します。1 つでも欠ける、または型が違えば**何も変更せず安全に中止**し、欠けたキーを表示します（ハードコードの仮定なし）。
+3. コピーでその 4 つをすべて `false` にします（他のバイトはそのまま）。
+4. `nsenter -t 1 -m mount --bind` で PID 1 のマウント名前空間へ接続します。元コピーは `/data/local/tmp/smoothos/oplus_vrr_config.original.json` に保存します。
+5. 読み戻して 4 キーがすべて `false` か確認し、`setprop ctl.restart zygote`（ソフトリブート）を送ります。
+6. **ワンタップ復元**は `nsenter -t 1 -m umount` 後にソフトリブートします。**完全再起動**でマウントは自動的に外れ純正に戻ります。
+
+前提: Shark-en などによる一時 root と KernelSU で SmoothOS を許可。root が無い場合はボタンが無効になり、「非 root（純正）— 基本補間 + リフレッシュレート防御」モードで動作します。
+
+### 2. 非 root（純正）— 基本補間 + リフレッシュレート防御
+
+- **正直な制限:** `oplus_vrr_config.json` は読み取り専用パーティションにあり `system_server` が起動時に一度だけ読むため、root なしでは変更もマウントもできません。完全には切れず、下の機能でできる限り維持します。
+- **120Hz 投票:** `service call oplusscreenmode 4 i32 1 i32 3`（解除: `i32 0 i32 3`）。補間ヘルパー（adb シェル uid 2000）が接続されていれば root なしで実行します。
+- **自動再投票:** 画面が点灯し補間中、現在のレートがパネル最大値の 75% を下回るとクールダウン後に再投票します。クールダウン 10/20/60/120 秒、電池 15% 未満（充電中を除く）、10 分に 8 回を超えると停止。検出と投票は `Broker`（adb シェル権限）内で動き、アプリが背面でも有効です。
+- **リフレッシュレート設定:**
+  - `force_pad_floor_fps`（global）: `0` = ColorOS 既定（アイドル 50Hz）、`60` = アイドル下限 60Hz。**このキーでアイドルレートは最大 60Hz までしか上がらず、120Hz 維持には使えません。**
+  - `peak_refresh_rate`・`min_refresh_rate`・`user_refresh_rate`（system）: 0〜165（0 = 解除）。海外報告によると ColorOS 17 は `peak_refresh_rate` を 120.00001 に、`min_refresh_rate` が 60 を超えると 0 に戻すことがあります。アプリはこの制限を表示します。
+  - `oplus_customize_screen_refresh_rate`（secure）: 0 自動 · 1 90 · 2 60 · 3 120（最大 7）。
+  - 最初の適用時に元の値を保存し、**元の値に戻す**で書き戻します。
+- **ゲームアシスタントのホワイトリスト:** ColorOS ゲームアシスタント（`com.oplus.games`）へゲームを追加し、ゲームごとのリフレッシュレート／性能モードを最大にすると役立つという**コミュニティ報告**です。公式文書や OPD2515 実機では未検証です。アプリからゲームアシスタントを直接開けます。
+
+---
+
+## 機能一覧
+
+- **6 言語:** 한국어、English、简体中文、繁體中文、日本語、ไทย（SmoothOS/ColorOS の追加 UI はすべて 6 言語、設定で言語を選択可能。元の画面は韓国語/英語）。
+- **純白/黒単色テーマ:** ライト `#FFFFFF`、ダーク `#000000`、システム追従。グラデーションや装飾オーブなし。
+- **折りたたみ設定:** ホーム / 120Hz / 画質 / 実験 / 接続 / 情報 の長いまとまりを開閉。
+- **アプリ内更新:** `WaraGe/SmoothOS` GitHub Releases API を確認、ダウンロード進捗、最大 3 回再試行、旧 APK を保持（`.prev`）、`.sha256` 検証、起動時ポップアップ ON/OFF。
+- **診断要約・ログコピー:** モード（非 root/root）、`dumpsys oplus_vrr_service` の要点（TouchIdle switch、mEnable、mTimeOut、mLowestRate、ConfigSource）、`oplus_vrr_config.json` のキーと値、マウント状態、5 つのリフレッシュレート設定値、自動再投票の統計、バージョン・端末情報。シリアル、MAC、IP、Wi-Fi 名、メール、トークン、長い 16 進数、IMEI 風の数字は自動で伏せます。
+- **設定バックアップ/復元 JSON:** テーマ、言語、更新ポップアップ、自動再投票、クールダウン、リフレッシュレート設定値。スキーマ、アプリ/パッケージ、項目ごとの型・範囲、制御文字、不明な項目、重複キー、長さ（64KB）を厳格に検証し、1 つでも誤れば全体を拒否します。
+- **3 種のコマンド欄:** Windows CMD（`findstr`、引用符安全）、PowerShell、Shell — ワンタップコピー。
+- **出典・ライセンス:** アプリ内で GPL-3.0、出典表示例外、同梱ソフトウェアの全文を表示。
+- **アイコン:** 純黒背景 + 3 層フレーム補間モーション記号（adaptive `#000000` + foreground + legacy/round mipmap）。
+
+---
+
+## インストールと使い方
+
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.0.1.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
+2. 補間を使うには、アプリの**接続**ページでこの端末に登録（Wi-Fi + ワイヤレスデバッグ）するか、同じ端末の adb で接続します（元 v0.25 と同じ）。
+3. **120Hz** ページで:
+   - モードバッジ（一時 root/非 root）、TouchIdle、マウント状態、現在のレートを確認。
+   - 一時 root なら **TouchIdle 解除 — 一時 root(su)** を開き、キー確認のあと適用/復元を押します。
+   - 非 root なら **リフレッシュレート防御** で 120Hz 投票・自動再投票・設定値を使用。
+   - 下の折りたたみにゲームアシスタント案内、診断、3 種コマンド、バックアップ/復元、テーマ・言語・更新、出典があります。
+
+---
+
+## ソースからビルド
+
+必要なもの: JDK 17、Android SDK（`platforms/android-35`、`build-tools/35.0.0`）、Android NDK `r27c`、glslang `16.7`、Python 3（`numpy`、`Pillow`）、C++ コンパイラ。
+
+```bash
+python3 motion/android/build.py <ndk> <glslang> out/motion
+python3 app/build.py <sdk> <ndk> <glslang> out/motion/spv out/app <keystore.jks> <password.txt>
+bash tools/test.sh
+```
+
+- 署名鍵とパスワードはリポジトリ外に置いてください。本リポジトリに鍵は入っていません。
+- `app/build.py` は `aapt2 link --java gen` で `R.java`（アイコン資源）を生成し、アプリのテスト（`NewsTest`、`VrrTest` など）を実行して `out/app/fgcontrol.apk` を作ります。
+- テスト: 元の `tools/test.sh` + 新規 `app/test/VrrTest.java`（JSON パッチ、キー確認、dumpsys パーサ、設定値検証、コマンドインジェクション防御、バックアップスキーマ、自動再投票ルール、マスク、6 言語）。
+
+---
+
+## 正直な制限
+
+- **実機未検証:** TouchIdle 解除、ソフトリブート後の保持、`service call oplusscreenmode` の shell 権限、`settings put` の反映、自動再投票の効果、ゲームアシスタント回避はすべて OPD2515 で未確認。
+- **非 root:** TouchIdle JSON 自体は切れません。`force_pad_floor_fps` はアイドル下限を最大 60Hz までしか上げられません。ColorOS 17 は `peak_refresh_rate` / `min_refresh_rate` を上書きする場合があります。
+- **一時 root:** 完全再起動で bind-mount が外れ純正に戻ります。ソフトリブート中は画面が 10〜20 秒消えることがあります。キーが 1 つでも欠ければ適用を拒否します。
+- **更新:** 認証なしの GitHub API 呼び出しは回数制限で 403 になる場合があります（アプリが理由を表示して再試行）。
+- **PC インストーラー:** このリリースには APK のみで、元版の Windows インストーラーは含みません。
+
+---
+
+## 出典とライセンス
+
+- **元版:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（エンジン 2）。
+- **ライセンス:** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **出典表示例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）。同梱ソフトウェアは [THIRD_PARTY.md](THIRD_PARTY.md)。保証はありません。
+- **SmoothOS の改変:** パッケージ名 `local.fg.control` → `dev.warage.smoothos`、アプリ名 SmoothOS、0.0.1（versionCode 1）、新アイコン、ColorOS 17 TouchIdle 解除（キー確認・非破壊コピーパッチ・`nsenter -t 1 -m mount --bind`・ソフトリブート・ワンタップ `umount` 復元・診断）、非 root リフレッシュレート防御（120Hz 投票・クールダウン/電池/回数付き自動再投票・5 設定の読取/適用/復元・ゲームアシスタント案内）、6 言語 UI、純白/黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、診断マスク、設定バックアップ/復元 JSON、CMD/PowerShell/Shell コマンドヘルパー。
+- **外部の参考:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。これらのコードはシェーダーやエンジンに含まれていません。
+- **ソース:** [github.com/WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS) · 元版 [github.com/qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)
+
+Android、OPPO、OPPO Pad Mini、ColorOS などの名称は各所有者の商標であり、本プロジェクトは各社と関係ありません。

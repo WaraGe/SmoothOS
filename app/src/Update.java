@@ -1,0 +1,395 @@
+package dev.warage.smoothos;
+
+import static dev.warage.smoothos.Lang.t;
+
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+
+/**
+ * SmoothOS updates, only on the user's tap (or on launch when the popup is on): asks GitHub Releases
+ * (WaraGe/SmoothOS) for the latest version, downloads SmoothOS-<version>.apk with progress and retries,
+ * keeps the previously downloaded APK, checks the published .sha256 when there is one, and hands the
+ * file to Android's PackageInstaller (which asks the user and accepts only the same signing key).
+ */
+public class Update extends JobService {
+    static final String REPO = "WaraGe/SmoothOS";
+    static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    static final String RELEASES = "https://github.com/" + REPO + "/releases/";
+    private static final int ID = 2;
+    private static final long MAX_APK = 200L * 1024 * 1024;
+    private static final String SESSION = "updateSession";
+    private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
+    private static volatile long waitingUntil;
+
+    static volatile boolean busy, checking;
+    static volatile String problem = "", why = "", checked = "";
+    static volatile int progress = -1, attempt = 0; // progress -1 idle, else 0..100
+
+    static boolean waiting() {
+        return android.os.SystemClock.elapsedRealtime() < waitingUntil;
+    }
+
+    static void cancelOld(Context c) {
+        c.getSystemService(JobScheduler.class).cancel(ID);
+        c.getSystemService(NotificationManager.class).cancel(ID);
+    }
+
+    @Override
+    public boolean onStartJob(JobParameters p) {
+        return false;
+    }
+
+    @Override
+    public boolean onStopJob(JobParameters p) {
+        return false;
+    }
+
+    /** The newest version the last check saw, whether or not it is newer than this app. */
+    static String latest() {
+        return Link.prefs == null ? "" : Link.prefs.getString("latestVersion", "");
+    }
+
+    /** True when the release popup is allowed at launch (default on). */
+    static boolean popupOn(Context c) {
+        return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("updatePopup", true);
+    }
+
+    static void setPopup(Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("updatePopup", on).apply();
+    }
+
+    /** Upstream's engine-list hook: SmoothOS has none of its own (it bundles engine 2). */
+    static News news() {
+        return null;
+    }
+
+    /** The app to tell the user about, or null. */
+    static String newest(Context c) {
+        final String v = latest();
+        return !v.isEmpty() && News.newer(v, installed(c)) ? v : null;
+    }
+
+    static String installed(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String page(Context c) {
+        final String v = newest(c);
+        return RELEASES + (v != null && !v.isEmpty() ? "tag/v" + v : "");
+    }
+
+    static HttpURLConnection open(String at) throws IOException {
+        final HttpURLConnection h = (HttpURLConnection) new URL(at).openConnection();
+        h.setRequestProperty("User-Agent", "SmoothOS");
+        h.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
+        h.setConnectTimeout(10000);
+        h.setReadTimeout(15000);
+        h.setInstanceFollowRedirects(true);
+        return h;
+    }
+
+    /** Only on the user's tap (or the launch popup): reads the latest release. `done` runs on the main thread. */
+    static void check(Context c, Runnable done) {
+        synchronized (Update.class) {
+            if (checking) return;
+            checking = true;
+        }
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            why = "";
+            String got = fetch(6000);
+            if (got == null) {
+                android.os.SystemClock.sleep(1000);
+                got = fetch(10000);
+            }
+            final String body = got;
+            app.getMainExecutor().execute(() -> {
+                checking = false;
+                if (body == null) {
+                    checked = "offline";
+                } else {
+                    checked = newest(app) != null ? "newer" : "same";
+                }
+                done.run();
+            });
+        }, "smoothos-update").start();
+    }
+
+    private static String fetch(int wait) {
+        HttpURLConnection h = null;
+        try {
+            h = open(API);
+            h.setConnectTimeout(wait);
+            h.setReadTimeout(wait);
+            final int code = h.getResponseCode();
+            if (code != 200) {
+                why = "HTTP " + code + (code == 403 || code == 404 ? " (GitHub API)" : "");
+                return null;
+            }
+            final String s;
+            try (InputStream in = h.getInputStream()) {
+                s = new String(Pack.read(in, 1 << 20), StandardCharsets.UTF_8);
+            }
+            final JSONObject o = new JSONObject(s);
+            String tag = o.optString("tag_name", "");
+            if (tag.startsWith("v") || tag.startsWith("V")) tag = tag.substring(1);
+            if (!tag.matches("\\d{1,4}(\\.\\d{1,4}){1,3}")) {
+                why = "tag";
+                return null;
+            }
+            String apk = "", sha = "";
+            final String want = "SmoothOS-" + tag + ".apk";
+            final JSONArray assets = o.optJSONArray("assets");
+            if (assets != null) for (int i = 0; i < assets.length(); ++i) {
+                final JSONObject a = assets.getJSONObject(i);
+                final String name = a.optString("name", "");
+                if (name.equals(want) || (apk.isEmpty() && name.startsWith("SmoothOS-") && name.endsWith(".apk"))) apk = a.optString("browser_download_url", "");
+                if (name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256")) sha = a.optString("browser_download_url", "");
+            }
+            if (apk.isEmpty()) {
+                why = "no-apk-asset";
+                return null;
+            }
+            final String notes = o.optString("body", "");
+            Link.prefs.edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
+                    .putString("latestNotes", notes.length() > 4000 ? notes.substring(0, 4000) : notes)
+                    .putString("latestPage", o.optString("html_url", RELEASES + "tag/v" + tag)).apply();
+            return "ok";
+        } catch (Exception e) {
+            why = e.getClass().getSimpleName();
+            return null;
+        } finally {
+            if (h != null) h.disconnect();
+        }
+    }
+
+    private static String sha256(File f) {
+        try (InputStream in = new FileInputStream(f)) {
+            final MessageDigest md = MessageDigest.getInstance("SHA-256");
+            final byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n);
+            final StringBuilder s = new StringBuilder();
+            for (byte x : md.digest()) s.append(String.format("%02x", x));
+            return s.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String fetchSha(String url) {
+        if (url == null || url.isEmpty()) return "";
+        HttpURLConnection h = null;
+        try {
+            h = open(url);
+            if (h.getResponseCode() != 200) return "";
+            try (InputStream in = h.getInputStream()) {
+                final String s = new String(Pack.read(in, 4096), StandardCharsets.UTF_8);
+                final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b([0-9a-fA-F]{64})\\b").matcher(s);
+                return m.find() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : "";
+            }
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (h != null) h.disconnect();
+        }
+    }
+
+    /** Downloads (with progress, retries, kept previous APK and sha check) and hands it to the system. */
+    static void install(Context c) {
+        final String v = newest(c);
+        synchronized (Update.class) {
+            if (busy || v == null) return;
+            busy = true;
+            waitingUntil = 0;
+            progress = 0;
+            attempt = 0;
+        }
+        problem = "";
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            final File dir = new File(app.getCacheDir(), "updates");
+            dir.mkdirs();
+            final File apk = new File(dir, "SmoothOS-" + v + ".apk");
+            final File prev = new File(dir, "SmoothOS-" + v + ".apk.prev");
+            final File part = new File(dir, "SmoothOS-" + v + ".apk.part");
+            boolean ok = false;
+            try {
+                final String url = Link.prefs.getString("latestApkUrl", "");
+                final String shaUrl = Link.prefs.getString("latestShaUrl", "");
+                if (url.isEmpty()) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
+                final String wantSha = fetchSha(shaUrl);
+                if (apk.exists() && (wantSha.isEmpty() || wantSha.equals(sha256(apk)))) {
+                    // A complete earlier download is kept and reused.
+                    progress = 100;
+                    ok = true;
+                } else {
+                    IOException last = null;
+                    for (int tries = 1; tries <= 3 && !ok; ++tries) {
+                        attempt = tries;
+                        progress = 0;
+                        try {
+                            download(url, part, shaUrls(wantSha));
+                            if (apk.exists()) Files.move(apk.toPath(), prev.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                            Files.move(part.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                            ok = true;
+                        } catch (IOException e) {
+                            last = e;
+                            problem = e.getMessage() == null ? e.toString() : e.getMessage();
+                            part.delete();
+                            android.os.SystemClock.sleep(800L * tries);
+                        }
+                    }
+                    if (!ok) throw last == null ? new IOException("download") : last;
+                }
+                progress = 100;
+                hand(app, apk);
+            } catch (Exception e) {
+                problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + e.getMessage() + ")";
+                busy = false;
+                progress = -1;
+            }
+        }, "smoothos-download").start();
+    }
+
+    private static String shaUrls(String sha) {
+        return sha;
+    }
+
+    private static void download(String url, File to, String wantSha) throws IOException {
+        final File tmp = new File(to.getPath() + ".dl");
+        HttpURLConnection h = null;
+        try {
+            h = open(url);
+            final int code = h.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                final String to2 = h.getHeaderField("Location");
+                if (to2 == null || to2.isEmpty()) throw new IOException("redirect");
+                h.disconnect();
+                h = open(to2);
+            }
+            final int code2 = h.getResponseCode();
+            if (code2 != 200) throw new IOException("HTTP " + code2);
+            final long size = h.getContentLengthLong();
+            if (size > MAX_APK) throw new IOException("too large: " + size);
+            long n = 0;
+            try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                final byte[] b = new byte[65536];
+                int last = -1;
+                for (int k; (k = in.read(b)) > 0; n += k) {
+                    if (n + k > MAX_APK) throw new IOException("too large");
+                    out.write(b, 0, k);
+                    if (size > 0) {
+                        final int p = (int) Math.min(100, n * 100 / size);
+                        if (p != last) {
+                            progress = Math.max(0, Math.min(99, p));
+                            last = p;
+                        }
+                    }
+                }
+            }
+            if (size >= 0 && n != size) throw new IOException("short " + n + "/" + size);
+            if (wantSha != null && !wantSha.isEmpty()) {
+                final String got = sha256(tmp);
+                if (!wantSha.equals(got)) throw new IOException("sha256 mismatch");
+            }
+            Files.move(tmp.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            if (h != null) h.disconnect();
+            if (tmp.exists()) tmp.delete();
+        }
+    }
+
+    /** Hands the downloaded APK to PackageInstaller; the system asks the user and takes it only with the same key. */
+    private static void hand(Context c, File file) throws IOException {
+        final PackageInstaller all = c.getPackageManager().getPackageInstaller();
+        int id = -1;
+        try {
+            for (PackageInstaller.SessionInfo x : all.getMySessions()) {
+                if (!Broker.PKG.equals(x.getAppPackageName())) continue;
+                if (x.isActive()) throw new IOException(t("설치하고 있습니다.", "Installing."));
+                Link.prefs.edit().remove(SESSION).apply();
+                all.abandonSession(x.getSessionId());
+            }
+            final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            p.setAppPackageName(Broker.PKG);
+            id = all.createSession(p);
+            try (PackageInstaller.Session s = all.openSession(id)) {
+                final long size = file.length();
+                long n = 0;
+                try (InputStream in = new FileInputStream(file); OutputStream out = s.openWrite("app", 0, size)) {
+                    final byte[] b = new byte[65536];
+                    for (int k; (k = in.read(b)) > 0; n += k) out.write(b, 0, k);
+                    s.fsync(out);
+                }
+                if (n != size) throw new IOException(n + " / " + size);
+                Link.prefs.edit().putInt(SESSION, id).apply();
+                s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Result.class).putExtra(SESSION, id),
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+            }
+            waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+            busy = false;
+            progress = -1;
+        } catch (IOException | RuntimeException e) {
+            if (id >= 0) {
+                Link.prefs.edit().remove(SESSION).apply();
+                try {
+                    all.abandonSession(id);
+                } catch (RuntimeException ignored) {
+                }
+            }
+            problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + e.getMessage() + ")";
+            busy = false;
+            progress = -1;
+        }
+    }
+
+    /** What the system says about the new version. After a success this process is replaced. */
+    public static class Result extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            final int id = i.getIntExtra(SESSION, -1);
+            if (id < 0 || id != Link.prefs.getInt(SESSION, -1)) return;
+            final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+                busy = false;
+                c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                return;
+            }
+            Link.prefs.edit().remove(SESSION).apply();
+            waitingUntil = 0;
+            busy = false;
+            progress = -1;
+            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
+                problem = t("설치하지 못했습니다. (", "Could not install. (") + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
+        }
+    }
+}

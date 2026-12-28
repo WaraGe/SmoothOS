@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+/out/
+*.apk
+*.idsig
+*.jks
+*.keystore
+password*.txt
+*.key
+*password*
+*secret*

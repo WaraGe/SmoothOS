@@ -1,0 +1,115 @@
+# SmoothOS
+
+[한국어](README.md) | [English](README.en.md) | [简体中文](README.zh-CN.md) | **繁體中文** | [日本語](README.ja.md) | [ไทย](README.th.md)
+
+<img src="docs/icon.png" width="160" alt="SmoothOS 圖示">
+
+**SmoothOS** 是在 Android 螢幕兩張畫面之間插入新畫面的應用程式。它以開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（引擎 2）** 為基礎修改，針對 OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）**：ColorOS 17 的 **TouchIdle (OTI)** 政策會在最後一次觸控 2.5~3.5 秒後讓面板維持 120Hz、但繪製 (SW) 掉到 60Hz；SmoothOS 以**免 root（原廠）與臨時 root（su）兩種模式**盡量解決。
+
+- 應用程式：**SmoothOS** · 套件：**`dev.warage.smoothos`** · 儲存庫：[WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
+- 目前版本 **0.0.1**（versionCode 1），內建引擎 **2**。
+- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.1.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
+
+> [!IMPORTANT]
+> **尚未在實機驗證。** OPD2515 原廠與臨時 root 都還沒有實機測試，只通過程式碼與 JVM 單元測試。TouchIdle 解鎖、120Hz 投票、刷新率設定、自動重投與遊戲助手繞道都必須在裝置上確認。應用程式內也會顯示同樣的限制。
+
+---
+
+## 雙模式：免 root（原廠）+ 臨時 root（su）
+
+| | 免 root（原廠）— 基本補幀 + 刷新率防護 | 臨時 root（su）— 完全關閉 TouchIdle |
+|---|---|---|
+| 補幀（原版 v0.25，引擎 2） | ✅ | ✅ |
+| 120Hz 投票（`service call oplusscreenmode 4 i32 1 i32 3`） | ✅ 透過補幀助手（adb shell 權限） | ✅ |
+| 補幀中掉到 60Hz 時自動重投 | ✅（冷卻、電量 15%、10 分鐘 8 次） | ✅ |
+| 讀取/套用/還原 `force_pad_floor_fps`、`peak_refresh_rate`、`min_refresh_rate`、`user_refresh_rate`、`oplus_customize_screen_refresh_rate` | ✅ | ✅ |
+| 遊戲助手白名單說明與捷徑 | ✅（未經證實的社群回報） | ✅ |
+| 關閉 TouchIdle（`oplus_vrr_config.json`） | ❌ 唯讀分割區，開機只讀一次 | ✅ 副本 bind-mount + 軟重啟 |
+| 一鍵還原 | — | ✅ `umount` + 軟重啟 |
+
+### 1. 臨時 root（su）— 關閉 TouchIdle
+
+1. **絕不覆寫**原始檔 `/my_product/etc/oplus_vrr_config.json`。
+2. 先檢查原 JSON：**`touch_idle`、`hw_enable`、`sw_enable`、`touch_frame_change`** 必須全部存在且為 true/false。缺少任一鍵或型別不同時**不做任何修改並安全中止**，列出缺少的鍵（不硬編碼假設）。
+3. 在副本中把四個值都改為 `false`（其餘位元組原樣保留）。
+4. 用 `nsenter -t 1 -m mount --bind` 掛載到 PID 1 掛載命名空間；原始副本保存在 `/data/local/tmp/smoothos/oplus_vrr_config.original.json`。
+5. 回讀確認四個鍵皆為 `false`，再送出 `setprop ctl.restart zygote`（軟重啟）。
+6. **一鍵還原**以 `nsenter -t 1 -m umount` 後軟重啟。**完整重開機**會自動解除掛載並回到原廠。
+
+需要臨時 root（如 Shark-en）並在 KernelSU 中允許 SmoothOS。沒有 root 時按鈕會停用，應用程式以「免 root（原廠）— 基本補幀 + 刷新率防護」模式運作。
+
+### 2. 免 root（原廠）— 基本補幀 + 刷新率防護
+
+- **誠實的限制：** `oplus_vrr_config.json` 位於唯讀分割區，`system_server` 只在開機讀一次，免 root 無法修改或掛載，因此不能完全關閉 TouchIdle；以下功能盡量維持。
+- **120Hz 投票：** `service call oplusscreenmode 4 i32 1 i32 3`（解除：`i32 0 i32 3`），補幀助手（adb shell，uid 2000）連線時免 root 即可執行。
+- **自動重投：** 螢幕開啟且正在補幀時，目前刷新率低於面板最大值 75% 會在冷卻後重投。冷卻 10/20/60/120 秒；電量低於 15%（充電除外）或 10 分鐘內超過 8 次即停止。偵測與投票在 `Broker`（adb shell 權限）中執行，應用程式在背景也有效。
+- **刷新率設定：**
+  - `force_pad_floor_fps`（global）：`0` = ColorOS 預設（閒置 50Hz），`60` = 閒置下限 60Hz。**此鍵最多只能把閒置刷新率提高到 60Hz，不能用來維持 120Hz。**
+  - `peak_refresh_rate`、`min_refresh_rate`、`user_refresh_rate`（system）：0~165（0 = 解除）。據海外回報，ColorOS 17 可能把 `peak_refresh_rate` 改回 120.00001，並在 `min_refresh_rate` 超過 60 時重設為 0；應用程式會提示此限制。
+  - `oplus_customize_screen_refresh_rate`（secure）：0 自動 · 1 90 · 2 60 · 3 120（最高 7）。
+  - 第一次套用會保存原廠值，可用**還原原值**寫回。
+- **遊戲助手白名單：** 社群回報把遊戲加入 ColorOS 遊戲助手（`com.oplus.games`）並把遊戲專屬刷新率/效能模式調到最高有幫助；未經官方文件或 OPD2515 實機驗證。應用程式可直接開啟遊戲助手。
+
+---
+
+## 功能一覽
+
+- **六種語言：** 한국어、English、简体中文、繁體中文、日本語、ไทย（SmoothOS/ColorOS 新增介面全部六語，可在設定中選擇；原版介面為韓語/英語）。
+- **純單色黑/白主題：** 淺色 `#FFFFFF`、深色 `#000000`、跟隨系統；無漸層、無裝飾球。
+- **摺疊式設定：** 首頁 / 120Hz / 畫質 / 實驗 / 連接 / 關於 的長分組可摺疊。
+- **應用程式內更新：** 查詢 `WaraGe/SmoothOS` GitHub Releases API、下載進度、最多 3 次重試、保留舊 APK（`.prev`）、驗證 `.sha256`、啟動彈窗開/關。
+- **診斷摘要與日誌複製：** 模式（免 root/root）、`dumpsys oplus_vrr_service` 關鍵行（TouchIdle switch、mEnable、mTimeOut、mLowestRate、ConfigSource）、`oplus_vrr_config.json` 鍵與值、掛載狀態、五項刷新率設定、自動重投統計、版本與裝置資訊。序號、MAC、IP、Wi-Fi 名稱、電子郵件、權杖、長十六進位與 IMEI 類數字會自動遮蓋。
+- **設定備份/還原 JSON：** 主題、語言、更新彈窗、自動重投、冷卻、刷新率設定值。嚴格驗證 schema、應用程式/套件、欄位型別與範圍、控制字元、未知欄位、重複鍵與長度（64KB），任何錯誤整份拒絕。
+- **三種命令頁：** Windows CMD（`findstr`，引號安全）、PowerShell、Shell，一鍵複製。
+- **出處與授權：** 應用程式內可讀 GPL-3.0、署名例外與第三方軟體全文。
+- **圖示：** 純黑底 + 三層補幀動態符號（adaptive `#000000` + foreground + legacy/round mipmap）。
+
+---
+
+## 安裝與使用
+
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.0.1.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
+2. 要使用補幀，在應用程式的**連接**頁面於本機註冊（Wi-Fi + 無線偵錯）或用同一裝置的 adb 連線，方式同原版 v0.25。
+3. 在 **120Hz** 頁面：
+   - 查看模式徽章（臨時 root / 免 root）、TouchIdle、掛載狀態與目前刷新率。
+   - 臨時 root 時開啟 **關閉 TouchIdle — 臨時 root(su)**，先看鍵檢查，再按套用/還原。
+   - 免 root 時在**刷新率防護**中使用 120Hz 投票、自動重投與設定值。
+   - 下方摺疊包含遊戲助手說明、診斷、三種命令、備份/還原、主題/語言/更新、出處。
+
+---
+
+## 從原始碼建置
+
+需要：JDK 17、Android SDK（`platforms/android-35`、`build-tools/35.0.0`）、Android NDK `r27c`、glslang `16.7`、Python 3（`numpy`、`Pillow`）、C++ 編譯器。
+
+```bash
+python3 motion/android/build.py <ndk> <glslang> out/motion
+python3 app/build.py <sdk> <ndk> <glslang> out/motion/spv out/app <keystore.jks> <password.txt>
+bash tools/test.sh
+```
+
+- 簽署金鑰與密碼請放在儲存庫外；本儲存庫不含金鑰。
+- `app/build.py` 以 `aapt2 link --java gen` 產生 `R.java`（圖示資源），執行應用程式測試（`NewsTest`、`VrrTest` 等）並產生 `out/app/fgcontrol.apk`。
+- 測試：原版 `tools/test.sh` + 新增 `app/test/VrrTest.java`（JSON 修補、鍵檢查、dumpsys 解析、設定值驗證、命令注入防禦、備份 schema、自動重投規則、遮蓋、六語）。
+
+---
+
+## 誠實的限制
+
+- **尚未實機驗證：** TouchIdle 解鎖、軟重啟後保持、`service call oplusscreenmode` 的 shell 權限、`settings put` 生效、自動重投效果、遊戲助手繞道均未在 OPD2515 實測。
+- **免 root：** 無法關閉 TouchIdle JSON 本身；`force_pad_floor_fps` 最多把閒置下限提到 60Hz；ColorOS 17 可能覆寫 `peak_refresh_rate` / `min_refresh_rate`。
+- **臨時 root：** 完整重開機會解除 bind-mount 回到原廠；軟重啟期間螢幕可能黑 10~20 秒；缺少任一鍵會拒絕套用。
+- **更新：** 未認證呼叫 GitHub API 在限流時可能回傳 403（應用程式會說明並重試）。
+- **PC 安裝器：** 本版本僅提供 APK，不含原版的 Windows 安裝工具。
+
+---
+
+## 出處與授權
+
+- **原版：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（引擎 2）。
+- **授權：** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **署名例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）；第三方軟體見 [THIRD_PARTY.md](THIRD_PARTY.md)。無任何擔保。
+- **SmoothOS 修改：** 套件名稱 `local.fg.control` → `dev.warage.smoothos`；應用程式名 SmoothOS；0.0.1（versionCode 1）；新啟動圖示；ColorOS 17 TouchIdle 解鎖（鍵檢查、非破壞副本修補、`nsenter -t 1 -m mount --bind`、軟重啟、一鍵 `umount` 還原、診斷）；免 root 刷新率防護（120Hz 投票、帶冷卻/電量/次數的自動重投、五項設定讀寫還原、遊戲助手說明）；六語介面；純黑白主題；摺疊設定；WaraGe/SmoothOS 自動更新；診斷遮蓋；設定備份/還原 JSON；CMD/PowerShell/Shell 命令助手。
+- **外部參考：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。其程式碼未進入著色器或引擎。
+- **原始碼：** [github.com/WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS) · 原版 [github.com/qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)
+
+Android、OPPO、OPPO Pad Mini、ColorOS 等名稱是各自所有者的商標，本專案與其無關。

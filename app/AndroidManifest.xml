@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.warage.smoothos" android:versionCode="1" android:versionName="0.0.1">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <!-- the notification the pairing code is typed in (registration without a PC) -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- keeps the app awake while the user reads the pairing code in the settings, three minutes at most on newer systems -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <!-- only to open the system's own question, from the connection page -->
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <!-- to hand a new version of this app to the system, which asks the user -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <!-- allowed by the broker; for the touch side of the frame rate window -->
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+  <!-- given by the app itself over adb when it is registered; used to switch wireless debugging on for a moment -->
+  <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+  <queries>
+    <intent><action android:name="android.settings.panel.action.WIFI"/></intent>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
+  </queries>
+  <application android:label="@string/app" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <!-- registration without a PC; not exported, so only this app opens it and only its own field takes the pairing code -->
+    <activity android:name=".PairActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
+    <activity android:name=".Recovery" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"/>
+    <activity android:name=".GamesActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
+    <service android:name=".Tile" android:exported="true" android:label="@string/app" android:icon="@drawable/tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+    </service>
+    <service android:name=".Starter" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <service android:name=".PairNotice" android:exported="false" android:foregroundServiceType="shortService"/>
+    <service android:name=".Update" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name=".Update$Result" android:exported="false"/>
+    <receiver android:name=".PairNotice$Reply" android:exported="false"/>
+    <receiver android:name=".Starter$Boot" android:exported="false">
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+    </receiver>
+    <!-- The broker (uid 2000) hands over its binder here. Only the shell and the system hold this permission. -->
+    <provider android:name=".LinkProvider" android:authorities="dev.warage.smoothos.link" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+  </application>
+</manifest>

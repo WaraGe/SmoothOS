@@ -1,0 +1,115 @@
+# SmoothOS
+
+[한국어](README.md) | **English** | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [ไทย](README.th.md)
+
+<img src="docs/icon.png" width="160" alt="SmoothOS icon">
+
+**SmoothOS** adds frames between the frames on an Android screen. It is a modified edition of the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25 (engine 2)**, made for the OPPO Pad Mini **OPD2515 (ColorOS 17.0.1.201 CN01)**: when ColorOS 17's **TouchIdle (OTI)** policy drops drawing (SW) to 60 Hz 2.5–3.5 s after the last touch while the panel stays at 120 Hz, SmoothOS fights it in **both modes — no root (stock) and temporary root (su)**.
+
+- App: **SmoothOS** · package: **`dev.warage.smoothos`** · repository: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
+- Installed version **0.0.1** (versionCode 1), with engine **2**.
+- [**Download**](https://github.com/WaraGe/SmoothOS/releases/latest) (`SmoothOS-0.0.1.apk` + `.sha256`) · [Changelog](CHANGELOG.md) · [ColorOS 17 technical notes](docs/COLOROS.md)
+
+> [!IMPORTANT]
+> **Not yet verified on a real device.** Neither stock nor temporary-root behaviour has been tested on an OPD2515; only code and JVM unit tests pass. TouchIdle unlock, the 120 Hz vote, refresh-rate settings, automatic re-vote and the Game Assistant workaround must all be checked on the device. The app states the same limits.
+
+---
+
+## Two modes: no root (stock) + temporary root (su)
+
+| | No root (stock) — interpolation + refresh-rate defence | Temporary root (su) — full TouchIdle unlock |
+|---|---|---|
+| Interpolation (upstream v0.25, engine 2) | ✅ | ✅ |
+| 120 Hz vote (`service call oplusscreenmode 4 i32 1 i32 3`) | ✅ via the helper (adb shell rights) | ✅ |
+| Auto re-vote when 60 Hz drops during interpolation | ✅ (cooldown, 15% battery floor, 8 votes / 10 min) | ✅ |
+| `force_pad_floor_fps`, `peak_refresh_rate`, `min_refresh_rate`, `user_refresh_rate`, `oplus_customize_screen_refresh_rate` read / apply / restore | ✅ | ✅ |
+| Game Assistant whitelist guide & shortcut | ✅ (unverified community report) | ✅ |
+| Disable TouchIdle (`oplus_vrr_config.json`) | ❌ read-only partition, read once at boot | ✅ bind-mounted copy + soft reboot |
+| One-tap restore | — | ✅ `umount` + soft reboot |
+
+### 1. Temporary root (su) — TouchIdle unlock
+
+1. The original `/my_product/etc/oplus_vrr_config.json` is **never overwritten**.
+2. The stock JSON is inspected first: **`touch_idle`, `hw_enable`, `sw_enable`, `touch_frame_change`** must all exist and be `true`/`false`. If any key is missing or has another type, the patch **stops safely without changing anything** and lists the missing keys (no hard-coded assumptions).
+3. A copy is made with those four values set to `false` (every other byte stays as it was).
+4. `nsenter -t 1 -m mount --bind` mounts the copy into PID 1's mount namespace. The untouched original copy is kept at `/data/local/tmp/smoothos/oplus_vrr_config.original.json`.
+5. The file is read back to confirm all four keys are `false`, then `setprop ctl.restart zygote` (soft reboot) is sent.
+6. **One-tap restore** unmounts with `nsenter -t 1 -m umount` and soft reboots. A **cold reboot** drops the bind-mount and returns to stock automatically.
+
+Requires temporary root (e.g. Shark-en) and allowing SmoothOS in KernelSU. Without root the buttons are disabled and the app runs in “No root (stock) — interpolation + refresh-rate defence” mode.
+
+### 2. No root (stock) — interpolation + refresh-rate defence
+
+- **Honest limit:** `oplus_vrr_config.json` lives on a read-only partition and `system_server` reads it once at boot, so it cannot be changed or mounted without root. No-root mode cannot turn TouchIdle off; it holds on with the features below.
+- **120 Hz vote:** `service call oplusscreenmode 4 i32 1 i32 3` (release: `i32 0 i32 3`), run through the interpolation helper (adb shell, uid 2000) when connected — no root needed.
+- **Automatic re-vote:** while the screen is on and interpolating, a current rate below 75% of the panel maximum triggers the vote again after a cooldown. Cooldown 10/20/60/120 s; stops below 15% battery (unless charging) and after 8 votes in 10 minutes. Detection and voting live in `Broker` (adb shell rights), so they run while the app is in the background.
+- **Refresh-rate settings:**
+  - `force_pad_floor_fps` (global): `0` = ColorOS default (50 Hz idle), `60` = 60 Hz idle floor. **ColorOS lifts idle refresh only up to 60 Hz with this key; it cannot hold 120 Hz.**
+  - `peak_refresh_rate`, `min_refresh_rate`, `user_refresh_rate` (system): 0–165 (0 = unset). Community reports say ColorOS 17 resets `peak_refresh_rate` to 120.00001 and `min_refresh_rate` above 60 to 0; the app shows this limit.
+  - `oplus_customize_screen_refresh_rate` (secure): 0 auto · 1 90 · 2 60 · 3 120 (up to 7).
+  - The device's original values are saved on the first apply and written back by **Restore original values**.
+- **Game Assistant whitelist guide:** community reports say adding the game to ColorOS Game Assistant (`com.oplus.games`) and setting per-game refresh rate / performance mode to the highest helps. It is not verified by official docs or on a real OPD2515. The app can open Game Assistant directly.
+
+---
+
+## Features
+
+- **Six languages:** 한국어, English, 简体中文, 繁體中文, 日本語, ไทย (all SmoothOS/ColorOS UI strings; selectable in settings; upstream screens remain Korean/English).
+- **Pure monochrome theme:** light `#FFFFFF`, dark `#000000`, follow system. No gradients or decorative orbs.
+- **Accordion settings:** long groups on Home / 120 Hz / Picture / Lab / Connection / Info fold and unfold.
+- **In-app updates:** checks `WaraGe/SmoothOS` GitHub Releases API, download progress, up to 3 retries, keeps the previous APK (`.prev`), verifies `.sha256`, launch popup on/off.
+- **Diagnostics summary & log copy:** mode (no root/root), key lines of `dumpsys oplus_vrr_service` (TouchIdle switch, mEnable, mTimeOut, mLowestRate, ConfigSource), `oplus_vrr_config.json` key presence/values, mount state, five refresh-rate settings, re-vote stats, version/device info. Serials, MACs, IPs, Wi-Fi names, e-mails, tokens, long hex and IMEI-like numbers are masked automatically.
+- **Settings backup / restore JSON:** theme, language, update popup, auto re-vote, cooldown, refresh-rate settings. Schema, app/package, per-field type/range, control characters, unknown fields, duplicate keys and length (64 KB) are strictly validated; anything wrong rejects the whole file.
+- **Three command tabs:** Windows CMD (`findstr`, quote-safe), PowerShell, Shell — one-tap copy.
+- **Credits & license:** GPL-3.0, attribution exception and third-party notices readable inside the app.
+- **Icon:** pure black background with a three-layer frame-interpolation motion symbol (adaptive icon `#000000` + foreground + legacy/round mipmaps).
+
+---
+
+## Install and use
+
+1. Download `SmoothOS-0.0.1.apk` from [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) and install it (Android 12+, arm64). Its package differs from upstream, so both can be installed side by side.
+2. To interpolate, register on this device from the **Connection** page (Wi-Fi + wireless debugging) or connect with adb on the same device, as in upstream v0.25. No separate Shizuku app is needed: the app's own adb-shell helper plays that role.
+3. On the **120Hz** page:
+   - Check the mode badge (temporary root / no root), TouchIdle, mount state and current rate.
+   - With temporary root, open **Disable TouchIdle** and press Apply or Restore; the key check is shown first.
+   - Without root, use **Refresh-rate defence** for the 120 Hz vote, auto re-vote and settings.
+   - Lower folds hold the Game Assistant guide, diagnostics, commands, backup/restore, theme/language/update and credits.
+
+---
+
+## Build from source
+
+Tools: JDK 17, Android SDK (`platforms/android-35`, `build-tools/35.0.0`), Android NDK `r27c`, glslang `16.7`, Python 3 (`numpy`, `Pillow`), a C++ compiler (g++ or compatible).
+
+```bash
+python3 motion/android/build.py <ndk> <glslang> out/motion
+python3 app/build.py <sdk> <ndk> <glslang> out/motion/spv out/app <keystore.jks> <password.txt>
+bash tools/test.sh
+```
+
+- Keep the signing key and password outside the repository; none is included here.
+- `app/build.py` runs `aapt2 link --java gen` for `R.java` (icon resources), runs the app tests (`NewsTest`, `VrrTest`, …) and writes `out/app/fgcontrol.apk`.
+- Tests: upstream `tools/test.sh` plus the new `app/test/VrrTest.java` (JSON patch, key checks, dumpsys parser, setting validation, command injection defence, backup schema, auto re-vote rule, masking, six languages).
+
+---
+
+## Honest limitations
+
+- **No real-device verification yet:** TouchIdle unlock, persistence after soft reboot, shell permission for `service call oplusscreenmode`, `settings put`, auto re-vote and Game Assistant workaround are all untested on an OPD2515.
+- **No root:** TouchIdle JSON itself cannot be disabled. `force_pad_floor_fps` lifts the idle floor only to 60 Hz. ColorOS 17 may overwrite `peak_refresh_rate` / `min_refresh_rate`.
+- **Temporary root:** a full reboot drops the bind-mount and returns to stock; the screen may go dark for 10–20 s during a soft reboot; a missing key refuses the patch.
+- **Updates:** unauthenticated GitHub API calls may return 403 when rate-limited (the app explains and retries).
+- **PC installer:** this release ships the APK only; upstream's Windows installer is not included.
+
+---
+
+## Credits and license
+
+- **Upstream:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25** (engine 2).
+- **License:** **GPL-3.0-or-later** ([LICENSE](LICENSE)) with the **attribution exception** ([LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)). Third-party software: [THIRD_PARTY.md](THIRD_PARTY.md). No warranty.
+- **SmoothOS changes:** package `local.fg.control` → `dev.warage.smoothos`; app name SmoothOS; 0.0.1 (versionCode 1); new launcher icon; ColorOS 17 TouchIdle unlock (key check, non-destructive copy patch, `nsenter -t 1 -m mount --bind`, soft reboot, one-tap `umount` restore, diagnostics); no-root refresh-rate defence (120 Hz vote, auto re-vote with cooldown/battery/count guards, five settings read/apply/restore, Game Assistant guide); six-language UI; pure white/black theme; accordion settings; WaraGe/SmoothOS auto-update; masked diagnostics; settings backup/restore JSON; CMD/PowerShell/Shell command helper.
+- **External references:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock), [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch), [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot). None of their code is in the shaders or engine.
+- **Source:** [github.com/WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS) · upstream [github.com/qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)
+
+Android, OPPO, OPPO Pad Mini, ColorOS and other names are trademarks of their respective owners; this project is not affiliated with them.

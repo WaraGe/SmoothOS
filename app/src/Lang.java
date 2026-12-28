@@ -1,0 +1,269 @@
+package dev.warage.smoothos;
+
+import java.util.Locale;
+
+/**
+ * The words on the screen. Upstream sentences have Korean and English; SmoothOS's own screens
+ * (the ColorOS 17 refresh-rate work) carry all six languages: 한국어, English, 简体中文, 繁體中文, 日本語, ไทย.
+ * The diagnostics stay Korean (tools/feedback reads them).
+ */
+final class Lang {
+    /** "system" or one of Vrr.LANGUAGES; set from the settings before the screen is built. */
+    static volatile String chosen = "system";
+
+    static void set(String code) {
+        chosen = code == null || code.isEmpty() ? "system" : code;
+    }
+
+    /** One of: ko, en, zh-CN, zh-TW, ja, th. */
+    static String resolved() {
+        final String c = chosen;
+        if (c != null && !c.equals("system")) {
+            if (c.startsWith("zh")) return c.contains("TW") || c.contains("HK") || c.contains("Hant") ? "zh-TW" : "zh-CN";
+            if (c.startsWith("ja")) return "ja";
+            if (c.startsWith("th")) return "th";
+            if (c.startsWith("ko")) return "ko";
+            return "en";
+        }
+        final Locale l = Locale.getDefault();
+        final String lang = l.getLanguage();
+        if (lang.equals("ko")) return "ko";
+        if (lang.equals("ja")) return "ja";
+        if (lang.equals("th")) return "th";
+        if (lang.startsWith("zh")) {
+            final String country = l.getCountry();
+            return country.equals("TW") || country.equals("HK") || country.equals("MO") || l.getScript().contains("Hant") ? "zh-TW" : "zh-CN";
+        }
+        return "en";
+    }
+
+    static boolean korean() {
+        return resolved().equals("ko");
+    }
+
+    static String t(String korean, String english) {
+        return korean() ? korean : english;
+    }
+
+    /** Korean-only text for the diagnostics (which tools/feedback reads in Korean). Kept here so tools/lang_test.py sees it. */
+    static String ko(String korean) {
+        return korean;
+    }
+
+    /** Korean sentences that were written down or came from the broker, which does not know the app's language. */
+    private static final String[][] TOLD = {
+            {"정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.", "The ordinary app is interpolating, so the beta rests. Turn the ordinary app off to use the beta."},
+            {"시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: ", "The trial engine kept stopping, so the one in the app is back: "},
+            {"화면 정보를 읽지 못했습니다: ", "Could not read the display information: "},
+            {"시작하지 못했습니다: ", "Could not start: "},
+            {"보간이 계속 멈춰 중단했습니다: ", "Interpolation kept stopping, so it was turned off: "},
+            {"이 기기의 GPU에 보간에 필요한 기능이 없어 쓸 수 없습니다: ", "The GPU of this device lacks something interpolation needs, so it cannot be used: "},
+            {"보간이 멈춰 다시 시작합니다: ", "Interpolation stopped and is starting again: "},
+            {" (종료 코드 ", " (exit code "},
+            {"연결 프로그램 종료 (무선 디버깅을 끈 직후)", "helper ended (right after wireless debugging was turned off)"},
+            {"연결 프로그램 종료", "helper ended"},
+            {"연결 프로그램 응답 없음", "helper did not answer"}};
+
+    static String told(String s) {
+        if (!korean()) for (String[] w : TOLD) s = s.replace(w[0], w[1]);
+        return s;
+    }
+
+    /**
+     * SmoothOS's own screens in six languages. Column order: ko, en, zh-CN, zh-TW, ja, th.
+     * (src/tools/lang_test.py skips this file; a unit test checks that every row has six non-empty cells.)
+     */
+    private static final String[][] SIX = {
+            {"tab_home", "홈", "Home", "主页", "首頁", "ホーム", "หน้าหลัก"},
+            {"tab_smooth", "120Hz", "120Hz", "120Hz", "120Hz", "120Hz", "120Hz"},
+            {"tab_picture", "화질", "Picture", "画质", "畫質", "画質", "คุณภาพ"},
+            {"tab_lab", "실험", "Lab", "实验", "實驗", "実験", "ทดลอง"},
+            {"tab_connection", "연결", "Connect", "连接", "連接", "接続", "เชื่อมต่อ"},
+            {"tab_app", "정보", "Info", "关于", "關於", "情報", "ข้อมูล"},
+
+            {"s_title", "SmoothOS · 120Hz", "SmoothOS · 120Hz", "SmoothOS · 120Hz", "SmoothOS · 120Hz", "SmoothOS · 120Hz", "SmoothOS · 120Hz"},
+            {"s_badge_root", "임시 루팅(su) — TouchIdle 완전 해제 가능", "Temporary root (su) — TouchIdle can be fully disabled", "临时 root (su) — 可完全关闭 TouchIdle", "臨時 root (su) — 可完全關閉 TouchIdle", "一時 root (su) — TouchIdle を完全に無効化可能", "รูทชั่วคราว (su) — ปิด TouchIdle ได้สมบูรณ์"},
+            {"s_badge_noroot", "비루팅(순정) — 기본 보간 + 주사율 방어", "No root (stock) — interpolation + refresh-rate defence", "免 root (原厂) — 基础插帧 + 刷新率防护", "免 root (原廠) — 基本補幀 + 刷新率防護", "非 root (純正) — 基本補間 + リフレッシュレート防御", "ไม่รูท (สต็อก) — แทรกเฟรมพื้นฐาน + ป้องกันรีเฟรชเรต"},
+            {"s_limit_notice", "비루팅(순정)에서는 ColorOS 17의 TouchIdle 정책이 system_server가 부팅 때 읽는 읽기 전용 설정이라 완전히 끌 수 없습니다. 마지막 터치 후 2.5~3.5초가 지나면 패널은 120Hz여도 그리는 속도(SW)만 60Hz로 떨어질 수 있습니다. 아래 주사율 방어(120Hz 투표·설정·자동 재투표)로 최대한 버팁니다.", "Without root the ColorOS 17 TouchIdle policy is a read-only setting that system_server reads once at boot, so it cannot be turned off completely. About 2.5–3.5 s after the last touch the panel may stay at 120 Hz while drawing (SW) falls to 60 Hz. The refresh-rate defence below (120 Hz vote, settings, automatic re-vote) holds it as far as possible.", "未 root 时，ColorOS 17 的 TouchIdle 策略是 system_server 在开机时只读取一次的只读配置，无法彻底关闭。最后一次触摸约 2.5~3.5 秒后，面板虽为 120Hz，绘制速度 (SW) 仍可能掉到 60Hz。可用下方的刷新率防护（120Hz 投票、设置、自动重投）尽量维持。", "未 root 時，ColorOS 17 的 TouchIdle 策略是 system_server 於開機時只讀取一次的唯讀設定，無法完全關閉。最後一次觸控約 2.5~3.5 秒後，面板雖為 120Hz，繪製速度 (SW) 仍可能掉到 60Hz。可用下方的刷新率防護（120Hz 投票、設定、自動重投）盡量維持。", "非 root では ColorOS 17 の TouchIdle は system_server が起動時に一度だけ読む読み取り専用の設定なので、完全には切れません。最後のタッチから約 2.5〜3.5 秒後に、パネルは 120Hz のまま描画 (SW) だけ 60Hz に落ちることがあります。下のリフレッシュレート防御（120Hz 投票・設定・自動再投票）でできる限り抑えます。", "เมื่อไม่รูท นโยบาย TouchIdle ของ ColorOS 17 เป็นค่าที่ system_server อ่านครั้งเดียวตอนบูตและแก้ไม่ได้ จึงปิดให้สนิทไม่ได้ หลังแตะครั้งสุดท้ายราว 2.5–3.5 วินาที แผงอาจยังเป็น 120Hz แต่ความเร็วการวาด (SW) ตกลงไป 60Hz ได้ ส่วนการป้องกันด้านล่าง (โหวต 120Hz ตั้งค่า โหวตซ้ำอัตโนมัติ) ช่วยพยุงไว้เท่าที่ทำได้"},
+            {"s_status_mode", "현재 모드", "Current mode", "当前模式", "目前模式", "現在のモード", "โหมดปัจจุบัน"},
+            {"s_status_touchidle", "TouchIdle 상태", "TouchIdle state", "TouchIdle 状态", "TouchIdle 狀態", "TouchIdle 状態", "สถานะ TouchIdle"},
+            {"s_status_rate", "현재 주사율", "Current refresh rate", "当前刷新率", "目前刷新率", "現在のリフレッシュレート", "รีเฟรชเรตปัจจุบัน"},
+            {"s_status_mount", "TouchIdle 패치 마운트", "TouchIdle patch mount", "TouchIdle 补丁挂载", "TouchIdle 修補掛載", "TouchIdle パッチのマウント", "การเมานต์แพตช์ TouchIdle"},
+            {"s_status_su", "임시 루팅(su)", "Temporary root (su)", "临时 root (su)", "臨時 root (su)", "一時 root (su)", "รูทชั่วคราว (su)"},
+            {"s_unverified", "OPD2515 ColorOS 17 실기기 검증 전 — 코드·단위 테스트만 확인됨", "Not yet verified on a real OPD2515 ColorOS 17 — only code and unit tests", "尚未在 OPD2515 ColorOS 17 真机验证 — 仅通过代码与单元测试", "尚未在 OPD2515 ColorOS 17 實機驗證 — 僅通過程式碼與單元測試", "OPD2515 ColorOS 17 の実機では未検証 — コードと単体テストのみ確認済み", "ยังไม่ทดสอบบนเครื่อง OPD2515 ColorOS 17 จริง — ตรวจแล้วเฉพาะโค้ดและยูนิตเทสต์"},
+            {"s_reread", "진단 새로 읽기", "Read diagnostics again", "重新读取诊断", "重新讀取診斷", "診断を読み直す", "อ่านการวินิจฉัยใหม่"},
+            {"s_reading", "읽는 중…", "Reading…", "正在读取…", "正在讀取…", "読み込み中…", "กำลังอ่าน…"},
+
+            {"s_touch_fold", "TouchIdle 해제 — 임시 루팅(su)", "Disable TouchIdle — temporary root (su)", "关闭 TouchIdle — 临时 root (su)", "關閉 TouchIdle — 臨時 root (su)", "TouchIdle を無効化 — 一時 root (su)", "ปิด TouchIdle — รูทชั่วคราว (su)"},
+            {"s_touch_how", "원본 /my_product/etc/oplus_vrr_config.json 은 덮어쓰지 않습니다. 사본에서 touch_idle · hw_enable · sw_enable · touch_frame_change 를 모두 false로 바꾸고, nsenter -t 1 -m bind-mount 뒤 소프트 리부팅(zygote 재시작)을 보냅니다. 완전 재부팅하면 마운트가 풀려 순정으로 돌아옵니다. 키가 없거나 true/false가 아니면 아무것도 바꾸지 않고 중단합니다.", "The original /my_product/etc/oplus_vrr_config.json is never overwritten. A copy turns touch_idle, hw_enable, sw_enable and touch_frame_change into false, is bind-mounted in PID 1's mount namespace with nsenter -t 1 -m, then a soft reboot (zygote restart) is sent. A full reboot drops the mount and returns to stock. If a key is missing or is not true/false, nothing is changed and the patch stops.", "不会覆盖原文件 /my_product/etc/oplus_vrr_config.json。先在副本中把 touch_idle、hw_enable、sw_enable、touch_frame_change 全部改为 false，再用 nsenter -t 1 -m bind-mount，然后发送软重启（重启 zygote）。完全重启后挂载解除，恢复原厂。若缺少任一键或不是 true/false，则不做任何修改并中止。", "不會覆寫原檔 /my_product/etc/oplus_vrr_config.json。先在副本中把 touch_idle、hw_enable、sw_enable、touch_frame_change 全部改為 false，再用 nsenter -t 1 -m bind-mount，然後傳送軟重啟（重啟 zygote）。完整重開機後掛載解除，恢復原廠。若缺少任一鍵或不是 true/false，則不做任何修改並中止。", "元の /my_product/etc/oplus_vrr_config.json は上書きしません。コピーで touch_idle・hw_enable・sw_enable・touch_frame_change をすべて false にし、nsenter -t 1 -m でバインドマウントしてからソフトリブート（zygote 再起動）を送ります。完全再起動でマウントは外れ純正に戻ります。キーが無い、または true/false でない場合は何も変更せず中止します。", "ไม่เขียนทับไฟล์ต้นฉบับ /my_product/etc/oplus_vrr_config.json แต่จะแก้สำเนาให้ touch_idle, hw_enable, sw_enable, touch_frame_change เป็น false ทั้งหมด แล้ว bind-mount ด้วย nsenter -t 1 -m จากนั้นส่งรีบูตแบบซอฟต์ (รีสตาร์ต zygote) รีบูตเต็มจะถอดเมานต์และกลับเป็นสต็อก หากคีย์ใดหายหรือไม่ใช่ true/false จะไม่แก้อะไรและหยุดทันที"},
+            {"s_keys_check", "키 검사", "Key check", "键检查", "鍵檢查", "キー確認", "ตรวจคีย์"},
+            {"s_keys_missing", "필수 키가 없어 안전하게 중단합니다: ", "Required keys are missing, so the patch stops safely: ", "缺少必需键，已安全中止：", "缺少必要鍵，已安全中止：", "必須キーが無いため安全に中止しました: ", "ไม่มีคีย์ที่จำเป็น จึงหยุดอย่างปลอดภัย: "},
+            {"s_apply_btn", "TouchIdle 해제 적용 (마운트 + 소프트 리부팅)", "Apply TouchIdle unlock (mount + soft reboot)", "应用 TouchIdle 解锁（挂载 + 软重启）", "套用 TouchIdle 解鎖（掛載 + 軟重啟）", "TouchIdle 解除を適用（マウント + ソフトリブート）", "ใช้การปลด TouchIdle (เมานต์ + รีบูตซอฟต์)"},
+            {"s_restore_btn", "원탭 복원 (umount + 소프트 리부팅)", "One-tap restore (umount + soft reboot)", "一键恢复（umount + 软重启）", "一鍵還原（umount + 軟重啟）", "ワンタップ復元（umount + ソフトリブート）", "คืนค่าคลิกเดียว (umount + รีบูตซอฟต์)"},
+            {"s_reboot_btn", "소프트 리부팅만 보내기", "Send soft reboot only", "仅发送软重启", "僅傳送軟重啟", "ソフトリブートだけ送る", "ส่งรีบูตซอฟต์อย่างเดียว"},
+            {"s_apply_q", "TouchIdle를 해제할까요?", "Disable TouchIdle?", "要关闭 TouchIdle 吗？", "要關閉 TouchIdle 嗎？", "TouchIdle を無効にしますか？", "ปิด TouchIdle หรือไม่"},
+            {"s_apply_msg", "검증된 사본을 /my_product/etc/oplus_vrr_config.json 에 bind-mount하고 소프트 리부팅합니다. 화면이 10~20초 동안 꺼졌다 켜질 수 있으며, 완전 재부팅은 아닙니다. 원본은 그대로 남습니다.", "The validated copy is bind-mounted over /my_product/etc/oplus_vrr_config.json and a soft reboot is sent. The screen may go dark for 10–20 seconds; this is not a full reboot. The original stays untouched.", "会把验证过的副本 bind-mount 到 /my_product/etc/oplus_vrr_config.json 并发送软重启。屏幕可能黑屏 10~20 秒后恢复，这不是完全重启。原文件保持不变。", "會把驗證過的副本 bind-mount 到 /my_product/etc/oplus_vrr_config.json 並傳送軟重啟。螢幕可能黑屏 10~20 秒後恢復，這不是完整重開機。原檔保持不變。", "検証済みのコピーを /my_product/etc/oplus_vrr_config.json にバインドマウントし、ソフトリブートを送ります。画面が 10〜20 秒消えて戻ることがあります（完全再起動ではありません）。元ファイルはそのままです。", "จะ bind-mount สำเนาที่ตรวจแล้วทับ /my_product/etc/oplus_vrr_config.json และส่งรีบูตซอฟต์ หน้าจออาจดับ 10–20 วินาทีแล้วกลับมา (ไม่ใช่รีบูตเต็ม) ไฟล์ต้นฉบับยังอยู่ครบ"},
+            {"s_restore_q", "TouchIdle 패치를 복원할까요?", "Restore TouchIdle patch?", "要恢复 TouchIdle 补丁吗？", "要還原 TouchIdle 修補嗎？", "TouchIdle パッチを戻しますか？", "คืนค่าแพตช์ TouchIdle หรือไม่"},
+            {"s_restore_msg", "PID 1 마운트 네임스페이스에서 bind-mount를 해제(umount)한 뒤 소프트 리부팅해서 순정 설정을 다시 읽게 합니다.", "Unmounts the bind-mount in PID 1's mount namespace and sends a soft reboot so the stock settings are read again.", "在 PID 1 挂载命名空间中解除 bind-mount（umount），再软重启以重新读取原厂设置。", "在 PID 1 掛載命名空間中解除 bind-mount（umount），再軟重啟以重新讀取原廠設定。", "PID 1 のマウント名前空間で bind-mount を外し（umount）、ソフトリブートで純正設定を読み直させます。", "ถอด bind-mount (umount) ในเนมสเปซเมานต์ของ PID 1 แล้วส่งรีบูตซอฟต์ให้อ่านค่าสต็อกใหม่"},
+            {"s_reboot_q", "소프트 리부팅할까요?", "Soft reboot?", "要软重启吗？", "要軟重啟嗎？", "ソフトリブートしますか？", "รีบูตแบบซอฟต์หรือไม่"},
+            {"s_reboot_msg", "zygote만 다시 시작합니다(화면이 10~20초 꺼짐).", "Restarts only zygote (screen dark for 10–20 s).", "只重启 zygote（屏幕会黑 10~20 秒）。", "只重啟 zygote（螢幕會黑 10~20 秒）。", "zygote だけを再起動します（画面が 10〜20 秒消えます）。", "รีสตาร์ตเฉพาะ zygote (จอดับ 10–20 วินาที)"},
+            {"s_root_missing", "임시 루팅(su)을 찾지 못했습니다. Shark-en 등으로 임시 루팅한 뒤 KernelSU에서 SmoothOS를 허용하세요. 비루팅에서는 아래 주사율 방어를 쓰세요.", "Temporary root (su) was not found. Temporarily root with Shark-en, allow SmoothOS in KernelSU, then try again. Without root, use the refresh-rate defence below.", "未找到临时 root (su)。请先用 Shark-en 等临时 root，并在 KernelSU 中允许 SmoothOS。未 root 时请使用下方的刷新率防护。", "找不到臨時 root (su)。請先用 Shark-en 等臨時 root，並在 KernelSU 中允許 SmoothOS。未 root 時請使用下方的刷新率防護。", "一時 root (su) が見つかりません。Shark-en などで一時 root し、KernelSU で SmoothOS を許可してください。非 root では下のリフレッシュレート防御を使ってください。", "ไม่พบรูทชั่วคราว (su) ให้รูทชั่วคราวด้วย Shark-en แล้วอนุญาต SmoothOS ใน KernelSU หากไม่รูทให้ใช้การป้องกันรีเฟรชเรตด้านล่าง"},
+            {"s_noroot_q", "비루팅에서는 TouchIdle을 끌 수 없습니다", "TouchIdle cannot be turned off without root", "未 root 时无法关闭 TouchIdle", "未 root 時無法關閉 TouchIdle", "非 root では TouchIdle を切れません", "ไม่รูทจะปิด TouchIdle ไม่ได้"},
+            {"s_noroot_msg", "oplus_vrr_config.json은 읽기 전용 파티션에 있고 시스템이 부팅 때 한 번 읽습니다. 루팅 없이는 수정·마운트가 불가능해 비루팅에서는 '기본 보간 + 주사율 방어'까지만 제공합니다.", "oplus_vrr_config.json lives on a read-only partition and is read once at boot. Without root it cannot be changed or mounted, so no-root mode offers basic interpolation plus refresh-rate defence only.", "oplus_vrr_config.json 位于只读分区，系统开机时只读取一次。未 root 无法修改或挂载，因此免 root 仅提供“基础插帧 + 刷新率防护”。", "oplus_vrr_config.json 位於唯讀分割區，系統開機時只讀取一次。未 root 無法修改或掛載，因此免 root 僅提供「基本補幀 + 刷新率防護」。", "oplus_vrr_config.json は読み取り専用パーティションにあり、起動時に一度だけ読まれます。非 root では変更もマウントもできないため、基本補間とリフレッシュレート防御のみ提供します。", "oplus_vrr_config.json อยู่ในพาร์ทิชันอ่านอย่างเดียวและระบบอ่านครั้งเดียวตอนบูต หากไม่รูทจะแก้หรือเมานต์ไม่ได้ โหมดไม่รูทจึงให้แค่แทรกเฟรมพื้นฐาน + ป้องกันรีเฟรชเรต"},
+            {"s_working", "처리 중…", "Working…", "处理中…", "處理中…", "処理中…", "กำลังทำงาน…"},
+            {"s_apply_ok", "마운트했습니다. 소프트 리부팅을 보냈습니다.", "Mounted. Soft reboot sent.", "已挂载并发送软重启。", "已掛載並傳送軟重啟。", "マウントし、ソフトリブートを送りました。", "เมานต์แล้วและส่งรีบูตซอฟต์แล้ว"},
+            {"s_apply_bad", "적용하지 못했습니다: ", "Could not apply: ", "无法应用：", "無法套用：", "適用できませんでした: ", "ใช้ไม่ได้: "},
+            {"s_restore_ok", "마운트를 해제하고 소프트 리부팅을 보냈습니다.", "Unmounted and sent a soft reboot.", "已卸载并发送软重启。", "已卸載並傳送軟重啟。", "マウントを外しソフトリブートを送りました。", "ถอดเมานต์และส่งรีบูตซอฟต์แล้ว"},
+            {"s_restore_bad", "복원하지 못했습니다: ", "Could not restore: ", "无法恢复：", "無法還原：", "復元できませんでした: ", "คืนค่าไม่ได้: "},
+            {"s_reboot_ok", "소프트 리부팅을 보냈습니다.", "Soft reboot sent.", "已发送软重启。", "已傳送軟重啟。", "ソフトリブートを送りました。", "ส่งรีบูตซอฟต์แล้ว"},
+            {"s_reboot_bad", "소프트 리부팅 실패: ", "Soft reboot failed: ", "软重启失败：", "軟重啟失敗：", "ソフトリブート失敗: ", "รีบูตซอฟต์ล้มเหลว: "},
+
+            {"s_defence_fold", "주사율 방어 — 120Hz 투표 · 설정 (비루팅 공통)", "Refresh-rate defence — 120 Hz vote & settings (no root too)", "刷新率防护 — 120Hz 投票与设置（免 root 通用）", "刷新率防護 — 120Hz 投票與設定（免 root 通用）", "リフレッシュレート防御 — 120Hz 投票・設定（非 root 共通）", "ป้องกันรีเฟรชเรต — โหวต 120Hz และตั้งค่า (ใช้ได้ทั้งไม่รูท)"},
+            {"s_defence_how", "보간 프로그램(adb 셸 권한) 또는 su로 실행합니다. 보간이 연결되어 있으면 비루팅에서도 바로 동작합니다.", "Runs through the interpolation helper (adb shell rights) or su. It works without root as soon as the helper is connected.", "通过插帧助手（adb shell 权限）或 su 执行。只要插帧已连接，免 root 也可直接使用。", "透過補幀助手（adb shell 權限）或 su 執行。只要補幀已連接，免 root 也可直接使用。", "補間ヘルパー（adb シェル権限）または su で実行します。補間が接続されていれば非 root でもそのまま動きます。", "ทำงานผ่านตัวช่วยแทรกเฟรม (สิทธิ์ adb shell) หรือ su ใช้ได้ทันทีเมื่อไม่รูทหากตัวช่วยเชื่อมต่ออยู่"},
+            {"s_vote_on", "120Hz 투표 보내기 (service call oplusscreenmode 4 i32 1 i32 3)", "Send 120 Hz vote (service call oplusscreenmode 4 i32 1 i32 3)", "发送 120Hz 投票（service call oplusscreenmode 4 i32 1 i32 3）", "傳送 120Hz 投票（service call oplusscreenmode 4 i32 1 i32 3）", "120Hz 投票を送る（service call oplusscreenmode 4 i32 1 i32 3）", "ส่งโหวต 120Hz (service call oplusscreenmode 4 i32 1 i32 3)"},
+            {"s_vote_off", "120Hz 투표 해제 (i32 0 i32 3)", "Release 120 Hz vote (i32 0 i32 3)", "解除 120Hz 投票（i32 0 i32 3）", "解除 120Hz 投票（i32 0 i32 3）", "120Hz 投票を解除（i32 0 i32 3）", "ยกเลิกโหวต 120Hz (i32 0 i32 3)"},
+            {"s_vote_need", "보간 연결 또는 임시 루팅(su)이 필요합니다.", "Needs the interpolation helper or temporary root (su).", "需要插帧连接或临时 root (su)。", "需要補幀連接或臨時 root (su)。", "補間ヘルパーか一時 root (su) が必要です。", "ต้องมีตัวช่วยแทรกเฟรมหรือรูทชั่วคราว (su)"},
+            {"s_vote_sent", "120Hz 투표를 보냈습니다. 실제 화면 주사율은 기기에서 확인하세요(미검증).", "120 Hz vote sent. Check the actual rate on the device (unverified).", "已发送 120Hz 投票。实际刷新率请在设备上确认（未验证）。", "已傳送 120Hz 投票。實際刷新率請在裝置上確認（未驗證）。", "120Hz 投票を送りました。実際のリフレッシュレートは端末で確認してください（未検証）。", "ส่งโหวต 120Hz แล้ว โปรดตรวจรีเฟรชเรตจริงบนเครื่อง (ยังไม่ทดสอบ)"},
+            {"s_vote_bad", "투표 실패: ", "Vote failed: ", "投票失败：", "投票失敗：", "投票に失敗: ", "โหวตไม่สำเร็จ: "},
+            {"s_auto_revote", "보간 중 60Hz 드롭 시 자동 재투표", "Automatic re-vote when 60 Hz drops during interpolation", "插帧中掉到 60Hz 时自动重投", "補幀中掉到 60Hz 時自動重投", "補間中に 60Hz へ落ちたら自動で再投票", "โหวตซ้ำอัตโนมัติเมื่อหล่นเป็น 60Hz ระหว่างแทรกเฟรม"},
+            {"s_auto_revote_about", "화면이 켜져 있고 보간 중일 때 현재 주사율이 최대치의 75% 아래로 떨어지면 쿨다운 뒤 120Hz 투표를 다시 보냅니다. 배터리 15% 미만(충전 중 제외), 10분에 8회 초과면 멈춥니다.", "While the screen is on and interpolating, a rate below 75% of the panel maximum invites the 120 Hz vote again after the cooldown. It stops below 15% battery (unless charging) and after 8 votes in 10 minutes.", "屏幕开启且正在插帧时，若当前刷新率低于最大值 75%，会在冷却后重新发送 120Hz 投票。电量低于 15%（充电时除外）或 10 分钟内超过 8 次会停止。", "螢幕開啟且正在補幀時，若目前刷新率低於最大值 75%，會在冷卻後重新傳送 120Hz 投票。電量低於 15%（充電時除外）或 10 分鐘內超過 8 次會停止。", "画面が点灯し補間中に、現在のレートが最大値の 75% 未満へ落ちたらクールダウン後に 120Hz 投票を再送します。バッテリー 15% 未満（充電中を除く）、10 分に 8 回を超えたら止まります。", "ขณะจอเปิดและกำลังแทรกเฟรม หากรีเฟรชเรตต่ำกว่า 75% ของค่าสูงสุด จะส่งโหวต 120Hz ซ้ำหลังพ้นคูลดาวน์ หยุดเมื่อแบตต่ำกว่า 15% (ยกเว้นกำลังชาร์จ) และเมื่อโหวตเกิน 8 ครั้งใน 10 นาที"},
+            {"s_cooldown", "재투표 쿨다운", "Re-vote cooldown", "重投冷却", "重投冷卻", "再投票クールダウン", "คูลดาวน์โหวตซ้ำ"},
+            {"s_cooldown_option", "%1$d초", "%1$d s", "%1$d 秒", "%1$d 秒", "%1$d 秒", "%1$d วินาที"},
+            {"s_revote_stats", "자동 재투표: 최근 %1$d회 / 마지막 투표 %2$s", "Auto re-vote: %1$d recent / last vote %2$s", "自动重投：最近 %1$d 次 / 上次投票 %2$s", "自動重投：最近 %1$d 次 / 上次投票 %2$s", "自動再投票: 直近 %1$d 回 / 最後の投票 %2$s", "โหวตซ้ำอัตโนมัติ: ล่าสุด %1$d ครั้ง / โหวตล่าสุด %2$s"},
+            {"s_force_floor", "force_pad_floor_fps (유휴 하한)", "force_pad_floor_fps (idle floor)", "force_pad_floor_fps（空闲下限）", "force_pad_floor_fps（閒置下限）", "force_pad_floor_fps（アイドル下限）", "force_pad_floor_fps (ขอบล่างตอนพักจอ)"},
+            {"s_force_floor_about", "0 = ColorOS 기본(유휴 50Hz), 60 = 유휴 하한 60Hz. ColorOS는 이 값으로 유휴 주사율을 최대 60Hz까지만 올립니다. 120Hz 유지 용도로는 쓸 수 없습니다.", "0 = ColorOS default (50 Hz idle), 60 = 60 Hz idle floor. ColorOS lifts the idle rate only up to 60 Hz with this key; it cannot hold 120 Hz.", "0 = ColorOS 默认（空闲 50Hz），60 = 空闲下限 60Hz。ColorOS 用此键最多只能把空闲刷新率提到 60Hz，不能用来维持 120Hz。", "0 = ColorOS 預設（閒置 50Hz），60 = 閒置下限 60Hz。ColorOS 用此鍵最多只能把閒置刷新率提到 60Hz，不能用來維持 120Hz。", "0 = ColorOS 既定（アイドル 50Hz）、60 = アイドル下限 60Hz。ColorOS はこのキーでアイドルレートを最大 60Hz までしか上げられず、120Hz の維持には使えません。", "0 = ค่าเริ่มต้น ColorOS (พักจอ 50Hz), 60 = ขอบล่างตอนพักจอ 60Hz ColorOS ยกได้สูงสุด 60Hz ด้วยคีย์นี้ ใช้คง 120Hz ไม่ได้"},
+            {"s_settings_title", "주사율 설정값 읽기 · 적용 · 원상복구", "Read, apply and restore refresh-rate settings", "读取、应用与恢复刷新率设置", "讀取、套用與還原刷新率設定", "リフレッシュレート設定の読み取り・適用・復元", "อ่าน ใช้ และคืนค่าการตั้งค่ารีเฟรชเรต"},
+            {"s_settings_about", "ColorOS 17은 peak_refresh_rate를 120.00001로, min_refresh_rate가 60을 넘으면 0으로 되돌리는 경우가 있습니다(해외 보고). 적용해도 시스템이 덮어쓸 수 있습니다. 0 = 해제. 처음 '적용'할 때 원래값을 저장해 두고 '원상복구'로 되돌립니다.", "ColorOS 17 resets peak_refresh_rate to 120.00001 and min_refresh_rate above 60 back to 0 in some reports. The system may overwrite these even after applying. 0 = unset. The first Apply saves the original values, and Restore writes them back.", "据报道 ColorOS 17 会把 peak_refresh_rate 改回 120.00001，并在 min_refresh_rate 高于 60 时重置为 0。应用后系统仍可能覆盖。0 = 解除。首次“应用”会保存原值，“恢复”可写回。", "據報導 ColorOS 17 會把 peak_refresh_rate 改回 120.00001，並在 min_refresh_rate 高於 60 時重設為 0。套用後系統仍可能覆蓋。0 = 解除。首次「套用」會儲存原值，「還原」可寫回。", "ColorOS 17 は peak_refresh_rate を 120.00001 に、min_refresh_rate が 60 を超えると 0 に戻すことがあると報告されています。適用後もシステムが上書きする場合があります。0 = 解除。最初の「適用」で元の値を保存し、「復元」で書き戻します。", "มีรายงานว่า ColorOS 17 ตั้ง peak_refresh_rate กลับเป็น 120.00001 และรีเซ็ต min_refresh_rate ที่เกิน 60 กลับเป็น 0 ระบบอาจเขียนทับได้แม้ใช้แล้ว 0 = ยกเลิก ครั้งแรกที่กดใช้จะบันทึกค่าเดิมไว้ และกดคืนค่าเพื่อเขียนกลับได้"},
+            {"s_peak", "peak_refresh_rate (상한)", "peak_refresh_rate (upper limit)", "peak_refresh_rate（上限）", "peak_refresh_rate（上限）", "peak_refresh_rate（上限）", "peak_refresh_rate (ขีดสูงสุด)"},
+            {"s_min", "min_refresh_rate (하한)", "min_refresh_rate (lower limit)", "min_refresh_rate（下限）", "min_refresh_rate（下限）", "min_refresh_rate（下限）", "min_refresh_rate (ขีดต่ำสุด)"},
+            {"s_user", "user_refresh_rate (사용자 고정)", "user_refresh_rate (user fixed)", "user_refresh_rate（用户固定）", "user_refresh_rate（使用者固定）", "user_refresh_rate（ユーザー固定）", "user_refresh_rate (ผู้ใช้กำหนด)"},
+            {"s_oplus", "oplus_customize_screen_refresh_rate (0 자동 · 1 90 · 2 60 · 3 120)", "oplus_customize_screen_refresh_rate (0 auto · 1 90 · 2 60 · 3 120)", "oplus_customize_screen_refresh_rate（0 自动 · 1 90 · 2 60 · 3 120）", "oplus_customize_screen_refresh_rate（0 自動 · 1 90 · 2 60 · 3 120）", "oplus_customize_screen_refresh_rate（0 自動・1 90・2 60・3 120）", "oplus_customize_screen_refresh_rate (0 ออโต้ · 1 90 · 2 60 · 3 120)"},
+            {"s_read_values", "현재값 읽기", "Read current values", "读取当前值", "讀取目前值", "現在値を読む", "อ่านค่าปัจจุบัน"},
+            {"s_apply_values", "설정 적용", "Apply settings", "应用设置", "套用設定", "設定を適用", "ใช้การตั้งค่า"},
+            {"s_restore_values", "원래값 복원", "Restore original values", "恢复原值", "還原原值", "元の値に戻す", "คืนค่าเดิม"},
+            {"s_values_read", "현재값: ", "Current: ", "当前值：", "目前值：", "現在値: ", "ค่าปัจจุบัน: "},
+            {"s_values_applied", "적용했습니다.", "Applied.", "已应用。", "已套用。", "適用しました。", "ใช้แล้ว"},
+            {"s_values_restored", "원래값으로 되돌렸습니다.", "Original values restored.", "已恢复到原值。", "已還原為原值。", "元の値に戻しました。", "คืนค่าเดิมแล้ว"},
+            {"s_values_noorig", "저장된 원래값이 없습니다. 먼저 '현재값 읽기'를 누르세요.", "No saved originals. Press 'Read current values' first.", "没有已保存的原值，请先点“读取当前值”。", "沒有已儲存的原值，請先點「讀取目前值」。", "保存された元の値がありません。先に「現在値を読む」を押してください。", "ยังไม่มีค่าเดิมที่บันทึกไว้ กด 'อ่านค่าปัจจุบัน' ก่อน"},
+            {"s_invalid_value", "값이 올바르지 않습니다: ", "Invalid value: ", "值无效：", "值無效：", "値が正しくありません: ", "ค่าไม่ถูกต้อง: "},
+            {"s_not_number", "숫자를 입력하세요.", "Enter a number.", "请输入数字。", "請輸入數字。", "数字を入力してください。", "กรุณากรอกตัวเลข"},
+
+            {"s_game_fold", "게임 어시스턴트 화이트리스트 안내", "Game Assistant whitelist guide", "游戏助手白名单说明", "遊戲助手白名單說明", "ゲームアシスタントのホワイトリスト案内", "คู่มือไวต์ลิสต์เกมแอสซิสแทนต์"},
+            {"s_game_how", "ColorOS 게임 어시스턴트(com.oplus.games)에 게임을 추가하고 게임별 주사율·성능 모드를 최고로 두면 터치 없이 60Hz로 내려가는 현상을 줄일 수 있다는 커뮤니티 제보가 있습니다. 공식 문서나 OPD2515 실기기로 검증된 방법은 아니며, 게임에 따라 더 버벅이거나 발열이 늘 수 있습니다.", "Community reports say adding the game to ColorOS Game Assistant (com.oplus.games) and setting its per-game refresh rate / performance mode to the highest can reduce drops to 60 Hz without touch. This is not verified by official docs or on a real OPD2515; it may make some games stutter more or run hotter.", "社区反馈称，把游戏加入 ColorOS 游戏助手（com.oplus.games）并将游戏专属刷新率/性能模式调到最高，可以减少无触摸时掉到 60Hz 的现象。此说法未经官方文档或 OPD2515 真机验证，部分游戏可能更卡或更热。", "社群回報稱，把遊戲加入 ColorOS 遊戲助手（com.oplus.games）並將遊戲專屬刷新率／效能模式調到最高，可減少無觸控時掉到 60Hz 的現象。此說法未經官方文件或 OPD2515 實機驗證，部分遊戲可能更卡或更熱。", "ColorOS のゲームアシスタント（com.oplus.games）にゲームを追加し、ゲームごとのリフレッシュレート／性能モードを最大にすると、タッチ無しで 60Hz に落ちる現象が減るというコミュニティ報告があります。公式文書や OPD2515 実機での検証はなく、ゲームによっては重くなったり熱くなったりします。", "มีรายงานจากชุมชนว่าการเพิ่มเกมในเกมแอสซิสแทนต์ของ ColorOS (com.oplus.games) และตั้งรีเฟรชเรต/โหมดประสิทธิภาพของเกมให้สูงสุดช่วยลดการหล่นเป็น 60Hz โดยไม่แตะจอได้ ยังไม่ได้รับการยืนยันจากเอกสารทางการหรือเครื่อง OPD2515 จริง บางเกมอาจกระตุกหรือร้อนขึ้น"},
+            {"s_game_open", "게임 어시스턴트 열기", "Open Game Assistant", "打开游戏助手", "開啟遊戲助手", "ゲームアシスタントを開く", "เปิดเกมแอสซิสแทนต์"},
+            {"s_game_none", "게임 어시스턴트 앱을 찾지 못했습니다. 설정 > 앱에서 '게임'을 검색해 여세요.", "Game Assistant was not found. Search for 'Games' under Settings > Apps.", "未找到游戏助手。请在“设置 > 应用”中搜索“游戏”。", "找不到遊戲助手。請在「設定 > 應用程式」中搜尋「遊戲」。", "ゲームアシスタントが見つかりません。設定 > アプリで「ゲーム」を検索してください。", "ไม่พบแอปเกมแอสซิสแทนต์ ค้นหา 'เกม' ใน การตั้งค่า > แอป"},
+
+            {"s_diag_fold", "진단 · 로그", "Diagnostics & log", "诊断与日志", "診斷與日誌", "診断・ログ", "การวินิจฉัยและบันทึก"},
+            {"s_diag_copy", "진단 요약 복사 (민감정보 마스킹)", "Copy diagnostics summary (sensitive data masked)", "复制诊断摘要（敏感信息已遮盖）", "複製診斷摘要（敏感資訊已遮蓋）", "診断要約をコピー（機密情報はマスク）", "คัดลอกสรุปการวินิจฉัย (ปิดข้อมูลอ่อนไหว)"},
+            {"s_diag_copied", "진단 요약을 복사했습니다.", "Diagnostics summary copied.", "已复制诊断摘要。", "已複製診斷摘要。", "診断要約をコピーしました。", "คัดลอกสรุปการวินิจฉัยแล้ว"},
+            {"s_diag_none", "아직 진단 결과가 없습니다. '진단 새로 읽기'를 누르세요.", "No diagnostics yet. Press 'Read diagnostics again'.", "尚无诊断结果，请点“重新读取诊断”。", "尚無診斷結果，請點「重新讀取診斷」。", "診断結果がまだありません。「診断を読み直す」を押してください。", "ยังไม่มีการวินิจฉัย กด 'อ่านการวินิจฉัยใหม่'"},
+            {"s_diag_about", "시리얼·MAC·IP·와이파이 이름·이메일·토큰·긴 16진수는 자동으로 가립니다. 실기기 검증 전임을 함께 기록합니다.", "Serials, MACs, IP addresses, Wi-Fi names, e-mails, tokens and long hex strings are masked automatically. The report also states that real-device verification is pending.", "序列号、MAC、IP、Wi-Fi 名称、邮箱、令牌和长十六进制串会自动遮盖，并注明尚未真机验证。", "序號、MAC、IP、Wi-Fi 名稱、電子郵件、權杖與長十六進位字串會自動遮蓋，並註明尚未實機驗證。", "シリアル・MAC・IP・Wi-Fi 名・メール・トークン・長い 16 進数は自動で伏せます。実機未検証であることも併せて記録します。", "ซีเรียล MAC IP ชื่อ Wi-Fi อีเมล โทเคน และเลขฐานสิบหกยาวจะถูกปิดอัตโนมัติ และระบุว่ายังไม่ทดสอบบนเครื่องจริง"},
+
+            {"s_cmd_fold", "확인 · 복구 명령 (CMD / PowerShell / Shell)", "Check & restore commands (CMD / PowerShell / Shell)", "检查与恢复命令（CMD / PowerShell / Shell）", "檢查與還原命令（CMD / PowerShell / Shell）", "確認・復元コマンド（CMD / PowerShell / Shell）", "คำสั่งตรวจและคืนค่า (CMD / PowerShell / Shell)"},
+            {"s_cmd_about", "PC의 adb로 같은 확인·복구를 직접 할 수 있습니다. Windows CMD는 findstr와 큰따옴표를 안전하게 쓴 명령입니다.", "Run the same checks and restore from a PC with adb. The Windows CMD page uses findstr with safe double quotes.", "可用 PC 的 adb 直接做同样的检查与恢复。Windows CMD 页使用 findstr 并安全加引号。", "可用 PC 的 adb 直接做同樣的檢查與還原。Windows CMD 頁使用 findstr 並安全加上引號。", "PC の adb で同じ確認・復元を直接行えます。Windows CMD は findstr と安全な二重引用符で書いています。", "ตรวจและคืนค่าแบบเดียวกันได้จาก adb บน PC หน้า Windows CMD ใช้ findstr และเครื่องหมายคำพูดอย่างปลอดภัย"},
+            {"s_cmd_copy", "이 명령 복사", "Copy these commands", "复制这些命令", "複製這些命令", "このコマンドをコピー", "คัดลอกคำสั่งนี้"},
+            {"s_cmd_copied", "명령을 복사했습니다.", "Commands copied.", "已复制命令。", "已複製命令。", "コマンドをコピーしました。", "คัดลอกคำสั่งแล้ว"},
+            {"s_cmd_tab_cmd", "Windows CMD", "Windows CMD", "Windows CMD", "Windows CMD", "Windows CMD", "Windows CMD"},
+            {"s_cmd_tab_ps", "PowerShell", "PowerShell", "PowerShell", "PowerShell", "PowerShell", "PowerShell"},
+            {"s_cmd_tab_sh", "Shell", "Shell", "Shell", "Shell", "Shell", "Shell"},
+
+            {"s_backup_fold", "설정 백업 / 복원 (JSON)", "Settings backup / restore (JSON)", "设置备份/恢复（JSON）", "設定備份／還原（JSON）", "設定のバックアップ／復元（JSON）", "สำรอง/คืนค่าการตั้งค่า (JSON)"},
+            {"s_backup_about", "테마·언어·업데이트 팝업·자동 재투표·쿨다운·주사율 설정값을 JSON으로 보관합니다. 잘못된 값·제어문자·범위 초과·알 수 없는 필드는 통째로 거부합니다.", "Keeps theme, language, update popup, automatic re-vote, cooldown and refresh-rate settings as JSON. Wrong values, control characters, out-of-range numbers and unknown fields are refused whole.", "以 JSON 保存主题、语言、更新弹窗、自动重投、冷却与刷新率设置。错误值、控制字符、超范围数值和未知字段会整体拒绝。", "以 JSON 儲存主題、語言、更新彈窗、自動重投、冷卻與刷新率設定。錯誤值、控制字元、超範圍數值與未知欄位會整批拒絕。", "テーマ・言語・更新ポップアップ・自動再投票・クールダウン・リフレッシュレート設定を JSON で保存します。誤った値・制御文字・範囲外・不明な項目は全体を拒否します。", "เก็บธีม ภาษา ป๊อปอัปอัปเดต โหวตซ้ำอัตโนมัติ คูลดาวน์ และการตั้งค่ารีเฟรชเรตเป็น JSON ค่าผิด อักขระควบคุม ค่าเกินช่วง และฟิลด์ที่ไม่รู้จักจะถูกปฏิเสธทั้งหมด"},
+            {"s_backup_copy", "백업 JSON 복사", "Copy backup JSON", "复制备份 JSON", "複製備份 JSON", "バックアップ JSON をコピー", "คัดลอก JSON สำรอง"},
+            {"s_backup_copied", "백업 JSON을 복사했습니다.", "Backup JSON copied.", "已复制备份 JSON。", "已複製備份 JSON。", "バックアップ JSON をコピーしました。", "คัดลอก JSON สำรองแล้ว"},
+            {"s_backup_paste", "붙여넣은 JSON 복원", "Restore pasted JSON", "恢复粘贴的 JSON", "還原貼上的 JSON", "貼り付けた JSON を復元", "คืนค่า JSON ที่วาง"},
+            {"s_backup_hint", "백업 JSON을 붙여넣으세요", "Paste the backup JSON", "粘贴备份 JSON", "貼上備份 JSON", "バックアップ JSON を貼り付けてください", "วาง JSON สำรองที่นี่"},
+            {"s_backup_ok", "설정을 복원했습니다.", "Settings restored.", "已恢复设置。", "已還原設定。", "設定を復元しました。", "คืนค่าการตั้งค่าแล้ว"},
+            {"s_backup_bad", "복원할 수 없습니다: ", "Cannot restore: ", "无法恢复：", "無法還原：", "復元できません: ", "คืนค่าไม่ได้: "},
+
+            {"s_look_fold", "테마 · 언어 · 업데이트", "Theme · language · updates", "主题·语言·更新", "主題·語言·更新", "テーマ・言語・更新", "ธีม ภาษา การอัปเดต"},
+            {"s_theme", "테마 (순수 화이트 / 블랙)", "Theme (pure white / black)", "主题（纯白/黑）", "主題（純白／黑）", "テーマ（純白／黒）", "ธีม (ขาว/ดำล้วน)"},
+            {"s_theme_system", "시스템 자동", "Follow system", "跟随系统", "跟隨系統", "システムに従う", "ตามระบบ"},
+            {"s_theme_light", "라이트 #FFFFFF", "Light #FFFFFF", "浅色 #FFFFFF", "淺色 #FFFFFF", "ライト #FFFFFF", "สว่าง #FFFFFF"},
+            {"s_theme_dark", "다크 #000000", "Dark #000000", "深色 #000000", "深色 #000000", "ダーク #000000", "มืด #000000"},
+            {"s_language", "언어", "Language", "语言", "語言", "言語", "ภาษา"},
+            {"s_lang_system", "시스템 언어", "System language", "系统语言", "系統語言", "システム言語", "ภาษาระบบ"},
+            {"s_update_popup", "실행 시 새 버전 팝업", "New-version popup on launch", "启动时新版本弹窗", "啟動時新版本彈窗", "起動時の新バージョンポップアップ", "ป๊อปอัปเวอร์ชันใหม่ตอนเปิดแอป"},
+            {"s_update_popup_about", "앱을 열 때 GitHub Releases(WaraGe/SmoothOS)를 확인하고 새 버전이 있으면 알려줍니다. 끄면 업데이트 확인 버튼을 누를 때만 확인합니다.", "When the app opens it checks GitHub Releases (WaraGe/SmoothOS) and mentions a newer version. When off, it checks only when you press the update button.", "打开应用时检查 GitHub Releases（WaraGe/SmoothOS）并提示新版本。关闭后仅在点更新按钮时检查。", "開啟應用程式時檢查 GitHub Releases（WaraGe/SmoothOS）並提示新版本。關閉後僅在點更新按鈕時檢查。", "アプリを開くと GitHub Releases（WaraGe/SmoothOS）を確認し、新しければ知らせます。オフなら更新ボタンを押したときだけ確認します。", "เมื่อเปิดแอปจะตรวจ GitHub Releases (WaraGe/SmoothOS) และแจ้งถ้ามีเวอร์ชันใหม่ หากปิดจะตรวจเมื่อกดปุ่มอัปเดตเท่านั้น"},
+            {"s_update_check", "업데이트 확인", "Check for updates", "检查更新", "檢查更新", "更新を確認", "ตรวจอัปเดต"},
+            {"s_update_downloading", "받는 중 %1$d%% (시도 %2$d)", "Downloading %1$d%% (try %2$d)", "下载中 %1$d%%（第 %2$d 次）", "下載中 %1$d%%（第 %2$d 次）", "ダウンロード中 %1$d%%（試行 %2$d）", "กำลังดาวน์โหลด %1$d%% (ครั้งที่ %2$d)"},
+            {"s_update_new", "새 버전 %1$s이 있습니다.", "New version %1$s is available.", "有新版本 %1$s。", "有新版本 %1$s。", "新しいバージョン %1$s があります。", "มีเวอร์ชันใหม่ %1$s"},
+            {"s_update_latest", "최신 버전입니다 (%1$s).", "Up to date (%1$s).", "已是最新版本（%1$s）。", "已是最新版本（%1$s）。", "最新です（%1$s）。", "เป็นเวอร์ชันล่าสุด (%1$s)"},
+            {"s_update_offline", "확인하지 못했습니다: ", "Could not check: ", "无法检查：", "無法檢查：", "確認できませんでした: ", "ตรวจไม่ได้: "},
+            {"s_update_q", "새 버전으로 업데이트할까요?", "Update to the new version?", "要更新到新版本吗？", "要更新到新版本嗎？", "新しいバージョンに更新しますか？", "อัปเดตเป็นเวอร์ชันใหม่หรือไม่"},
+            {"s_update_now", "받아서 설치", "Download & install", "下载并安装", "下載並安裝", "ダウンロードしてインストール", "ดาวน์โหลดและติดตั้ง"},
+            {"s_update_later", "나중에", "Later", "以后再说", "稍後", "後で", "ภายหลัง"},
+
+            {"s_credit_fold", "출처 · 라이선스", "Credits & license", "出处与许可证", "出處與授權", "出典・ライセンス", "ที่มาและสัญญาอนุญาต"},
+            {"s_credit_text", "SmoothOS v0.0.1은 qoqoqi/android-frame-interpolation v0.25(엔진 2)를 기반으로 한 수정판입니다. 원본은 GPL-3.0-or-later이며, 출처를 표시하면 소스 공개 없이 쓸 수 있는 예외(LICENSE-EXCEPTION.md)가 있습니다. 보증은 없습니다.\n\nSmoothOS의 수정: 패키지명 dev.warage.smoothos, ColorOS 17 TouchIdle 해제(임시 루팅·nsenter bind-mount·소프트 리부팅), 비루팅 주사율 방어, 6개 언어, 순수 화이트/블랙 테마, 접이식 설정, WaraGe/SmoothOS 자동 업데이트, 설정 백업/복원, 진단 마스킹, 명령 도우미, 새 아이콘.", "SmoothOS v0.0.1 is a modified edition based on qoqoqi/android-frame-interpolation v0.25 (engine 2). The original is GPL-3.0-or-later with an exception (LICENSE-EXCEPTION.md) that lets it be used without publishing the source if attribution is given. No warranty.\n\nSmoothOS changes: package dev.warage.smoothos, ColorOS 17 TouchIdle unlock (temporary root, nsenter bind-mount, soft reboot), no-root refresh-rate defence, six languages, pure white/black theme, accordion settings, WaraGe/SmoothOS auto-update, settings backup/restore, masked diagnostics, command helper, new icon.", "SmoothOS v0.0.1 基于 qoqoqi/android-frame-interpolation v0.25（引擎 2）修改。原版为 GPL-3.0-or-later，并附有署名例外（LICENSE-EXCEPTION.md），注明出处即可不公开源码使用。无任何担保。\n\nSmoothOS 修改：包名 dev.warage.smoothos、ColorOS 17 TouchIdle 解锁（临时 root、nsenter bind-mount、软重启）、免 root 刷新率防护、六种语言、纯白/黑主题、折叠式设置、WaraGe/SmoothOS 自动更新、设置备份/恢复、诊断遮盖、命令助手、新图标。", "SmoothOS v0.0.1 基於 qoqoqi/android-frame-interpolation v0.25（引擎 2）修改。原版為 GPL-3.0-or-later，並附有署名例外（LICENSE-EXCEPTION.md），註明出處即可不公開原始碼使用。無任何擔保。\n\nSmoothOS 修改：套件名稱 dev.warage.smoothos、ColorOS 17 TouchIdle 解鎖（臨時 root、nsenter bind-mount、軟重啟）、免 root 刷新率防護、六種語言、純白／黑主題、摺疊式設定、WaraGe/SmoothOS 自動更新、設定備份／還原、診斷遮蓋、命令助手、新圖示。", "SmoothOS v0.0.1 は qoqoqi/android-frame-interpolation v0.25（エンジン 2）を基にした改変版です。原本は GPL-3.0-or-later で、出典を明示すればソース公開なしで使える例外（LICENSE-EXCEPTION.md）があります。保証はありません。\n\nSmoothOS の改変: パッケージ dev.warage.smoothos、ColorOS 17 TouchIdle 解除（一時 root・nsenter bind-mount・ソフトリブート）、非 root リフレッシュレート防御、6 言語、純白／黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、設定バックアップ／復元、診断マスク、コマンドヘルパー、新アイコン。", "SmoothOS v0.0.1 เป็นรุ่นดัดแปลงจาก qoqoqi/android-frame-interpolation v0.25 (เอนจิน 2) ต้นฉบับเป็น GPL-3.0-or-later พร้อมข้อยกเว้นการให้เครดิต (LICENSE-EXCEPTION.md) ที่ใช้ได้โดยไม่ต้องเผยซอร์สหากระบุที่มา ไม่มีการรับประกัน\n\nสิ่งที่ SmoothOS แก้: แพ็กเกจ dev.warage.smoothos, ปลดล็อก TouchIdle ของ ColorOS 17 (รูทชั่วคราว, nsenter bind-mount, รีบูตซอฟต์), ป้องกันรีเฟรชเรตเมื่อไม่รูท, 6 ภาษา, ธีมขาว/ดำล้วน, ตั้งค่าแบบพับ, อัปเดตอัตโนมัติ WaraGe/SmoothOS, สำรอง/คืนค่าการตั้งค่า, ปิดข้อมูลอ่อนไหวในการวินิจฉัย, ตัวช่วยคำสั่ง, ไอคอนใหม่"},
+            {"s_credit_upstream", "원본 소스 보기", "Open upstream source", "查看上游源码", "開啟上游原始碼", "上流ソースを見る", "เปิดซอร์สต้นฉบับ"},
+            {"s_credit_self", "SmoothOS 소스 보기", "Open SmoothOS source", "查看 SmoothOS 源码", "開啟 SmoothOS 原始碼", "SmoothOS ソースを見る", "เปิดซอร์ส SmoothOS"},
+            {"s_credit_legal", "라이선스 전문 보기", "Read the full license texts", "查看许可证全文", "查看授權全文", "ライセンス全文を見る", "ดูข้อความสัญญาอนุญาตเต็ม"},
+            {"s_unknown", "모름", "Unknown", "未知", "未知", "不明", "ไม่ทราบ"},
+            {"s_yes", "예", "Yes", "是", "是", "はい", "ใช่"},
+            {"s_no", "아니요", "No", "否", "否", "いいえ", "ไม่"},
+            {"s_applied", "적용됨", "Applied", "已应用", "已套用", "適用済み", "ใช้แล้ว"},
+            {"s_not_applied", "미적용", "Not applied", "未应用", "未套用", "未適用", "ยังไม่ใช้"},
+            {"s_on", "켜짐", "On", "开", "開", "オン", "เปิด"},
+            {"s_off", "꺼짐", "Off", "关", "關", "オフ", "ปิด"},
+            {"s_ok", "확인", "OK", "确定", "確定", "OK", "ตกลง"},
+            {"s_cancel", "취소", "Cancel", "取消", "取消", "キャンセル", "ยกเลิก"},
+            {"s_close", "닫기", "Close", "关闭", "關閉", "閉じる", "ปิด"},
+            {"lang_ko", "한국어", "한국어", "한국어", "한국어", "한국어", "한국어"},
+            {"lang_zhcn", "简体中文", "简体中文", "简体中文", "简体中文", "简体中文", "简体中文"},
+            {"lang_zhtw", "繁體中文", "繁體中文", "繁體中文", "繁體中文", "繁體中文", "繁體中文"},
+            {"lang_ja", "日本語", "日本語", "日本語", "日本語", "日本語", "日本語"},
+            {"lang_th", "ไทย", "ไทย", "ไทย", "ไทย", "ไทย", "ไทย"}};
+
+    /** A SmoothOS sentence in the resolved language (6 languages). Unknown key returns the key itself. */
+    static String s(String key) {
+        final String[] row = row(key);
+        if (row == null) return key;
+        return row[index(resolved())];
+    }
+
+    static String f(String key, Object... args) {
+        String s = s(key);
+        for (int i = 0; i < args.length; ++i) s = s.replace("%" + (i + 1) + "%s", String.valueOf(args[i]));
+        // Android's String.format style is used by a few rows (%1$d, %2$s)
+        try {
+            return String.format(Locale.ROOT, s, args);
+        } catch (RuntimeException e) {
+            return s;
+        }
+    }
+
+    private static String[] row(String key) {
+        for (String[] r : SIX) if (r[0].equals(key)) return r;
+        return null;
+    }
+
+    private static int index(String code) {
+        switch (code) {
+            case "ko": return 1;
+            case "en": return 2;
+            case "zh-CN": return 3;
+            case "zh-TW": return 4;
+            case "ja": return 5;
+            case "th": return 6;
+            default: return 2;
+        }
+    }
+
+    /** For tests: how many rows, and that every row has all six translations. */
+    static int rowCount() {
+        return SIX.length;
+    }
+
+    static String[] rowAt(int i) {
+        return SIX[i];
+    }
+
+    static String raw(String key, int column) {
+        final String[] r = row(key);
+        return r == null ? null : r[column];
+    }
+
+    private Lang() {
+    }
+}

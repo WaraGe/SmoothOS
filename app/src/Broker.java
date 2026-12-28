@@ -1,0 +1,945 @@
+package dev.warage.smoothos;
+
+import android.content.AttributionSource;
+import android.content.ComponentName;
+import android.content.pm.ProviderInfo;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.Process;
+import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Runs as the adb shell (uid 2000), started once per boot:
+ *   CLASSPATH=<apk> app_process / --nice-name=fg_broker dev.warage.smoothos.Broker <apk>
+ * Gives the app a binder and starts and stops the interpolation (Engine, ../../live/Live) in a process of its own, so a crash
+ * there takes nothing else down. Only the app may call it.
+ */
+public class Broker extends Binder {
+    static final String PKG = Which.PKG, DIR = Which.DIR;
+    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4, ENGINE = SET + 5, SHELL = SET + 6;
+    static final int OFF = 0, ON = 1, GAMES = 2;
+
+    // Everything below is used on the main thread, except what status() reads.
+    final Handler main = new Handler(Looper.getMainLooper());
+    final String apk;
+    volatile int appUid = -1;
+
+    // wanted
+    int mode = OFF;
+    String chosen = "";  // for the engine, which alone knows what it means (Choices.words)
+    boolean fps, fpsSmall;
+    // SmoothOS: automatic 120 Hz vote when the screen drops during interpolation, and its guards.
+    boolean autoRevote = true;
+    int revoteCooldownSec = 20;
+    long lastRevoteAt, revoteWindowStart;
+    int revotesInWindow, revotesTotal;
+    float curHz, maxHz = 120f;
+
+    /** The trial engine in use, or null for the one in the app. Main thread, but for status(). */
+    volatile Pack pack;
+    volatile String packFailed = "", packWhy = "";  // the one that kept stopping, by its id: not taken again until the user puts it in again
+    private byte[] incoming;  // the parts that came so far; used by one call at a time (the app sends them in order)
+    boolean resting;  // the last rate came while nothing was interpolated
+    boolean handleSmall;
+    /**
+     * What the engine does beside the interpolation (live/java/Features.java), or null if it could not be loaded. Not a class of the
+     * app: it comes with the engine, in a loader that sees nothing of ours, and is only told what happens. Main thread.
+     */
+    private Function<Bundle, Bundle> features;
+    private int failed;  // calls into it that threw
+    volatile Bundle said = new Bundle();  // what it wants the app to show
+
+    IBinder handle;         // the touch side of the frame rate window, in the app
+    int handleW, handleH;   // the screen it was last shown for
+    String place = "";
+    List<String> games = new ArrayList<>();
+
+    // running
+    final ChildSlot<java.lang.Process> slot = new ChildSlot<>();
+    String foreground = "";
+    boolean moving;
+    int childW, childH, away;
+    final ArrayDeque<Long> crashes = new ArrayDeque<>();
+    boolean gaveUp;
+    boolean connecting;      // one connect() at a time, however many deaths and retries ask for it
+    int connectFails;        // in a row; the retry waits longer each time
+    final ArrayDeque<Object[]> tellQueue = new ArrayDeque<>();  // (child, line) for the writer thread
+    boolean tellWriter;
+    /** The stretch of interpolation going on, or the last one. Main thread, but for the answers of SurfaceFlinger, which are only strings. */
+    volatile Session session;
+    /** One question to SurfaceFlinger after the other: the numbers of one session are read before the next resets them. */
+    final java.util.concurrent.ExecutorService asks = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "fg-asks");
+        t.setDaemon(true);
+        return t;
+    });
+    String countsBefore = "";  // what SurfaceFlinger had counted for somebody else when the session began; used on `asks` only
+    volatile String stat = "", message = "", rate = "", gpu = "";
+
+    Broker(String apk) {
+        this.apk = apk;
+    }
+
+    public static void main(String[] a) throws Throwable {
+        try {
+            run(a);
+        } catch (Throwable e) {  // the system would write it to its own log only
+            final StringBuilder b = new StringBuilder("시작 실패: ");
+            for (Throwable t = e; t != null; t = t.getCause()) b.append(t == e ? "" : " ← ").append(t);
+            for (Throwable t = e; t != null; t = t.getCause())
+                for (StackTraceElement f : t.getStackTrace()) if (f.getClassName().startsWith("dev.warage.")) b.append("\n  ").append(f.getMethodName()).append(':').append(f.getLineNumber());
+            System.out.println(b);
+            System.exit(1);
+        }
+    }
+
+    private static void run(String[] a) throws Throwable {
+        Looper.prepareMainLooper();
+        if (Process.myUid() != 2000 && Process.myUid() != 0) throw new SecurityException("start this from adb");
+        stopOthers();
+        Broker b = new Broker(a[0]);
+        b.unpack();
+        b.load();
+        new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            final java.lang.Process c = b.slot.active;
+            if (c != null) c.destroy();
+            b.feature("close");
+        }));
+        b.connect();
+        b.tick();
+        System.out.println("broker running, pid " + Process.myPid());
+        // An error in one message or one helper thread must not end the broker: without a registration nothing would
+        // bring it back, and the user would have to go to a PC again. It goes to the log, and the next message runs.
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> System.out.println("thread " + t.getName() + ": " + trace(e)));
+        for (long last = 0; ; ) {
+            try {
+                Looper.loop();
+                return;  // asked to quit
+            } catch (Throwable e) {
+                System.out.println("message: " + trace(e));
+                final long now = SystemClock.elapsedRealtime();
+                if (now - last < 100) SystemClock.sleep(1000);  // something fails over and over: do not spin
+                last = now;
+            }
+        }
+    }
+
+    private static String trace(Throwable e) {
+        final StringBuilder b = new StringBuilder(String.valueOf(e));
+        for (Throwable t = e; t != null; t = t.getCause())
+            for (StackTraceElement f : t.getStackTrace()) if (f.getClassName().startsWith("dev.warage.")) return b.append(" at ").append(f.getMethodName()).append(':').append(f.getLineNumber()).toString();
+        return b.toString();
+    }
+
+    /** Ends brokers that still run: first politely, then for good, since one that hangs is a reason to start a new one. */
+    static void stopOthers() {
+        final int first = signalOthers(OsConstants.SIGTERM);
+        for (int i = 0; first > 0 && i < 10; ++i) {
+            SystemClock.sleep(100);
+            if (signalOthers(0) == 0) return;
+        }
+        if (first > 0) signalOthers(OsConstants.SIGKILL);
+    }
+
+    /** How many there are. */
+    private static int signalOthers(int signal) {
+        return signal(Which.BROKER, signal);
+    }
+
+    /** To every process of this name but ours; 0 only counts them. */
+    private static int signal(String name, int signal) {
+        int n = 0;
+        File[] all = new File("/proc").listFiles();
+        if (all == null) return 0;
+        for (File f : all) {
+            if (!f.getName().matches("\\d+") || Integer.parseInt(f.getName()) == Process.myPid()) continue;
+            try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
+                byte[] b = new byte[64];
+                final int k = in.read(b);
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals(name)) {
+                    Os.kill(Integer.parseInt(f.getName()), signal);
+                    ++n;
+                }
+            } catch (Exception ignored) {  // gone, or not ours
+            }
+        }
+        return n;
+    }
+
+    void unpack() throws Exception {
+        Os.umask(077);  // what runs as the shell is nobody else's to write
+        new File(DIR).mkdirs();
+        Os.chmod(DIR, 0700);
+        empty(new File(DIR, "trial"));  // the app hands it over again
+        try (ZipFile z = new ZipFile(apk)) {
+            for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
+                ZipEntry f = e.nextElement();
+                if (!f.getName().startsWith("assets/live/")) continue;
+                File to = new File(DIR, new File(f.getName()).getName());
+                to.delete();
+                try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
+                    in.transferTo(out);
+                }
+                keep(to);
+            }
+        }
+    }
+
+    // ---- the app ----
+
+    // Asking for its provider starts the app process if needed and keeps it alive. When it dies we ask again.
+    private IBinder door;  // kept: once it is collected as garbage nobody tells us that the app has died
+
+    void connect() {
+        if (connecting) return;
+        connecting = true;
+        try {
+            Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+            Object holder = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
+                    .invoke(am, PKG + ".link", 0, this, Which.BROKER);
+            if (holder == null) throw new IllegalStateException("the app does not answer");
+            appUid = ((ProviderInfo) holder.getClass().getField("info").get(holder)).applicationInfo.uid;
+            Object provider = holder.getClass().getField("provider").get(holder);
+            Class<?> c = Class.forName("android.content.IContentProvider");
+            door = (IBinder) c.getMethod("asBinder").invoke(provider);
+            door.linkToDeath(() -> main.postDelayed(this::connect, 2000), 0);
+            Bundle x = new Bundle();
+            x.putBinder("broker", this);
+            c.getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
+                    .invoke(provider, new AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build(), PKG + ".link", "broker", null, x);
+            connectFails = 0;
+        } catch (Throwable e) {
+            System.out.println("app: " + cause(e));
+            // The app may be force-stopped, in which case asking every few seconds only drains the battery.
+            main.postDelayed(this::connect, Math.min(60000, 5000L << Math.min(connectFails++, 4)));
+        } finally {
+            connecting = false;
+        }
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+        if (code < SET || code > SHELL) return super.onTransact(code, data, reply, flags);
+        if (Binder.getCallingUid() != appUid) throw new SecurityException();
+        if (code == SET) {
+            final Bundle b = data.readBundle();
+            main.post(() -> set(b));
+        } else if (code == PLACE) {
+            final String p = data.readString();
+            if (p != null && p.matches("[0-9. ]{9,60}")) main.post(() -> {
+                place = p;
+                hud();
+            });
+        } else if (code == REVOKE) {
+            main.post(() -> {
+                try {
+                    new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start().waitFor();
+                    // and the overlay permission run() allowed at the start, back to whatever the system defaults to
+                    new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").start().waitFor();
+                } catch (Exception e) {
+                    System.out.println("revoke: " + e);
+                }
+            });
+        } else if (code == ENGINE) {
+            reply.writeString(engine(data.readInt(), data.readInt(), data.createByteArray(), data.createByteArray()));
+        } else if (code == SHELL) {
+            reply.writeBundle(shell(data.readInt(), data.readString(), data.readString()));
+        } else if (code == LOG) {
+            reply.writeString((gpu.isEmpty() ? "" : gpu + "\n") + tail());
+        } else {
+            final boolean running = slot.active != null;
+            Bundle b = new Bundle();
+            b.putBoolean("running", running);
+            b.putString("stat", running ? stat : "");
+            b.putString("message", message);
+            final Session s = session;
+            b.putString("session", s == null ? "" : s.text(SystemClock.elapsedRealtime()));
+            b.putBundle("said", said);
+            final Pack p = pack;
+            b.putString("engine", p == null ? "" : p.name);
+            b.putString("engineFailed", packFailed);
+            b.putString("engineWhy", packWhy);
+            b.putBoolean("autoRevote", autoRevote);
+            b.putInt("revotes", revotesTotal);
+            b.putInt("revotesWindow", revotesInWindow);
+            b.putLong("lastRevoteAt", lastRevoteAt);
+            b.putFloat("curHz", curHz);
+            b.putFloat("maxHz", maxHz);
+            reply.writeBundle(b);
+        }
+        return true;
+    }
+
+    /**
+     * A fixed shell command for SmoothOS, as the adb shell (uid 2000). The operation and its arguments are
+     * checked against Vrr's allowlists and run through ProcessBuilder without a shell, so no user text can
+     * become a command. Used without root for the 120 Hz vote, refresh-rate settings and dumpsys.
+     */
+    Bundle shell(int op, String key, String value) {
+        final Bundle b = new Bundle();
+        final String[] argv;
+        if (op == Vrr.OP_VOTE_ON) argv = Vrr.voteArgv(true);
+        else if (op == Vrr.OP_VOTE_OFF) argv = Vrr.voteArgv(false);
+        else if (op == Vrr.OP_SETTINGS_GET) argv = Vrr.settingsGetArgv(key);
+        else if (op == Vrr.OP_SETTINGS_PUT) argv = Vrr.settingsPutArgv(key, value);
+        else if (op == Vrr.OP_SETTINGS_RESTORE) argv = Vrr.settingsRestoreArgv(key, value);
+        else if (op == Vrr.OP_DUMPSYS_VRR) argv = new String[]{"/system/bin/dumpsys", "oplus_vrr_service"};
+        else argv = null;
+        if (argv == null) {
+            b.putInt("exit", -2);
+            b.putString("out", "");
+            b.putString("err", "op-or-args");
+            return b;
+        }
+        try {
+            final java.lang.Process p = new ProcessBuilder(argv).start();
+            p.getOutputStream().close();
+            final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            final Thread ro = new Thread(() -> {
+                final byte[] buf = new byte[8192];
+                try (InputStream in = p.getInputStream()) {
+                    for (int n; (n = in.read(buf)) > 0; ) if (out.size() < 256 * 1024) out.write(buf, 0, n);
+                } catch (java.io.IOException ignored) {
+                }
+            });
+            ro.setDaemon(true);
+            ro.start();
+            final boolean done = p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                p.destroy();
+                b.putInt("exit", -1);
+                b.putString("out", out.toString("UTF-8"));
+                b.putString("err", "timeout");
+                return b;
+            }
+            ro.join(800);
+            b.putInt("exit", p.exitValue());
+            b.putString("out", out.toString("UTF-8"));
+            b.putString("err", "");
+        } catch (Exception e) {
+            b.putInt("exit", -3);
+            b.putString("out", "");
+            b.putString("err", String.valueOf(e));
+        }
+        return b;
+    }
+
+    /**
+     * One part of an engine from the app, `size` bytes in all; 0: back to the one in the app. The answer to the last part
+     * says what is wrong with it, or "". The app has checked it, too, but what runs as the shell is ours to check. `maker`: the
+     * public key of somebody else the user trusts, or null for an engine by the maker of this app.
+     */
+    private synchronized String engine(int size, int from, byte[] part, byte[] maker) {
+        if (size == 0) {
+            incoming = null;
+            main.post(() -> {
+                packFailed = packWhy = "";
+                use(null);
+            });
+            return "";
+        }
+        if (size < 0 || size > Pack.MAX || part == null) return "size";
+        if (from == 0) incoming = new byte[size];
+        if (incoming == null || incoming.length != size || from < 0 || from > size - part.length) return "order";
+        System.arraycopy(part, 0, incoming, from, part.length);
+        if (from + part.length < size) return "";
+        final byte[] all = incoming;
+        incoming = null;
+        try (ZipFile z = new ZipFile(apk); InputStream in = z.getInputStream(z.getEntry("assets/engine.cer"))) {
+            final Pack p = Pack.open(all, maker == null ? Pack.key(in) : Pack.key(maker));
+            main.post(() -> {
+                if (!p.id.equals(packFailed)) use(p);
+            });
+            return "";
+        } catch (Exception e) {
+            System.out.println("engine: " + e.getMessage());
+            return String.valueOf(e.getMessage());
+        }
+    }
+
+    /** Changes the engine: the one that runs is ended, and the next start takes the new one. */
+    private void use(Pack p) {
+        if (p == null ? pack == null : pack != null && p.id.equals(pack.id)) return;
+        pack = null;
+        feature("close");
+        final File to = new File(DIR, "trial");
+        empty(to);
+        if (p != null) {
+            to.mkdir();
+            try {
+                for (java.util.Map.Entry<String, byte[]> f : p.files.entrySet()) keep(Files.write(new File(to, f.getKey()).toPath(), f.getValue()).toFile());
+                pack = p;
+            } catch (java.io.IOException e) {  // the storage is full, as a rule
+                empty(to);
+                packFailed = p.id;
+                packWhy = String.valueOf(e.getMessage());
+            }
+        }
+        load();
+        System.out.println("engine: " + (pack == null ? "the app's" : pack.name + " (" + pack.id + ")"));
+        crashes.clear();
+        gaveUp = false;
+        message = "";
+        kill();
+    }
+
+    /** The files of the engine in use. */
+    private String dir() {
+        return pack == null ? DIR : DIR + "/trial";
+    }
+
+    /** Code is only loaded from files that nobody can write to any more. */
+    private static void keep(File f) throws java.io.IOException {
+        if (f.getName().equals(Pack.ENGINE) && !f.setReadOnly()) throw new java.io.IOException(f.getName());
+    }
+
+    /** The features of the engine in use. Without them it still interpolates. */
+    private void load() {
+        features = null;
+        failed = 0;
+        said = new Bundle();
+        try {
+            final String classes = dir() + "/" + Pack.ENGINE;
+            final Class<?> c = new dalvik.system.PathClassLoader(classes, dir(), ClassLoader.getSystemClassLoader().getParent()).loadClass(Which.CODE + ".Features");
+            @SuppressWarnings("unchecked") final Function<Bundle, Bundle> f = (Function<Bundle, Bundle>) c.getConstructor(String.class, String.class, Consumer.class).newInstance(dir(), classes, (Consumer<String>) this::tell);
+            features = f;
+        } catch (Throwable e) {
+            System.out.println("features: " + trace(e));
+        }
+        if (!chosen.isEmpty()) settings("");
+        if (!foreground.isEmpty()) feature("front", "app", foreground);
+    }
+
+    private Bundle settings(String touched) {
+        return feature("set", "chosen", chosen, "touched", touched, "games", games);
+    }
+
+    /** Tells the features that something has happened. Never null, and never throws: they are not ours. */
+    @SuppressWarnings("unchecked")
+    private Bundle feature(String what, Object... with) {
+        if (features == null) return new Bundle();
+        final Bundle b = new Bundle();
+        b.putString("do", what);
+        for (int i = 0; i < with.length; i += 2) {
+            if (with[i + 1] instanceof Boolean) b.putBoolean((String) with[i], (Boolean) with[i + 1]);
+            else if (with[i + 1] instanceof Integer) b.putInt((String) with[i], (Integer) with[i + 1]);
+            else if (with[i + 1] instanceof ArrayList) b.putStringArrayList((String) with[i], (ArrayList<String>) with[i + 1]);
+            else b.putString((String) with[i], (String) with[i + 1]);
+        }
+        try {
+            final Bundle r = features.apply(b);
+            return r == null ? new Bundle() : r;
+        } catch (Throwable e) {
+            if (++failed <= 5 || failed % 100 == 0) System.out.println("features, " + what + ": " + trace(e));
+            return new Bundle();
+        }
+    }
+
+    /** Files only, one level: what use() wrote. A library still in use keeps its content until its process ends. */
+    private static void empty(File dir) {
+        final File[] all = dir.listFiles();
+        if (all != null) for (File f : all) f.delete();
+        dir.delete();
+    }
+
+    /** The end of our own log, for the diagnostics the user can pass on. */
+    static String tail() {
+        try (RandomAccessFile f = new RandomAccessFile(DIR + ".log", "r")) {
+            final long from = Math.max(0, f.length() - 3000);
+            final byte[] b = new byte[(int) (f.length() - from)];
+            f.seek(from);
+            f.readFully(b);
+            final String s = new String(b, StandardCharsets.UTF_8);
+            return from == 0 ? s : s.substring(s.indexOf('\n') + 1);
+        } catch (java.io.IOException e) {
+            return "기록을 읽지 못함: " + e.getMessage() + "\n";
+        }
+    }
+
+    void set(Bundle b) {
+        final String words = b.getString("chosen", "");
+        final boolean changed = !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");
+        if (changed) chosen = words;
+        mode = b.getInt("mode");
+        fps = b.getBoolean("fps");
+        fpsSmall = b.getBoolean("fpsSmall");
+        autoRevote = b.getBoolean("autoRevote", autoRevote);
+        revoteCooldownSec = Math.max(5, Math.min(600, b.getInt("revoteCooldownSec", revoteCooldownSec)));
+        final IBinder h = b.getBinder("handle");
+        if (h != handle) {
+            handle = h;
+            handleW = handleH = 0;
+        }
+        games = b.getStringArrayList("games");
+        if (games == null) games = new ArrayList<>();
+        final boolean restart = settings(b.getString("touched", "")).getBoolean("restart", changed);
+        gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
+        message = "";
+        if (restart) kill();
+        away = 2;  // no grace when the user changes something
+        update();
+        hud();
+    }
+
+    // ---- the interpolation ----
+
+    void tick() {
+        boolean again = true;
+        try {
+            if (!new File(apk).exists()) {
+                moving = true;
+                kill();
+                if (slot.available()) moved();
+                again = false;  // moved() ends this process; ended() calls it when the child is gone
+                return;
+            }
+            update();
+            maybeRevote();
+            said = feature("tick", "running", slot.active != null, "here", away == 0);
+            if (said.getBoolean("restart")) kill();  // update() starts it again
+            hud();
+        } catch (Throwable e) {  // one bad second must not end the loop, or the broker with it
+            System.out.println("tick: " + cause(e));
+        } finally {
+            if (again) main.postDelayed(this::tick, 1000);
+        }
+    }
+
+    // The frame rate window is there while the interpolation runs: the app takes the touches, the interpolation draws.
+    void hud() {
+        final boolean want = fps && slot.active != null;
+        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0) || handleSmall != fpsSmall) {
+            handleW = want ? childW : 0;
+            handleH = want ? childH : 0;
+            handleSmall = fpsSmall;
+            place = "";
+            tell("HUD off");
+            if (handle != null) {
+                final Parcel p = Parcel.obtain();
+                try {
+                    p.writeInt(handleW);
+                    p.writeInt(handleH);
+                    p.writeInt(fpsSmall ? 1 : 0);
+                    handle.transact(want ? Handle.SHOW : Handle.HIDE, p, null, FLAG_ONEWAY);
+                } catch (android.os.RemoteException e) {  // the app is gone, and its window with it
+                    handle = null;
+                } finally {
+                    p.recycle();
+                }
+            }
+        }
+        if (want && !place.isEmpty())
+            tell("HUD " + place + " " + (rate.isEmpty() ? "– – none" : rate.substring(4) + (resting ? " rest" : " on")) + (fpsSmall ? " small" : " full"));
+    }
+
+    /**
+     * One line to the interpolation. Written by its own thread: if the child stops reading, the pipe fills and a
+     * write here would block the main thread for good, tick and all. Lines are a second apart and supersede each
+     * other, so a full queue drops the oldest.
+     */
+    void tell(String line) {
+        final java.lang.Process c = slot.active;
+        if (c == null) return;
+        synchronized (tellQueue) {
+            while (tellQueue.size() >= 64) tellQueue.pollFirst();
+            tellQueue.addLast(new Object[]{c, line});
+            if (!tellWriter) {
+                tellWriter = true;
+                final Thread t = new Thread(this::tellLoop, "fg-tell");
+                t.setDaemon(true);
+                t.start();
+            }
+            tellQueue.notifyAll();
+        }
+    }
+
+    private void tellLoop() {
+        for (; ; ) {
+            final Object[] item;
+            synchronized (tellQueue) {
+                while (tellQueue.isEmpty()) {
+                    try {
+                        tellQueue.wait();
+                    } catch (InterruptedException ignored) {  // nobody interrupts it; keep waiting
+                    }
+                }
+                item = tellQueue.pollFirst();
+            }
+            try {
+                final java.lang.Process c = (java.lang.Process) item[0];
+                c.getOutputStream().write(((String) item[1] + "\n").getBytes(StandardCharsets.UTF_8));
+                c.getOutputStream().flush();
+            } catch (java.io.IOException | RuntimeException ignored) {  // it has just ended
+            }
+        }
+    }
+
+    private static final String YIELD = "정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.";
+    private long lookedAt;
+
+    void update() {
+        int w = 0, h = 0;
+        boolean awake = false;
+        try {
+            Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), 0);
+            w = i.getClass().getField("logicalWidth").getInt(i);
+            h = i.getClass().getField("logicalHeight").getInt(i);
+            awake = i.getClass().getField("state").getInt(i) == 2;  // Display.STATE_ON
+            try {
+                final Object mode = i.getClass().getMethod("getMode").invoke(i);
+                final float r = ((Number) mode.getClass().getMethod("getRefreshRate").invoke(mode)).floatValue();
+                if (r > 0) curHz = r;
+                float mx = 0;
+                try {
+                    final Object all = i.getClass().getField("supportedModes").get(i);
+                    if (all instanceof Object[]) for (Object m : (Object[]) all) {
+                        final float mr = ((Number) m.getClass().getMethod("getRefreshRate").invoke(m)).floatValue();
+                        if (mr > mx) mx = mr;
+                    }
+                } catch (Throwable ignored) {
+                }
+                maxHz = mx > 60f ? mx : 120f;
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable e) {
+            message = "화면 정보를 읽지 못했습니다: " + cause(e);
+        }
+        final String pkg = awake && mode != OFF ? front() : "";
+        final boolean want = awake && (mode == ON || mode == GAMES && games.contains(pkg));
+        if (want && !pkg.isEmpty() && !pkg.equals(foreground)) {
+            // A direct switch between selected games can keep the same screen dimensions.
+            // Reuse the normal asynchronous stop path so the new game gets fresh native history.
+            if (mode == GAMES && !foreground.isEmpty() && slot.active != null) kill();
+            foreground = pkg;
+            rate = "";
+            if (feature("front", "app", foreground).getBoolean("restart")) kill();
+            gaveUp = false;  // as in set(): the crash window is not reset by switching games
+            stat = "";
+        }
+        if (Which.BETA && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
+            // Two of them on one screen would interpolate each other's pictures. The ordinary app knows nothing of the beta, so the beta gives way.
+            lookedAt = SystemClock.elapsedRealtime();
+            final boolean other = signal("fg_live", 0) > 0;
+            if (other) message = YIELD;
+            else if (message.equals(YIELD)) message = "";
+            if (other) {
+                if (slot.active != null) kill();
+                return;
+            }
+        }
+        away = want ? 0 : away + 1;  // a game may lose the front for a moment
+        if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
+        if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
+        try {
+            start(w, h);
+            childW = w;
+            childH = h;
+        } catch (Exception e) {
+            message = "시작하지 못했습니다: " + e;
+            gaveUp = true;
+        }
+    }
+
+    /** SmoothOS: sends the 120 Hz vote again when the display has dropped during interpolation. Main thread. */
+    void maybeRevote() {
+        if (!autoRevote || slot.active == null) return;
+        int cap = -1;
+        boolean charging = false;
+        try {
+            final File f = new File("/sys/class/power_supply/battery/capacity");
+            if (f.exists()) cap = Integer.parseInt(Files.readString(f.toPath()).trim());
+            final File st = new File("/sys/class/power_supply/battery/status");
+            if (st.exists()) {
+                final String s = Files.readString(st.toPath());
+                charging = s.contains("Charging") || s.contains("Full");
+            }
+        } catch (Throwable ignored) {
+        }
+        final long now = System.currentTimeMillis();
+        if (!Vrr.shouldRevote(autoRevote, slot.active != null, true, curHz, maxHz, cap, charging, now,
+                lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec)) return;
+        if (revoteWindowStart == 0 || now - revoteWindowStart > Vrr.VOTE_WINDOW_MS) {
+            revoteWindowStart = now;
+            revotesInWindow = 0;
+        }
+        lastRevoteAt = now;
+        ++revotesInWindow;
+        ++revotesTotal;
+        asks.execute(() -> ask(Vrr.voteArgv(true)));
+    }
+
+    void start(int w, int h) throws Exception {
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=" + Which.LIVE, Which.CODE + ".Engine", dir(), "" + w, "" + h).redirectErrorStream(true);
+        p.environment().put("CLASSPATH", dir() + "/" + Pack.ENGINE);
+        p.environment().put("FG_CHOSEN", chosen);
+        p.environment().put("FG_FPS", "1");
+        final Bundle more = feature("start").getBundle("environment");
+        if (more != null) for (String k : more.keySet()) if (k.matches("FG_[A-Z0-9_]+")) p.environment().put(k, more.getString(k));
+        // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
+        // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
+        final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
+        final boolean log = "1".equals(debug[0]);
+        if (log) p.environment().put("FG_TRACE", "1");
+        for (int k = 1; log && k < debug.length; ++k) if (debug[k].matches("FG_[A-Z0-9_]+")) p.environment().put(debug[k], "1");  // Live's own switches only, never LD_PRELOAD and the like
+        final java.lang.Process c = p.start();
+        stat = message = rate = "";
+        slot.started(c);
+        began();
+        new Thread(() -> {
+            String last = "";
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                for (String l; (l = r.readLine()) != null; ) {
+                    if (log) System.out.println(l);
+                    if (l.startsWith("SCREEN ") || l.startsWith("tell ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active == c) feature("line", "line", line);
+                        });
+                        continue;
+                    }
+                    if (l.startsWith("window: ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active == c) session.window(line);
+                        });
+                    }
+                    if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active != c) return;
+                            if (line.startsWith("GPU: ")) gpu = line;
+                            else if (line.startsWith("STAT ")) {
+                                stat = line;
+                                session.stat(line);
+                            } else {
+                                resting = line.endsWith(" rest");
+                                rate = line.replace(" rest", "");
+                                session.rate(line);
+                                feature("line", "line", line);
+                                hud();
+                            }
+                        });
+                    } else if (!log) System.out.println(last = l);
+                    else if (l.length() > 1 && l.charAt(1) != ' ') last = l;
+                }
+            } catch (Exception ignored) {  // closed by kill()
+            }
+            int exit;
+            for (;;) {
+                try {
+                    exit = c.waitFor();
+                    break;
+                } catch (InterruptedException ignored) {  // only a confirmed exit frees the slot
+                }
+            }
+            final int code = exit;
+            final String why = last + " (종료 코드 " + exit + ")";
+            main.post(() -> ended(c, code, why));
+        }).start();
+    }
+
+    /** The words of a system service, or "" after ten seconds or without the right to ask. */
+    static String ask(String... command) {
+        try {
+            final java.lang.Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            p.getOutputStream().close();
+            final Thread limit = new Thread(() -> {
+                SystemClock.sleep(10000);
+                p.destroy();
+            });
+            limit.setDaemon(true);
+            limit.start();
+            final java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            final byte[] part = new byte[16384];
+            for (int n; (n = p.getInputStream().read(part)) > 0; ) b.write(part, 0, n);
+            return b.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** For the diagnostics only: nothing here may stop or delay the interpolation. */
+    void began() {
+        final Session s = session = new Session(SystemClock.elapsedRealtime());
+        try {
+            final Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            final Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), 0);
+            final Class<?> t = i.getClass();
+            final int turn = t.getField("rotation").getInt(i), w = t.getField("logicalWidth").getInt(i), h = t.getField("logicalHeight").getInt(i);
+            final android.view.Display.Mode m = (android.view.Display.Mode) t.getMethod("getMode").invoke(i);
+            int mounted = 0;
+            try {
+                mounted = t.getField("installOrientation").getInt(i);
+            } catch (NoSuchFieldException ignored) {  // Android 12
+            }
+            s.screen = Session.screen(w, h, m.getPhysicalWidth(), m.getPhysicalHeight(), turn, mounted, m.getRefreshRate());
+        } catch (Throwable e) {
+            s.screen = "모름 (" + cause(e) + ")";
+        }
+        asks.execute(() -> {
+            countsBefore = ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-dump", "-maxlayers", "0");
+            if (Session.counts(countsBefore, "").isEmpty()) {
+                countsBefore = "";
+                ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-clear", "-enable");
+            }
+        });
+        main.postDelayed(() -> {
+            if (session == s && s.end == 0) asks.execute(() -> s.layers = Session.layers(ask("/system/bin/dumpsys", "SurfaceFlinger", "--hwclayers")));
+        }, Session.LOOK * 1000);
+    }
+
+    void finished(String why) {
+        final Session s = session;
+        if (s == null || s.end != 0) return;
+        s.end = SystemClock.elapsedRealtime();
+        s.why = why;
+        asks.execute(() -> {
+            s.counts = Session.counts(ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-dump", "-maxlayers", "0"), countsBefore);
+            if (countsBefore.isEmpty()) ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable", "-clear");  // as we found it: numbers left behind would look like somebody else's to the next session
+        });
+    }
+
+    void ended(java.lang.Process c, int exit, String why) {
+        finished(slot.active == c ? why : "");  // asked to stop: no reason to give
+        if (slot.stopped(c)) {
+            if (moving) moved();
+            else {
+                update();  // re-read current settings and dimensions after the old process exits
+                hud();
+            }
+            return;
+        }
+        if (slot.active != c) return;
+        slot.active = null;
+        stopped();
+        if (feature("ended", "exit", exit, "why", why).getBoolean("again")) {  // the engine wants it so: no crash
+            update();
+            hud();
+            return;
+        }
+        final long now = SystemClock.elapsedRealtime();
+        crashes.add(now);
+        while (crashes.peek() < now - 60000) crashes.poll();
+        gaveUp = crashes.size() >= 3;
+        if (gaveUp && pack != null) {
+            packWhy = why;
+            packFailed = pack.id;
+            use(null);  // counts from the start again, with the engine that is known to work
+            message = "시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: " + why;
+            System.out.println(message);
+            return;
+        }
+        final boolean lacking = why.startsWith("missing feature") || why.startsWith("missing device extension");  // engine.hpp: no try will change that
+        message = (gaveUp ? lacking ? "이 기기의 GPU에 보간에 필요한 기능이 없어 쓸 수 없습니다: " : "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
+        System.out.println(message);
+    }
+
+    private void stopped() {
+        rate = "";
+        feature("stopped");
+    }
+
+    void kill() {
+        final java.lang.Process c = slot.stop();
+        if (c == null) return;
+        // Closing its input asks it to put the screen back and leave when the window manager is done switching
+        // (Live.finish). A signal would end it at once, in the middle of the switch to the next app, and on an Odin3
+        // that has left the home wallpaper detached (#30). The close gets its own thread: the tell thread may hold
+        // the stream while a write is stuck, and the main thread must not wait for it.
+        final Thread close = new Thread(() -> {
+            try {
+                c.getOutputStream().close();
+            } catch (java.io.IOException ignored) {  // already gone
+            }
+        }, "fg-stop");
+        close.setDaemon(true);
+        close.start();
+        main.postDelayed(() -> {
+            if (c.isAlive()) c.destroy();
+        }, 4000);
+        main.postDelayed(() -> {
+            if (c.isAlive()) c.destroyForcibly();
+        }, 6000);
+        stopped();
+    }
+
+    static String front() {
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            // of the main screen, not the focused one: a device with two screens moves the focus with every touch
+            List<?> all = (List<?>) Class.forName("android.app.IActivityTaskManager").getMethod("getAllRootTaskInfosOnDisplay", int.class).invoke(atm, 0);
+            for (Object t : all) {  // from the top
+                ComponentName n = (ComponentName) t.getClass().getField("topActivity").get(t);
+                if (n != null && t.getClass().getField("visible").getBoolean(t)) return n.getPackageName();
+            }
+            return "";
+        } catch (Throwable e) {
+            System.out.println("front: " + cause(e));
+            return "";
+        }
+    }
+
+    // The app was updated or removed. A new version brings its own broker.
+    void moved() {
+        feature("close");
+        try {
+            // While the system swaps the old version for the new one, it may know neither for a moment. Taking that for a
+            // removal would delete our files and end the connection, so ask for a while before believing it.
+            String l = null;
+            for (int i = 0; i < 20; ++i) {
+                java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
+                l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
+                if (l != null && l.startsWith("package:") && new File(l.substring(8)).exists()) break;
+                l = null;
+                SystemClock.sleep(500);
+            }
+            if (l != null) {
+                final String n = l.substring(8);
+                System.out.println("updated, restarting");
+                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + Starter.quoted(n)
+                        + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
+            } else {
+                feature("removed");
+                empty(new File(DIR, "trial"));
+                File[] all = new File(DIR).listFiles();
+                if (all != null) for (File f : all) f.delete();
+                new File(DIR).delete();
+                new File(DIR + ".log").delete();
+            }
+        } catch (Exception e) {
+            System.out.println("moved: " + e);
+        }
+        System.exit(0);
+    }
+
+    static Throwable cause(Throwable e) {
+        return e.getCause() != null ? e.getCause() : e;
+    }
+}
