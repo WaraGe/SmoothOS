@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -107,6 +107,17 @@ public class MainActivity extends Activity {
     private Button smoothFpsStart, smoothFpsRead, smoothFpsStop, smoothRebootApply, smoothRebootClose;
     private LinearLayout smoothRebootBanner;
     private Switch smoothRebootNotice;
+    // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
+    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty;
+    private Button smoothDocCopy, smoothAppSearchClear, smoothPresetClear;
+    private TextView smoothAppSearchNone;
+    private EditText smoothAppSearch;
+    private RadioGroup smoothDocFilter;
+    private final LinearLayout[] docRow = new LinearLayout[Vrr.DOC_ROWS];
+    private final TextView[] docTitle = new TextView[Vrr.DOC_ROWS];
+    private final TextView[] docDetail = new TextView[Vrr.DOC_ROWS];
+    private int docFilterSel = 0;
+    private String appQuery = "";
     private boolean acting, rereading, copyDiagAfterReread;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
@@ -412,11 +423,43 @@ public class MainActivity extends Activity {
 
     private void smooth(LinearLayout in) {
         smoothFilling = true;
+        appQuery = "";
         ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
         appListShown = null;  // the views are built again: the check boxes must be too
         appChecks.clear();
         appLabels.clear();
         Ui.heading(this, in, Lang.s("s_title"));
+        // v0.0.6: 120Hz Doctor - honest traffic-light checklist (confirmed / needs action / unconfirmed) at the top.
+        final LinearLayout doc = Ui.panel(this, in);
+        final TextView docHead = Ui.bold(this, Lang.s("s_doc_title"), 17, Ui.TEXT);
+        docHead.setAccessibilityHeading(true);
+        doc.addView(docHead);
+        smoothDocFirst = Ui.text(this, "", 15, Ui.TEXT);
+        doc.addView(smoothDocFirst);
+        Ui.gap(smoothDocFirst, 8);
+        smoothDocCounts = Ui.note(this, doc, "", 2);
+        smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 14f, Lang.s("s_doc_all"), Lang.s("s_doc_action"));
+        smoothDocFilter.setOnCheckedChangeListener((g, id) -> {
+            if (id < DOC_FILTER || id > DOC_FILTER + 1) return;
+            docFilterSel = id - DOC_FILTER;
+            renderDoctor();
+        });
+        smoothDocFilter.check(DOC_FILTER + docFilterSel);
+        smoothDocCopy = Ui.button(this, doc, Lang.s("s_doc_copy"), false);
+        smoothDocCopy.setOnClickListener(v -> copy(Lang.s("s_doc_copied"), Vrr.mask(doctorReport())));
+        for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
+            final LinearLayout r = Ui.column(this);
+            doc.addView(r);
+            Ui.gap(r, 12);
+            docRow[i] = r;
+            docTitle[i] = Ui.bold(this, "", 14, Ui.TEXT);
+            r.addView(docTitle[i]);
+            docDetail[i] = Ui.text(this, "", 13, Ui.DIM);
+            r.addView(docDetail[i]);
+            Ui.gap(docDetail[i], 2);
+        }
+        smoothDocEmpty = Ui.note(this, doc, Lang.s("s_doc_empty"), 8);
+        smoothDocEmpty.setVisibility(View.GONE);
         // v0.0.4: one-tap re-apply of the saved per-app refresh-rate presets (ColorOS clears them on reboot).
         smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), true);
         smoothPresetReapply.setOnClickListener(v -> reapplyPresets());
@@ -567,7 +610,24 @@ public class MainActivity extends Activity {
         Ui.note(this, f2b, Lang.s("s_app_how"), 4);
         final TextView appListTitle = Ui.bold(this, Lang.s("s_app_list"), 14, Ui.TEXT);
         f2b.addView(appListTitle); Ui.gap(appListTitle, 8);
-        smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 4);
+        // v0.0.6: quick search over the app list (package or app name; Unicode/full-width spaces folded)
+        smoothAppSearch = Ui.editText(this, Lang.s("s_app_search"), 15, false);
+        smoothAppSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        smoothAppSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                appQuery = s == null ? "" : s.toString();
+                applyAppFilter();
+            }
+        });
+        f2b.addView(smoothAppSearch); Ui.gap(smoothAppSearch, 4);
+        smoothAppSearchNone = Ui.note(this, f2b, Lang.s("s_app_search_none"), 0);
+        smoothAppSearchNone.setVisibility(View.GONE);
+        smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
+        smoothAppSearchClear.setOnClickListener(v -> smoothAppSearch.setText(""));
+        smoothAppSearchClear.setVisibility(View.GONE);
+        smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 8);
         smoothAppList = Ui.column(this);
         f2b.addView(smoothAppList); Ui.gap(smoothAppList, 4);
         final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
@@ -612,6 +672,10 @@ public class MainActivity extends Activity {
         Ui.sep(smoothAppClear, 8);
         smoothAppClear.setOnClickListener(v -> runAppRates(true));
         smoothAppResult = Ui.note(this, f2b, "", 8);
+        // v0.0.6: clears only the saved per-app presets (global vote, settings, theme stay); asks first with the count.
+        smoothPresetClear = Ui.button(this, f2b, Lang.f("s_preset_clear", 0), false);
+        Ui.gap(smoothPresetClear, 18);
+        smoothPresetClear.setOnClickListener(v -> confirmClearPresets());
 
         // 2c) Real displayed FPS measurement (v0.0.5): timestats on -> read & clear -> off, compared with the vote
         //     and cmd display get-active-mode so "vote sent" / "mode active" / "fps really shown" sit side by side.
@@ -807,10 +871,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Rebuilds the target-app check boxes when the chosen games changed, and keeps their text current. */
+    /**
+     * Rebuilds the app check boxes when the games or saved presets changed, and keeps their text current.
+     * v0.0.6: the list is the chosen games plus any package with a saved preset (so typed presets can be managed too),
+     * and each row is filtered by the search box.
+     */
     private void fillAppList(Set<String> chosen) {
         if (smoothAppList == null) return;
+        final Map<String, Integer> rates = ColorOs.appRates(this);
         final Set<String> now = new TreeSet<>(chosen);
+        now.addAll(rates.keySet());
         if (!now.equals(appListShown)) {
             appListShown = now;
             appChecks.clear();
@@ -828,7 +898,6 @@ public class MainActivity extends Activity {
                 smoothAppList.addView(c);
             }
         }
-        final Map<String, Integer> rates = ColorOs.appRates(this);
         for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) {
             final String pkg = e.getKey();
             final Integer id = rates.get(pkg);
@@ -838,6 +907,172 @@ public class MainActivity extends Activity {
             if (!want.toString().contentEquals(e.getValue().getText())) e.getValue().setText(want);
         }
         Ui.show(smoothAppNone, appChecks.isEmpty());
+        applyAppFilter();
+    }
+
+    /** Shows only the app rows that match the search text; a query with no hits offers [검색 초기화]. */
+    private void applyAppFilter() {
+        if (smoothAppList == null) return;
+        final String q = appQuery == null ? "" : appQuery;
+        int visible = 0;
+        for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) {
+            final String pkg = e.getKey();
+            final boolean on = Vrr.appMatches(q, pkg, appLabels.get(pkg));
+            Ui.show(e.getValue(), on);
+            if (on) ++visible;
+        }
+        final boolean hasQuery = !Vrr.foldSpaces(q).isEmpty();
+        final boolean none = hasQuery && visible == 0;
+        if (smoothAppSearchNone != null) Ui.show(smoothAppSearchNone, none);
+        if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, none);
+    }
+
+    /** v0.0.6: clears only the saved per-app presets, after an opaque confirmation with the count. */
+    private void confirmClearPresets() {
+        final int n = ColorOs.appRates(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_preset_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_preset_clear_q"), Lang.f("s_preset_clear_msg", n), Lang.s("s_preset_clear_btn"), () -> {
+            final int removed = ColorOs.clearPresets(getApplicationContext());
+            smoothMessage = Lang.f("s_preset_clear_ok", removed);
+            Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
+    private static String docFirstText(Vrr.Doctor d) {
+        if (d == null) return Lang.s("s_doc_f_unknown");
+        final String f = d.first;
+        if (Vrr.FIRST_CONNECT.equals(f)) return Lang.s("s_doc_f_connect");
+        if (Vrr.FIRST_TOUCHIDLE.equals(f)) return Lang.s("s_doc_f_touchidle");
+        if (Vrr.FIRST_KEYS.equals(f)) return Lang.s("s_doc_f_keys");
+        if (Vrr.FIRST_MOUNT.equals(f)) return Lang.s("s_doc_f_mount");
+        if (Vrr.FIRST_VOTE.equals(f)) return Lang.s("s_doc_f_vote");
+        if (Vrr.FIRST_SETTINGS.equals(f)) return Lang.s("s_doc_f_settings");
+        if (Vrr.FIRST_ACTIVE.equals(f)) return Lang.s("s_doc_f_active");
+        if (Vrr.FIRST_FPS.equals(f)) return Lang.s("s_doc_f_fps");
+        if (Vrr.FIRST_MEASURE.equals(f)) return Lang.s("s_doc_f_measure");
+        if (Vrr.FIRST_OK.equals(f)) return Lang.s("s_doc_f_ok");
+        return Lang.s("s_doc_f_unknown");
+    }
+
+    private static String docStateText(int state) {
+        return Lang.s(state == Vrr.DOC_OK ? "s_doc_state_ok" : state == Vrr.DOC_WARN ? "s_doc_state_warn" : "s_doc_state_unknown");
+    }
+
+    private static String docUnset(String v) {
+        return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
+    }
+
+    /** "touch_idle=false hw_enable=false ..." from the Doctor's four values. */
+    private static String docKeysSummary(Vrr.Doctor d) {
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Vrr.PATCH_KEYS.length; ++i) {
+            if (b.length() > 0) b.append(' ');
+            b.append(Vrr.PATCH_KEYS[i]).append('=').append(d.patchValues[i]);
+        }
+        return b.toString();
+    }
+
+    /** The evidence text under one Doctor row, built from what was really read. */
+    private static String docDetailText(int row, Vrr.Doctor d) {
+        switch (row) {
+            case Vrr.DOC_HELPER:
+                if (d.helperAlive && d.rooted) return Lang.s("s_doc_r1_both");
+                if (d.helperAlive) return Lang.s("s_doc_r1_helper");
+                if (d.rooted) return Lang.s("s_doc_r1_root");
+                if (d.state[Vrr.DOC_HELPER] == Vrr.DOC_UNKNOWN) return Lang.s("s_doc_r1_unknown");
+                return Lang.s("s_doc_r1_none");
+            case Vrr.DOC_TOUCH: {
+                if (d.beanEnable == null) return Lang.s("s_doc_r2_unknown");
+                String s = d.beanEnable
+                        ? (d.timeout > 0 && d.lowestRate > 0 ? Lang.f("s_doc_r2_on", d.timeout, d.lowestRate) : Lang.s("s_doc_r2_on_nv"))
+                        : Lang.s("s_doc_r2_off");
+                if (Boolean.TRUE.equals(d.adfr)) s += " · " + Lang.s("s_doc_r2_adfr");
+                return s;
+            }
+            case Vrr.DOC_CONFIG:
+                if (d.state[Vrr.DOC_CONFIG] == Vrr.DOC_UNKNOWN) return Lang.s("s_doc_r3_unknown");
+                if (!d.keysMissing.isEmpty()) return Lang.f("s_doc_r3_missing", String.join(", ", d.keysMissing));
+                if (!d.keysNonBool.isEmpty()) return Lang.f("s_doc_r3_nonbool", String.join(", ", d.keysNonBool));
+                if (!d.mounted) return Lang.f("s_doc_r3_unmounted", docKeysSummary(d));
+                if (!d.keysAllFalse) return Lang.f("s_doc_r3_true", docKeysSummary(d));
+                return Lang.s("s_doc_r3_ok");
+            case Vrr.DOC_ACTIVE: {
+                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown");
+                final String act = String.format(Locale.ROOT, "%.2f Hz", d.activeHz);
+                final String max = String.format(Locale.ROOT, "%.0f Hz", d.maxHz);
+                if (d.state[Vrr.DOC_ACTIVE] == Vrr.DOC_WARN) return Lang.f("s_doc_r4_low", act, max);
+                if (d.state[Vrr.DOC_ACTIVE] == Vrr.DOC_UNKNOWN) return Lang.f("s_doc_r4_nomax", act);
+                return Lang.f("s_doc_r4_ok", act, max);
+            }
+            case Vrr.DOC_SETTINGS: {
+                if (d.state[Vrr.DOC_SETTINGS] == Vrr.DOC_UNKNOWN) return Lang.s("s_doc_r5_unknown");
+                final String vals = Lang.f("s_doc_r5_values", docUnset(d.pad), docUnset(d.peak), docUnset(d.min));
+                if (d.settingsNotes.isEmpty()) return vals;
+                final StringBuilder b = new StringBuilder(vals).append(" — ");
+                int n = 0;
+                for (String note : d.settingsNotes) {
+                    if (n++ > 0) b.append(" · ");
+                    b.append(Lang.s("s_doc_r5_" + note));
+                }
+                return b.toString();
+            }
+            case Vrr.DOC_VOTE:
+                if (d.state[Vrr.DOC_VOTE] == Vrr.DOC_WARN) return Lang.f("s_doc_r6_conflict", d.presets);
+                if (d.voteOn) return Lang.s("s_doc_r6_ok_nopreset");
+                return Lang.f("s_doc_r6_ok_off", d.presets);
+            default: {
+                if (!d.timestatsParsed) {
+                    final String note = ColorOs.timestatsNote == null || ColorOs.timestatsNote.isEmpty() ? Lang.s("s_fps_off") : ColorOs.timestatsNote;
+                    return Lang.f("s_doc_r7_unknown", note);
+                }
+                final String shown = String.format(Locale.ROOT, "%.2f fps", d.fps);
+                return shown + " · " + ColorOs.verdictText(d.fpsVerdict, d.activeParsed ? d.activeHz : -1f, d.maxHz);
+            }
+        }
+    }
+
+    /** Draws the Doctor card from ColorOs.doctor (main thread). */
+    private void renderDoctor() {
+        if (smoothDocFirst == null) return;
+        final Vrr.Doctor d = ColorOs.doctor;
+        if (d == null) return;
+        Ui.say(smoothDocFirst, Lang.f("s_doc_first", docFirstText(d)));
+        int ok = 0, warn = 0, unk = 0;
+        for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
+            if (d.state[i] == Vrr.DOC_OK) ++ok;
+            else if (d.state[i] == Vrr.DOC_WARN) ++warn;
+            else ++unk;
+        }
+        Ui.say(smoothDocCounts, Lang.f("s_doc_counts", ok, warn, unk));
+        int visible = 0;
+        for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
+            final boolean show = docFilterSel == 0 || d.state[i] == Vrr.DOC_WARN;
+            Ui.show(docRow[i], show);
+            if (!show) continue;
+            ++visible;
+            final String mark = d.state[i] == Vrr.DOC_OK ? "\u2713" : d.state[i] == Vrr.DOC_WARN ? "!" : "?";
+            Ui.say(docTitle[i], mark + "  " + Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]));
+            Ui.say(docDetail[i], docDetailText(i, d));
+        }
+        Ui.show(smoothDocEmpty, docFilterSel == 1 && visible == 0);
+    }
+
+    /** The text [점검 결과 복사] puts on the clipboard (masked by the caller). */
+    private String doctorReport() {
+        final Vrr.Doctor d = ColorOs.doctor;
+        final StringBuilder b = new StringBuilder();
+        b.append("SmoothOS 120Hz Doctor v").append(Update.VERSION).append('\n');
+        if (d == null) return b.toString();
+        b.append(Lang.f("s_doc_first", docFirstText(d))).append('\n');
+        for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
+            b.append('[').append(docStateText(d.state[i])).append("] ").append(Lang.s("s_doc_r" + (i + 1)))
+                    .append(" — ").append(docDetailText(i, d)).append('\n');
+        }
+        return b.toString();
     }
 
     /** The one-tap re-apply at the top of the 120Hz page. Asks first when the global 120 Hz vote is on. */
@@ -872,7 +1107,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 acting = false;
                 smoothMessage = got.message;
-                if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", got.message).apply();
+                if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", Vrr.clip(got.message, 1000)).apply();
                 Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
                 refresh();
             });
@@ -952,6 +1187,8 @@ public class MainActivity extends Activity {
     private void refreshSmooth() {
         if (smoothBadge == null) return;
         ColorOs.readDisplay(this);
+        ColorOs.refreshDoctor(this);
+        final int presets = ColorOs.appRates(this).size();
         final boolean rooted = ColorOs.rootChecked && ColorOs.rootOk;
         Ui.say(smoothBadge, Lang.s(rooted ? "s_badge_root" : "s_badge_noroot"));
         Ui.say(smoothSu, Lang.s("s_status_su") + ": " + (ColorOs.rootChecked ? (ColorOs.rootOk ? Lang.s("s_on") : Lang.s("s_off")) : Lang.s("s_unknown")));
@@ -975,7 +1212,6 @@ public class MainActivity extends Activity {
         }
         if (smoothAppVoteWarn != null) Ui.show(smoothAppVoteWarn, ColorOs.voteOn(this));
         if (smoothPresetReapply != null) {
-            final int presets = ColorOs.appRates(this).size();
             final boolean canReapply = presets > 0 && !ColorOs.busy;
             Ui.say(smoothPresetReapply, Lang.f("s_preset_reapply", presets));
             smoothPresetReapply.setEnabled(canReapply);
@@ -984,6 +1220,12 @@ public class MainActivity extends Activity {
                     : ColorOs.voteOn(this) ? Lang.s("s_app_vote_blocks") : Lang.f("s_preset_saved", presets));
             smoothPresetNote.setTextColor(ColorOs.voteOn(this) && presets > 0 ? Ui.WARN : Ui.DIM);
             Shortcuts.sync(this, presets);
+        }
+        if (smoothPresetClear != null) {
+            final boolean canClear = presets > 0 && !ColorOs.busy;
+            Ui.say(smoothPresetClear, Lang.f("s_preset_clear", presets));
+            smoothPresetClear.setEnabled(canClear);
+            smoothPresetClear.setAlpha(canClear ? 1f : .45f);
         }
         if (smoothRebootBanner != null) {
             final boolean showBanner = ColorOs.rebootBanner && ColorOs.rebootPresetCount > 0;
@@ -1036,6 +1278,7 @@ public class MainActivity extends Activity {
             Ui.say(smoothFpsResult, "");
         }
         fillAppList(Link.games());
+        renderDoctor();
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
 
         smoothFilling = true;
@@ -1546,7 +1789,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, Lang.s("s_preset_none"), Toast.LENGTH_LONG).show();
                 return;
             }
-            Ui.dialog(this, Lang.s("s_sc_reapply_q"), Lang.f("s_reboot_banner", n), Lang.s("s_ok"),
+            Ui.dialog(this, Lang.s("s_sc_reapply_q"), Lang.f("s_sc_reapply_msg", n), Lang.s("s_ok"),
                     () -> act(() -> ColorOs.reapplyPresets(getApplicationContext())), Lang.s("s_cancel"));
             return;
         }

@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.5가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
+이 문서는 SmoothOS v0.0.6이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -111,6 +111,21 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
   - `Kangmori/Hz120Switch`: 설정 키 사다리에서 60Hz는 제공하지 않습니다(ColorOS가 값 60을 다시 올리기 때문). SmoothOS의 앱별 지정 칩은 60Hz를 지원 모드가 있을 때만 표시하며 `oplusscreenmode` 트랜잭션 12의 `rateId 2`로 보냅니다.
   - `Macyear`: `oplus_vrr_config.json`의 `hw_lowest_rate`는 이 ROM 파서가 읽지 않는 키이고, `adfr_enable`은 여전히 패치하지 않습니다(v0.0.4 문서 유지).
 
+## 120Hz Doctor · 프리셋 검색·초기화 · ADFR 표시 (v0.0.6)
+
+- **120Hz Doctor 상태 점검 카드 (원탭 체크리스트):** 120Hz 페이지 맨 위의 카드가 7항목을 신호등식으로 점검합니다. 각 행은 **`확인됨` / `주의·조치 필요` / `미확인`** 중 하나이며, 실제로 읽은 근거로만 판정합니다(`Vrr.evaluateDoctor`).
+  1. **보간 도우미(Broker) / 임시 루팅(`su`) 연결** — 도우미가 연결됐거나 `su`가 확인되면 확인됨. `su`를 아직 확인하지 않았으면 미확인, 확인했는데 둘 다 없으면 주의.
+  2. **`TouchIdleBean.mEnable` 실제 값 (`dumpsys oplus_vrr_service`)** — `TouchIdle switch: true`는 능력 표시라 쓰지 않고 `TouchIdleBean`의 `mEnable`이 읽혔을 때만 판정합니다(false=확인됨, true=주의). `mEnable`이 없는 부분 출력·빈 응답은 미확인입니다. `adfr`가 true면 “하드웨어 1Hz 강하 가능(패치 대상 아님)”을 함께 표시합니다.
+  3. **`oplus_vrr_config.json` 4키 존재 · `mount --bind`** — JSON을 읽지 못했거나 비루팅/`su` 없음이면 미확인. 키 누락·true/false 아님은 주의(누락 키 나열), 4키가 정상이어도 마운트가 없거나 값이 false가 아니면 주의. 4키 모두 false + 마운트 확인 시 확인됨. 루팅이 풀리면 이전에 읽은 마운트·키 캐시를 비웁니다.
+  4. **실제 활성 디스플레이 모드 (`cmd display get-active-mode 0`)** — 파싱 실패·패널 최대 미상은 미확인, 활성 주사율이 최대의 90% 이상이면 확인됨, 그 아래(예: 60/90Hz on 120Hz)는 주의.
+  5. **시스템 설정 (`force_pad_floor_fps`/`peak_refresh_rate`/`min_refresh_rate`)** — 하나라도 읽기 실패(`?`)면 통째로 미확인. `peak_refresh_rate`가 최대의 90% 미만(예: 60), `min_refresh_rate`>60(ColorOS 17이 0으로 되돌릴 수 있음), `min>peak`, 숫자로 읽을 수 없는 값은 주의. `peak=min=1` 특수값 전략은 확인됨으로 보고 “특수값 1 전략 사용 중”을 적습니다. 값은 24자로 잘라 표시합니다.
+  6. **전역 투표(`voteOn`) vs 앱별 프리셋 충돌** — 앱이 마지막으로 보낸 전역 투표가 켜져 있고 저장된 프리셋이 있으면 주의, 아니면 확인됨.
+  7. **실제 표시 FPS (`SurfaceFlinger --timestats`)** — 측정값이 없으면 미확인. 활성 모드와 일치하거나 최대에 가까우면 확인됨, 낮음·다름은 주의(`Vrr.fpsVerdict`).
+- **먼저 할 일 · 필터 · 복사:** 카드 맨 위에 우선순위에 따른 한 줄 가이드(연결 → TouchIdle → 키/마운트 → 투표 충돌 → 설정 → 활성 모드 → FPS → 미확인/측정)를 보여 주고, **`[전체 / 조치 필요]`** 필터 칩과 **`[점검 결과 복사]`**(`Vrr.mask` 적용) 버튼을 둡니다.
+- **앱별 프리셋 목록 검색 · 전체 초기화:** 목록은 홈에서 고른 게임과 저장된 프리셋(`appRate.*`) 패키지의 합집합이며, 검색 칸이 패키지명·앱 이름을 유니코드/전각 공백 접기·대소문자 무시로 거릅니다(`Vrr.foldSpaces`, `Vrr.appMatches`). 0건이면 `[검색 초기화]` 버튼이 나타납니다. **`저장된 프리셋 전체 초기화 (N개)`** 는 불투명 확인 창에 지울 개수를 보여 주고 `appRate.*`만 지웁니다(전역 투표·자동 재투표·주사율 설정값·테마 유지). 시스템 메모리에 이미 보낸 지정은 재부팅 전까지 남습니다.
+- **자체 발굴(v0.0.6) — ADFR(`adfr`) 표시와 주의점:** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)는 ColorOS 17 LTPO에서 **ADFR 3.0 하드웨어 1Hz 정적 강하**를 Shizuku/루트로 끄는 선택 기능을 다루고, 자사 검증도 “실제 물리 `Display.Mode`로 확인”을 원칙으로 내세웁니다. [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)이 공개한 system_server 로그의 `oplus_vrr_config.json` 키 목록에는 `adfr_enable`이 있습니다. [미코 OPPO Find N6 글](https://meeco.kr/mini/42550604)은 TouchIdle이 화이트리스트 앱 외에는 터치 2.5초 후 60Hz로 고정하며 게임 어시스턴트에 추가한 앱은 화이트리스트에 들어간다는 제보를 담고 있습니다. SmoothOS는 **`adfr_enable`을 패치하지 않고**(v0.0.4 결정 유지) `dumpsys oplus_vrr_service`의 `adfr` 값을 진단 요약과 Doctor 2번 행에 표시해, TouchIdle 패치 뒤에도 정지 화면에서 하드웨어 1Hz 강하가 남을 수 있음을 정직하게 알립니다. OPD2515에서는 실기기 미검증이며 해외 보고를 그대로 옮긴 것입니다. 코드는 복사하지 않았습니다.
+- **v0.0.6 심층 감사 수정(요약):** `Vrr.shouldRevote` 시계 역행 시 영구 차단 수정, `Vrr.exportBackup` 잘못된/초과 프리셋 필터(왕복 보장), `Vrr.clip` 서로게이트 쌍 절단 방지·`Vrr.clipCodePoints`(바로가기 라벨 10/100 코드포인트), 마스킹 누락 보강(하이픈 MAC·18~20자리 ICCID류·`SERIAL_NUMBER`/`ICCID`), `ColorOs.diagnose` 바쁨 잠금·스테일 마운트/키 캐시 제거, `applySettings` `?` 원본 저장 거부, `applyPeakOne` 성공 시에만 플래그 해제, `readActiveMode`/`readDisplay` 폴백·스테일 지원 주사율 제거, `Broker` `set(null)`/null `chosen`/mode allowlist/반쪽 엔진 버퍼/`engine.cer` null/`revoke` 별도 스레드/`moved()` 스트림 누수, `Update.install` 버전·URL 재검증, `SmoothOsTileService` 첫 탭 su 백그라운드 확인, 바로가기 재적용 확인 문구.
+
 ## 다이얼로그/화면에서 확인하는 것
 
 - `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다. (실제 스위치는 `mEnable`, `TouchIdle switch`는 기기 능력 표시)
@@ -129,6 +144,7 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - v0.0.3의 빠른 설정 타일 표시·동작, 지원 주사율 감지, `dumpsys display` 필터 출력 형식, 전역 투표와 앱별 지정의 배타성, 글꼴 배율 상한·대화상자 렌더링은 OPD2515에서 확인 전입니다.
 - v0.0.4의 앱별 프리셋 원탭 재적용과 앱별 성공/거부 요약, `dumpsys SurfaceFlinger --timestats`의 `displayRefreshRate` 출력 형식·`-enable` 동작, 업데이트 리다이렉트 allowlist 동작은 OPD2515에서 확인 전입니다.
 - `oplus_vrr_config.json`의 `adfr_enable`은 패치하지 않으며, ADFR 3.0 정적 1Hz 강하는 OPD2515에서 확인하지 않았습니다.
+- v0.0.6의 120Hz Doctor 카드(7항목 분류·먼저 할 일 가이드·전체/조치 필요 필터·마스킹 복사), 목록 검색과 프리셋 전체 초기화, ADFR(`adfr`) 표시는 OPD2515에서 확인 전입니다.
 - v0.0.5의 실제 표시 FPS 측정 UI(`-enable`/`-dump -clear`/`-disable` 동작, `displayRefreshRate` 출력 형식, `fpsVerdict` 판정), 동적 바로가기 표시, 재부팅 배너(`boot_id` 비교)는 OPD2515에서 확인 전입니다.
 - 재부팅 배너는 앱을 열 때만 동작하며 기본 OFF입니다. 부팅 직후 알림은 새 권한을 추가하지 않기 위해 넣지 않았습니다.
 
@@ -142,3 +158,4 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고, SurfaceFlinger 기반 주사율 감시, ColorOS 16+ `peak_refresh_rate=1` 전략, ADFR 3.0 하드웨어 1Hz 강하 문서
 - [FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) — ColorOS 17 `oplusscreenmode` 무토큰 지속 투표·앱별 지정(同首页/自动/60/90/120/144Hz)·"방지 정지 강하" 설명 참고(코드 미사용)
 - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (0.25 업데이트 확인 5초 재시도·실패 이유 기록 · 0.23.5 ColorOS 120Hz 요청 실험 기능이 0.24에서 내려간 경위)
+- [미코 OPPO Find N6 글 (2026-11)](https://meeco.kr/mini/42550604) — TouchIdle이 화이트리스트 외 앱을 터치 2.5초 후 60Hz로 고정, 게임 어시스턴트 추가 앱은 화이트리스트라는 커뮤니티 제보 (v0.0.6)

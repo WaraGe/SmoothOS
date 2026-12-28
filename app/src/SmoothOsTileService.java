@@ -33,10 +33,38 @@ public class SmoothOsTileService extends TileService {
         if (working) return;
         final Context ctx = getApplicationContext();
         ensureInit(ctx);
-        if (!available(ctx)) {
+        if (Link.alive() || (ColorOs.rootChecked && ColorOs.rootOk)) {
+            vote(ctx);
+            return;
+        }
+        if (ColorOs.rootChecked) {  // checked and no su: the app says how to connect
             openApp();
             return;
         }
+        // v0.0.6 audit: the root state had not been looked at in this process yet (the tile used to say "helper
+        // needed" even with su granted). Check it off the main thread, then vote or open the app.
+        working = true;
+        show();
+        new Thread(() -> {
+            ColorOs.Result r = null;
+            boolean can;
+            try {
+                can = ColorOs.checkRoot(true);
+            } catch (RuntimeException e) {
+                can = false;
+            }
+            if (can) {
+                try {
+                    r = ColorOs.vote(ctx, !ColorOs.voteOn(ctx));
+                } catch (RuntimeException ignored) {
+                }
+            }
+            finish(r, !can);
+        }, "smoothos-tile-vote").start();
+    }
+
+    /** Sends the global 120 Hz vote and shows the honest result on the tile. */
+    private void vote(Context ctx) {
         final boolean want = !ColorOs.voteOn(ctx);
         working = true;
         show();
@@ -47,18 +75,22 @@ public class SmoothOsTileService extends TileService {
             } catch (RuntimeException ignored) {
                 // keep the panel alive; show() below puts the honest last state back
             } finally {
-                working = false;
-                final boolean failed = r == null || !r.ok;
-                try {
-                    getMainExecutor().execute(() -> {
-                        show();
-                        if (failed) openApp();  // missing helper/permission: open the app with the reason
-                    });
-                } catch (RuntimeException ignored) {
-                    // service already gone
-                }
+                finish(r, r == null || !r.ok);
             }
         }, "smoothos-tile-vote").start();
+    }
+
+    /** Back on the main thread: redraw the tile and open the app when the vote could not be sent. */
+    private void finish(ColorOs.Result r, boolean failed) {
+        working = false;
+        try {
+            getMainExecutor().execute(() -> {
+                show();
+                if (failed) openApp();  // missing helper/permission: open the app with the reason
+            });
+        } catch (RuntimeException ignored) {
+            // service already gone
+        }
     }
 
     /** Normally LinkProvider has initialised Link before any service; stay safe if it has not. */

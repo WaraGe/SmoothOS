@@ -1,5 +1,71 @@
 # 변경 내역
 
+## 0.0.6 (2026-12-28)
+
+`v0.0.5` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 6). **120Hz Doctor 원탭 상태 점검 카드**, **앱별 프리셋 목록 검색·전체 초기화**, **ADFR 상태 표시(자체 발굴)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**
+
+### 새 기능
+
+- **120Hz Doctor 상태 점검 카드 (v0.0.6):**
+  - 120Hz 페이지 맨 위에 7항목 신호등식 점검 카드를 추가했습니다. 각 행은 **`확인됨` / `주의·조치 필요` / `미확인`**으로, 실제로 읽은 근거에 따라서만 분류합니다(`Vrr.evaluateDoctor`).
+    1. 보간 도우미(Broker) / 임시 루팅(`su`) 연결
+    2. `TouchIdleBean.mEnable` 실제 값(`dumpsys oplus_vrr_service`) — `TouchIdle switch: true`(능력 표시)가 아니라 `TouchIdleBean`의 `mEnable`이 읽혔을 때만 판정
+    3. `oplus_vrr_config.json` 4키 존재 및 `mount --bind` 상태
+    4. 실제 활성 디스플레이 모드(`cmd display get-active-mode 0`)
+    5. 시스템 설정(`force_pad_floor_fps` / `peak_refresh_rate` / `min_refresh_rate`)
+    6. 전역 투표(`voteOn`) vs 앱별 프리셋 충돌 여부
+    7. `SurfaceFlinger --timestats` 실제 표시 FPS(활성 시, 아니면 `미확인`)
+  - **가짜 초록불 금지:** 부분 읽기(예: `TouchIdleBean`에 `mEnable` 없음, `dumpsys` 빈 응답), 설정 읽기 실패 `?`, 비루팅/`su` 없음, 패널 최대 주사율 미상은 절대 `확인됨`이 아니라 `미확인`입니다. `peak=min=1` 특수값 전략은 확인됨으로 보되 “특수값 1 전략 사용 중”을 적습니다. 설정값은 24자로 잘라 표시합니다.
+  - 카드 맨 위 **`먼저 할 일`** 한 줄 가이드(우선순위: 연결 → TouchIdle → 키/마운트 → 투표 충돌 → 설정 → 활성 모드 → FPS → 미확인/측정), **`[전체 / 조치 필요]`** 필터 칩, **`[점검 결과 복사]`**(`Vrr.mask` 적용) 버튼.
+  - `ColorOs.refreshDoctor`가 캐시된 읽기와 로컬 설정만으로 판정을 다시 계산하고(프로세스 없음), `diagnose()` 끝에서도 갱신합니다. 진단 요약에 `adfr=/hw=/sw=`와 `120Hz Doctor: 주의 N · 미확인 N` 줄을 추가했습니다.
+- **앱별 프리셋 목록 검색·관리 (v0.0.6):**
+  - 앱별 주사율 접기의 목록이 홈에서 고른 게임 + 저장된 프리셋(`appRate.*`) 패키지의 합집합이 되어, 직접 입력해 저장한 프리셋도 목록에서 볼 수 있습니다.
+  - **검색 칸**이 패키지명·앱 이름으로 거릅니다(유니코드/전각 공백 U+3000·NBSP 등을 ASCII 공백으로 접기, 대소문자 무시: `Vrr.foldSpaces`, `Vrr.appMatches`). 0건이면 “검색 결과가 없습니다”와 **`[검색 초기화]`** 버튼이 나타납니다.
+  - **`저장된 프리셋 전체 초기화 (N개)`** 버튼: 불투명 확인 창(`Ui.dialog`)에 지울 개수를 보여 주고, `appRate.*`만 지웁니다(전역 120Hz 투표·자동 재투표·주사율 설정값·테마·언어 유지). 시스템 메모리에 이미 보낸 지정은 재부팅 전까지 남는다고 확인 창에 적었습니다(`ColorOs.clearPresets`).
+- **자체 발굴 (`web_search` 1회, 원리만 참고, 코드 미복사) — ADFR 상태 표시:**
+  - `TingYuNya/SmoothNya`: ColorOS 17 LTPO에서 **ADFR 3.0 하드웨어 1Hz 정적 강하**를 Shizuku/루트로 끄는 선택 기능과 “실제 물리 `Display.Mode`로 검증” 원칙.
+  - `Macyear/oplus_vrr_120hz-lock`: system_server 로그의 `oplus_vrr_config.json` 키 목록에 `adfr_enable` 존재.
+  - 미코 OPPO Find N6 글(2026-11): TouchIdle이 화이트리스트 앱 외에는 터치 2.5초 후 60Hz로 고정하며 게임 어시스턴트에 추가한 앱은 화이트리스트에 든다는 제보.
+  - 반영: `adfr_enable`은 패치하지 않고(v0.0.4 결정 유지), `dumpsys oplus_vrr_service`의 `adfr` 값을 진단 요약과 Doctor 2번 행에 표시(`adfr: true`면 “하드웨어 1Hz 강하 가능·패치 대상 아님”). 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·릴리스 노트에 기록.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - **시계 역행 버그:** `shouldRevote`가 `nowMs - lastVoteAt < cooldown`만 보고, 기기 시계가 뒤로 간 뒤(NTP·수동 변경) `lastVoteAt`이 미래가 되면 재투표를 영구히 막던 결함 → `nowMs >= lastVoteAt`일 때만 쿨다운, 미래의 `windowStart`는 새 창으로 처리. 회귀 테스트 추가.
+  - **백업 왕복 결함:** `exportBackup`이 `Config`에 든 잘못된 프리셋(패키지 형식·해제 rateId 0·허용 외 rateId)과 128개 초과를 그대로 써서 자체 `parseBackup`이 거부하던 문제 → `validPreset`·`APP_PRESET_MAX`로 걸러 항상 왕복되게 수정.
+  - **서로게이트 절단:** `clip`이 이모지 등 서로게이트 쌍 중간에서 자를 때 외톨이 서로게이트를 남기던 문제 → 쌍 경계에서 한 글자 물러나게 수정하고, 코드포인트 기준 `clipCodePoints`를 추가(런처 바로가기 라벨 10/100 코드포인트).
+  - **마스킹 누락:** 하이픈 MAC(`AA-BB-…`), 18~20자리 ICCID류 숫자(기존 15~17자리만), `SERIAL_NUMBER`·`SERIAL_NO`·`ICCID` 키를 보강. 21자리 이상은 경계로 보존.
+  - **새 Doctor 기본값:** `Doctor.state`가 int 기본값 0(=DOC_OK)으로 남아 평가 전엔 전부 “확인됨”이던 문제 → 생성자에서 전부 `DOC_UNKNOWN`으로 초기화.
+  - 신규 순수 함수: `evaluateDoctor`, `foldSpaces`, `appMatches`, `clipCodePoints`.
+- **ColorOs.java**
+  - `diagnose()`가 바쁨 잠금(`acquire`) 밖에서 돌아 apply/vote와 경합하던 문제 → 제한 대기 후 잠금 안에서 실행.
+  - 루팅이 풀린 뒤에도 이전 root 세션의 `mounted`·`mountLine`·`keys`·`visibleJson`이 남아 “적용됨/키 false”로 보이던 스테일 캐시 → 비루팅/읽기 실패 시 초기화.
+  - `applySettings`가 설정 읽기 실패 `"?"`를 원래값으로 저장해 이후 복원이 영구히 실패하던 문제 → `?`면 적용 거부. 복원 성공 시 `vrr_` 저장값 정리.
+  - `applyPeakOne` 끄기: 복원/초기화가 실패해도 스위치(`peakOne`)만 꺼지던 문제 → 성공 시에만 해제.
+  - `readActiveMode`: 도우미 응답이 왔지만 파싱 불가일 때 direct→su 폴백을 건너뛰던 문제 → 파싱 실패 시에도 다른 경로 재시도. `readDisplay`: display/modes null 시 오래된 지원 주사율·최대 주사율이 남던 문제 → 비움.
+  - `readTimestats`의 오류 문구와 `act()`의 `vrrLastProblem`을 정리·클립(긴 오류가 UI/복사로 흘러가지 않게).
+  - 신규: `refreshDoctor`, `clearPresets`, `doctor` 캐시.
+- **Broker.java**
+  - `SET` 번들 null·`chosen` null NPE 방어, `mode`를 OFF/ON/GAMES allowlist로 제한.
+  - `engine()`: 순서 오류 시 반쪽 `incoming` 버퍼 잔존 제거, `assets/engine.cer` 항목 null 방어.
+  - `revoke`가 메인 스레드에서 `pm`/`appops`를 최대 20초 기다리던 것을 전용 스레드로 분리.
+  - `moved()` 재시도 루프가 `pm path` 프로세스 스트림을 닫지 않던 누수 수정.
+- **Update.java**
+  - `install()`이 저장된 버전(`latestVersion`)을 파일 이름에 쓰기 전에 `News.tagVersion`으로 재검증(경로 문자 차단), 저장된 APK/SHA URL을 `downloadUrl` allowlist로 재검증. `downloadUrl`이 userinfo가 있는 URL을 거부.
+  - 예외 메시지 null 시 `String.valueOf(e)` 사용.
+- **Shortcuts.java / SmoothOsTileService.java**
+  - 바로가기 라벨을 코드포인트 기준 10/100으로 클립하고, 6개 언어 짧은 라벨을 10 코드포인트 이내로 정리(영어·태국어 라벨이 길어 런처에서 거부될 수 있던 문제). `setDynamicShortcuts` 실패 시 매초 재시도하던 것을 1분 간격으로.
+  - 타일: 이 프로세스에서 `su`를 아직 확인하지 않았으면 “도우미 필요”로 보내던 것을 백그라운드 `checkRoot(true)` 후 투표하도록 수정.
+- **MainActivity.java:** 앱 바로가기 “프리셋 재적용” 확인창이 재부팅 배너 문구(“기기가 다시 켜졌습니다…”)를 쓰던 것 → 전용 `s_sc_reapply_msg`로 수정. Doctor 카드·검색·전체 초기화 UI는 접이식·순수 `#FFFFFF`/`#000000`·1.25×/1.2× 글꼴 상한·`Ui.dialog` 불투명 확인 창을 그대로 유지합니다. **권한 9개 그대로(추가 없음), `.github/workflows/*.yml` 없음.**
+- **6개 언어:** 신규 70개 키(Doctor 60, 검색·전체 초기화·바로가기 문구 10)를 `ko/en/zh-CN/zh-TW/ja/th`로 추가, `s_app_list`·`s_sc_reapply_short`·`s_sc_diag_short`·`s_credit_text`(v0.0.6) 갱신.
+- **테스트:** `VrrTest.v006()` 추가 — Doctor 7행 전 상태·부분 읽기 미확인·우선순위(`FIRST_*`)·`adfr`·설정 주의·특수값 1·null 입력, `foldSpaces`/`appMatches`, 시계 역행, 내보내기 필터, 서로게이트 `clip`/`clipCodePoints`, 마스킹 추가, 6개 언어 Doctor·포맷·짧은 라벨 10 코드포인트 검증, ReDoS 목록 47종. **`VrrTest` 3,923검사**(기존 2,707 + 1,216). `tools/test.sh` versionCode 6.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. Doctor 카드의 7항목 분류·`먼저 할 일` 가이드·필터·마스킹 복사, 목록 검색(유니코드 공백 접기), 프리셋 전체 초기화, ADFR(`adfr`) 표시는 기기에서 확인이 필요합니다.
+- ADFR 3.0 하드웨어 1Hz 강하와 TouchIdle 화이트리스트는 해외 기기·커뮤니티 보고이며 OPD2515에서 같다고 단정하지 않습니다. `adfr_enable`은 패치하지 않습니다.
+- 프리셋 전체 초기화는 기기의 로컬 저장 프리셋만 지웁니다. 시스템 메모리에 이미 보낸 앱별 지정은 재부팅 전까지 남습니다(확인 창에 명시).
+
 ## 0.0.5 (2026-12-28)
 
 `v0.0.4` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 5). **실제 표시 FPS 측정 UI**, **홈 화면 앱 바로가기**, **새 권한 없이 앱 실행 시 재부팅 감지 → 프리셋 재적용 배너(기본 OFF)**, 해외 실측 반영과 **보안·파서·리소스 심층 감사**를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**

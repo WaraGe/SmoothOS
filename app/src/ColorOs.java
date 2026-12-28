@@ -54,6 +54,8 @@ final class ColorOs {
     static volatile Vrr.ActiveMode activeMode = new Vrr.ActiveMode();
     static volatile Vrr.DisplayDump displayDump = new Vrr.DisplayDump();
     static volatile Vrr.Timestats timestats = new Vrr.Timestats();
+    /** v0.0.6: the 120Hz Doctor verdict built from the cached reads and local settings (no process). */
+    static volatile Vrr.Doctor doctor = new Vrr.Doctor();
     /** Why the last timestats read failed (shown next to the measurement result). */
     static volatile String timestatsNote = "";
     static volatile long timestatsAt, timestatsStartedAt;
@@ -186,7 +188,13 @@ final class ColorOs {
         try {
             final DisplayManager dm = c.getSystemService(DisplayManager.class);
             final Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
-            if (d == null) return;
+            if (d == null) {
+                // v0.0.6 audit: no display means no rates; do not keep an old list
+                hz = 0f;
+                maxHz = 0f;
+                supportedHZ = new float[0];
+                return;
+            }
             // v0.0.5 audit: a NaN/absurd rate must not poison maxHz through Math.max.
             final float cur = d.getRefreshRate();
             hz = cur > 0f && !Float.isNaN(cur) && cur <= 1000f ? cur : 0f;
@@ -204,6 +212,8 @@ final class ColorOs {
                     }
                 }
                 supportedHZ = java.util.Arrays.copyOf(rates, n);
+            } else {
+                supportedHZ = new float[0];
             }
             maxHz = mx;
         } catch (RuntimeException ignored) {
@@ -274,14 +284,22 @@ final class ColorOs {
             final Bundle b = Link.shell(Vrr.OP_ACTIVE_MODE, null, null);
             if (b != null && b.getInt("exit", -1) == 0) out = b.getString("out", "");
         }
-        if (out.trim().isEmpty()) {
+        Vrr.ActiveMode m = Vrr.parseActiveMode(out);
+        if (!m.parsed) {
+            // v0.0.6 audit: a helper answer that came back but could not be parsed (partial or error text) also
+            // falls back to the direct command and then su, instead of keeping "unreadable" while another path works.
             R r = exec(Vrr.activeModeArgv(), null, 10);
-            if (!r.ok() || r.out.trim().isEmpty()) {
-                if (checkRoot(false)) r = su("cmd display get-active-mode 0", null, 10);
+            final Vrr.ActiveMode next = Vrr.parseActiveMode(r.ok() ? r.out : "");
+            final Vrr.ActiveMode viaRoot;
+            if (!next.parsed && checkRoot(false)) {
+                r = su("cmd display get-active-mode 0", null, 10);
+                viaRoot = Vrr.parseActiveMode(r.ok() ? r.out : "");
+            } else {
+                viaRoot = next;
             }
-            out = r.ok() ? r.out : "";
+            final Vrr.ActiveMode best = viaRoot.parsed ? viaRoot : next;
+            if (best.parsed || (m.raw.isEmpty() && !best.raw.isEmpty())) m = best;
         }
-        final Vrr.ActiveMode m = Vrr.parseActiveMode(out);
         activeMode = m;
         return m;
     }
@@ -311,7 +329,8 @@ final class ColorOs {
         final Vrr.Timestats t = Vrr.parseTimestats(out);
         timestats = t;
         timestatsAt = System.currentTimeMillis();
-        timestatsNote = t.parsed ? "" : !tried ? Lang.s("s_fps_need") : !why.isEmpty() ? Lang.s("s_fps_fail") + why : Lang.s("s_fps_off");
+        // v0.0.6: a long error text from the helper is cleaned and clipped before it reaches the screen and the copy.
+        timestatsNote = t.parsed ? "" : !tried ? Lang.s("s_fps_need") : !why.isEmpty() ? Lang.s("s_fps_fail") + Vrr.clip(Vrr.clean(why), 120) : Lang.s("s_fps_off");
         return t;
     }
 
@@ -846,7 +865,12 @@ final class ColorOs {
         for (Map.Entry<String, String> e : values.entrySet()) {
             final String k = e.getKey();
             if (!Vrr.validSettingValue(k, e.getValue())) return new Result(false, Lang.s("s_invalid_value") + k + " = " + e.getValue(), false);
-            if (!p.contains(PREF_ORIG + k)) save.putString(PREF_ORIG + k, readSetting(c, k));
+            if (!p.contains(PREF_ORIG + k)) {
+                final String orig = readSetting(c, k);
+                // v0.0.6 audit: "?" (settings read failed) is not an original value; saving it made every later restore fail.
+                if ("?".equals(orig)) return new Result(false, Lang.s("s_invalid_value") + k, false);
+                save.putString(PREF_ORIG + k, orig);
+            }
         }
         save.apply(); // originals exist before anything is written
         for (Map.Entry<String, String> e : values.entrySet()) {
@@ -872,6 +896,7 @@ final class ColorOs {
             any = true;
             final String why = putSetting(c, k, orig, true);
             if (!why.isEmpty()) bad.append("\n").append(k).append(": ").append(why);
+            else p.edit().remove(PREF_VAL + k).apply();
         }
         if (!any) return new Result(false, Lang.s("s_values_noorig"), false);
         if (bad.length() == 0) readActiveMode();
@@ -905,22 +930,113 @@ final class ColorOs {
             vals.put(Vrr.K_MIN, "0");
             r = applySettings(c, vals);
         }
-        p.edit().putBoolean("peakOne", false).apply();
+        // v0.0.6 audit: the switch only reads as off when the restore (or reset) really worked.
+        if (r.ok) p.edit().putBoolean("peakOne", false).apply();
         m = readActiveMode();
         return new Result(r.ok, r.message + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
+    }
+
+    /**
+     * v0.0.6: forgets every saved per-app preset. Only appRate.* is removed; the global 120 Hz vote, automatic
+     * re-vote, refresh-rate settings, theme and language stay as they are. Returns how many valid presets were cleared.
+     */
+    static int clearPresets(Context c) {
+        final SharedPreferences p = prefs(c);
+        final Map<String, ?> all = p.getAll();
+        final SharedPreferences.Editor e = p.edit();
+        int n = 0;
+        for (Map.Entry<String, ?> x : all.entrySet()) {
+            final String key = x.getKey();
+            if (key == null || !key.startsWith(PREF_APP_RATE)) continue;
+            final String pkg = key.substring(PREF_APP_RATE.length());
+            if (x.getValue() instanceof Integer && Vrr.validPreset(pkg, (Integer) x.getValue())) ++n;
+            e.remove(key);
+        }
+        e.apply();
+        return n;
+    }
+
+    /** v0.0.6: rebuilds the 120Hz Doctor verdict from cached reads and local settings. No process; main thread ok. */
+    static Vrr.Doctor refreshDoctor(Context c) {
+        final Vrr.DoctorIn in = new Vrr.DoctorIn();
+        in.helperAlive = Link.alive();
+        in.rootChecked = rootChecked;
+        in.rootOk = rootOk;
+        final Vrr.VrrState st = vrr;
+        in.dumpOk = st != null && st.parsed;
+        if (st != null) in.vrr = st;
+        final Vrr.Patch k = keys;
+        in.keysOk = k != null && k.ok;
+        if (k != null) {
+            in.keysMissing.addAll(k.missing);
+            for (int i = 0; i < Vrr.PATCH_KEYS.length; ++i) {
+                final String key = Vrr.PATCH_KEYS[i];
+                final Object v = k.values.get(key);
+                in.patchValues[i] = v == null ? null : String.valueOf(v);
+                if ("non-boolean".equals(v)) in.keysNonBool.add(key);
+            }
+        }
+        in.mountKnown = rootChecked && rootOk;
+        in.mounted = mounted;
+        if (activeMode != null) in.active = activeMode;
+        in.maxHz = maxHz;
+        in.pad = readSetting(c, Vrr.K_FORCE_PAD);
+        in.peak = readSetting(c, Vrr.K_PEAK);
+        in.min = readSetting(c, Vrr.K_MIN);
+        in.voteOn = voteOn(c);
+        in.presets = appRates(c).size();
+        final Vrr.Timestats t = timestats;
+        in.timestatsParsed = t != null && t.parsed;
+        in.fps = t != null ? t.displayRate : -1f;
+        final Vrr.Doctor d = Vrr.evaluateDoctor(in);
+        doctor = d;
+        return d;
     }
 
     // ------------------------------------------------------------------ diagnostics
 
     /** Collects everything a report needs. Run off the main thread. Long, Korean, then masked. */
     static String diagnose(Context c) {
+        // v0.0.6 audit: read under the same busy lock as every action (bounded wait), so the cached state is never
+        // half of an apply/vote while it is being summarised.
+        boolean got = acquire();
+        for (int i = 0; !got && i < 120; ++i) {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return diag;
+            }
+            got = acquire();
+        }
+        if (!got) return diag;  // another action is still running: keep the previous summary
+        try {
+            return diagnoseLocked(c);
+        } finally {
+            release();
+        }
+    }
+
+    private static String diagnoseLocked(Context c) {
         readDisplay(c);
         final boolean rooted = checkRoot(true);
-        final boolean mnt = rooted && isMounted();
+        final boolean mnt;
+        if (rooted) {
+            mnt = isMounted();
+        } else {
+            // v0.0.6 audit: without root the mount and keys of an earlier root session are no longer known; never keep
+            // showing the old "applied / false" values.
+            mounted = false;
+            mountLine = "";
+            mnt = false;
+        }
         final String visible = rooted ? readVisible() : "";
         if (!visible.isEmpty()) {
             visibleJson = visible;
             keys = Vrr.inspect(visible);
+        } else {
+            visibleJson = "";
+            keys = new Vrr.Patch();
         }
         final String dump = dumpsysVrr();
         vrr = Vrr.parseDumpsys(dump);
@@ -1005,6 +1121,9 @@ final class ColorOs {
         } else {
             b.append(Lang.ko("- dumpsys oplus_vrr_service 요약: parsed=")).append(vrr.parsed)
                     .append(" TouchIdleSwitch=").append(vrr.touchIdleSwitch)
+                    .append(" adfr=").append(vrr.adfr)
+                    .append(" hw=").append(vrr.hw)
+                    .append(" sw=").append(vrr.sw)
                     .append(" mEnable=").append(vrr.beanEnable)
                     .append(" mHwEnable=").append(vrr.beanHw)
                     .append(" mSwEnable=").append(vrr.beanSw)
@@ -1038,6 +1157,8 @@ final class ColorOs {
         b.append(Lang.ko("- 연결: ")).append(Link.alive() ? Lang.ko("보간 프로그램 연결됨") : Lang.ko("연결 안 됨"))
                 .append(Lang.ko(", 등록: ")).append(Starter.enrolled() ? Lang.ko("함") : Lang.ko("안 함")).append("\n");
         if (!p.getString("vrrLastProblem", "").isEmpty()) b.append(Lang.ko("- 마지막 문제: ")).append(p.getString("vrrLastProblem", "")).append("\n");
+        final Vrr.Doctor doc = refreshDoctor(c);
+        b.append(Lang.ko("- 120Hz Doctor: 주의 ")).append(doc.warnings).append(Lang.ko(" · 미확인 ")).append(doc.unknowns).append("\n");
 
         final String masked = Vrr.mask(b.toString());
         diag = masked;

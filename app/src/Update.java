@@ -40,7 +40,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.5";
+    static final String VERSION = "0.0.6";
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;
@@ -240,7 +240,7 @@ public class Update extends JobService {
         try {
             final java.net.URI u = new java.net.URI(s);
             final String host = u.getHost();
-            if (host == null) return null;
+            if (host == null || u.getUserInfo() != null) return null;
             final String h = host.toLowerCase(java.util.Locale.ROOT);
             if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
             return s;
@@ -284,7 +284,9 @@ public class Update extends JobService {
     static void install(Context c) {
         final String v = newest(c);
         synchronized (Update.class) {
-            if (busy || v == null) return;
+            // v0.0.6 audit: the version also becomes a file name in the cache directory, so it must still be a plain
+            // version string (digits and dots only), never a stored value with a path separator.
+            if (busy || v == null || News.tagVersion(v) == null) return;
             busy = true;
             waitingUntil = 0;
             progress = 0;
@@ -301,9 +303,11 @@ public class Update extends JobService {
             cleanup(dir, apk.getName(), prev.getName(), part.getName());
             boolean ok = false;
             try {
-                final String url = prefs(app).getString("latestApkUrl", "");
-                final String shaUrl = prefs(app).getString("latestShaUrl", "");
-                if (url.isEmpty()) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
+                // v0.0.6 audit: check the stored addresses again before fetching (they came from an allowlisted release,
+                // but the download path must not trust a stored value blindly).
+                final String url = downloadUrl(prefs(app).getString("latestApkUrl", ""));
+                final String shaUrl = downloadUrl(prefs(app).getString("latestShaUrl", ""));
+                if (url == null) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
                 final String wantSha = fetchSha(shaUrl);
                 if (apk.exists() && (wantSha.isEmpty() || wantSha.equals(sha256(apk)))) {
                     // A complete earlier download is kept and reused.
@@ -331,7 +335,8 @@ public class Update extends JobService {
                 progress = 100;
                 hand(app, apk);
             } catch (Exception e) {
-                problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + e.getMessage() + ")";
+                final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
+                problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
                 busy = false;
                 progress = -1;
             }

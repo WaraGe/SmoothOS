@@ -101,9 +101,65 @@ final class Vrr {
         return b.toString();
     }
 
+    /**
+     * Shortens to `max` chars with an ellipsis. v0.0.6 audit: when the cut falls between the two halves of a
+     * surrogate pair (an emoji), step back one char so the result never carries a lone surrogate.
+     */
     static String clip(String s, int max) {
         if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max) + "…";
+        if (max <= 0) return s.isEmpty() ? "" : "…";
+        if (s.length() <= max) return s;
+        int cut = max;
+        if (Character.isHighSurrogate(s.charAt(cut - 1)) && Character.isLowSurrogate(s.charAt(cut))) --cut;
+        return s.substring(0, cut) + "…";
+    }
+
+    /** At most `max` Unicode code points, never splitting a surrogate pair (v0.0.6: launcher shortcut labels). */
+    static String clipCodePoints(String s, int max) {
+        if (s == null || max <= 0) return "";
+        int n = 0, i = 0;
+        while (i < s.length() && n < max) {
+            i += Character.isHighSurrogate(s.charAt(i)) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1)) ? 2 : 1;
+            ++n;
+        }
+        return i >= s.length() ? s : s.substring(0, i);
+    }
+
+    /**
+     * Folds every Unicode space (NBSP U+00A0, ideographic/full-width space U+3000, ...) into one ASCII space,
+     * drops control characters and lone surrogates and trims (v0.0.6 app search).
+     */
+    static String foldSpaces(String s) {
+        if (s == null) return "";
+        final StringBuilder b = new StringBuilder(s.length());
+        boolean gap = false;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c) || c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) {
+                gap = b.length() > 0;
+                continue;
+            }
+            if (gap) {
+                b.append(' ');
+                gap = false;
+            }
+            b.append(c);
+        }
+        return b.toString();
+    }
+
+    /**
+     * Whether the search text matches any of the given texts (package, app name): spaces folded, case-insensitive,
+     * substring. An empty query matches everything; null texts never match.
+     */
+    static boolean appMatches(String query, String... texts) {
+        final String q = foldSpaces(query).toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) return true;
+        if (texts == null) return false;
+        for (String t : texts) {
+            if (t != null && foldSpaces(t).toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ JSON
@@ -1166,8 +1222,11 @@ final class Vrr {
         b.append("  \"appRates\": {");
         int n = 0;
         final java.util.TreeMap<String, Integer> sorted = new java.util.TreeMap<>();
+        // v0.0.6 audit: only valid presets within the documented cap are written, so an export always round-trips
+        // through parseBackup (an invalid entry used to produce a backup the app itself refused).
         if (c.appRates != null) for (java.util.Map.Entry<String, Integer> e : c.appRates.entrySet())
-            if (e.getKey() != null && e.getValue() != null) sorted.put(e.getKey(), e.getValue());
+            if (e.getKey() != null && e.getValue() != null && validPreset(e.getKey(), e.getValue()) && sorted.size() < APP_PRESET_MAX)
+                sorted.put(e.getKey(), e.getValue());
         for (java.util.Map.Entry<String, Integer> e : sorted.entrySet()) {
             b.append(n++ == 0 ? "\n" : ",\n").append("    ").append(q(e.getKey())).append(": ").append(e.getValue());
         }
@@ -1190,9 +1249,197 @@ final class Vrr {
         if (currentHz >= maxHz * 0.75f) return false;
         if (batteryPct >= 0 && batteryPct < BATTERY_FLOOR && !charging) return false;
         final int cool = Math.max(5, Math.min(600, cooldownSec));
-        if (lastVoteAt > 0 && nowMs - lastVoteAt < cool * 1000L) return false;
-        if (windowStart <= 0 || nowMs - windowStart > VOTE_WINDOW_MS) return true; // a fresh window
+        final long coolMs = cool * 1000L;
+        // v0.0.6 audit: a clock that moved back (NTP, the user changing the time) must not hold the vote back for good:
+        // only a vote that is really older than the cooldown is in cooldown, and a saved window in the future is a fresh one.
+        if (lastVoteAt > 0 && nowMs >= lastVoteAt && nowMs - lastVoteAt < coolMs) return false;
+        if (windowStart <= 0 || nowMs < windowStart || nowMs - windowStart > VOTE_WINDOW_MS) return true; // a fresh window
         return votesInWindow < VOTES_PER_WINDOW;
+    }
+
+    // ------------------------------------------------------------------ 120Hz Doctor (v0.0.6)
+
+    /** What one checked row says. A partial read, "?" or a missing permission is never OK. */
+    static final int DOC_OK = 0, DOC_WARN = 1, DOC_UNKNOWN = 2;
+    static final int DOC_ROWS = 7;
+    static final int DOC_HELPER = 0, DOC_TOUCH = 1, DOC_CONFIG = 2, DOC_ACTIVE = 3, DOC_SETTINGS = 4, DOC_VOTE = 5, DOC_FPS = 6;
+
+    /** The one line at the top of the Doctor card: the first thing to do, in the order that unblocks the rest. */
+    static final String FIRST_CONNECT = "connect", FIRST_TOUCHIDLE = "touchidle", FIRST_KEYS = "keys", FIRST_MOUNT = "mount",
+            FIRST_VOTE = "vote", FIRST_SETTINGS = "settings", FIRST_ACTIVE = "active", FIRST_FPS = "fps",
+            FIRST_MEASURE = "measure", FIRST_UNKNOWN = "unknown", FIRST_OK = "ok";
+
+    /** Everything the Doctor knows, gathered from ColorOs' cached reads (or a unit test). */
+    static final class DoctorIn {
+        boolean helperAlive;
+        boolean rootChecked, rootOk;
+        /** dumpsys oplus_vrr_service answered and parsed (a partial line still counts as not read). */
+        boolean dumpOk;
+        VrrState vrr = new VrrState();
+        boolean keysOk;
+        final List<String> keysMissing = new ArrayList<>(), keysNonBool = new ArrayList<>();
+        final String[] patchValues = new String[PATCH_KEYS.length];
+        boolean mountKnown, mounted;
+        ActiveMode active = new ActiveMode();
+        float maxHz;
+        String pad, peak, min;   // null = not read yet, "?" = read failed, "null" = setting unset
+        boolean voteOn;
+        int presets;
+        boolean timestatsParsed;
+        float fps = -1f;
+    }
+
+    /** The Doctor card's verdict: a state per row, the evidence behind it, and the first thing to do. */
+    static final class Doctor {
+        final int[] state = new int[DOC_ROWS];
+        String first = FIRST_UNKNOWN;        int warnings, unknowns;
+        boolean helperAlive, rooted;
+        Boolean beanEnable, adfr;
+        int timeout = -1, lowestRate = -1;
+        boolean keysOk, mounted, mountKnown, keysAllFalse;
+        final List<String> keysMissing = new ArrayList<>(), keysNonBool = new ArrayList<>();
+        final String[] patchValues = new String[PATCH_KEYS.length];
+        boolean activeParsed; float activeHz, maxHz;
+        String pad = "", peak = "", min = "";
+        boolean specialOne;
+        final List<String> settingsNotes = new ArrayList<>();
+        boolean voteOn; int presets;
+        boolean timestatsParsed; float fps; int fpsVerdict = FPS_UNKNOWN;
+
+        /** v0.0.6: an unevaluated Doctor says UNKNOWN everywhere, never the int default 0 (which is DOC_OK). */
+        Doctor() {
+            java.util.Arrays.fill(state, DOC_UNKNOWN);
+        }
+    }
+
+    private static final String NUM_OR_UNSET = "(0|[1-9][0-9]{0,2})(\\.[0-9]{1,5})?";
+
+    /**
+     * Classifies the seven Doctor rows from what was really read. Rules (v0.0.6):
+     * <ul>
+     *   <li>OK only when the evidence was actually read and is in the good state;</li>
+     *   <li>a partial read (e.g. TouchIdleBean without mEnable), "?" from settings and a missing helper/su are UNKNOWN, never OK;</li>
+     *   <li>WARN when something definite needs action.</li>
+     * </ul>
+     */
+    static Doctor evaluateDoctor(DoctorIn in) {
+        final Doctor d = new Doctor();
+        if (in == null) return d;
+        d.helperAlive = in.helperAlive;
+        d.rooted = in.rootChecked && in.rootOk;
+
+        // 1) interpolation helper (broker) / temporary root (su)
+        if (in.helperAlive || d.rooted) d.state[DOC_HELPER] = DOC_OK;
+        else if (!in.rootChecked) d.state[DOC_HELPER] = DOC_UNKNOWN;
+        else d.state[DOC_HELPER] = DOC_WARN;
+
+        // 2) TouchIdleBean.mEnable - the real switch (TouchIdle switch: true only states capability)
+        final VrrState st = in.vrr;
+        d.beanEnable = in.dumpOk && st != null ? st.beanEnable : null;
+        d.adfr = in.dumpOk && st != null ? st.adfr : null;
+        d.timeout = st == null ? -1 : st.timeout;
+        d.lowestRate = st == null ? -1 : st.lowestRate;
+        if (d.beanEnable == null) d.state[DOC_TOUCH] = DOC_UNKNOWN;
+        else d.state[DOC_TOUCH] = d.beanEnable ? DOC_WARN : DOC_OK;
+
+        // 3) oplus_vrr_config.json four keys and the bind-mount
+        d.keysOk = in.keysOk;
+        d.mountKnown = in.mountKnown;
+        d.mounted = in.mountKnown && in.mounted;
+        d.keysMissing.addAll(in.keysMissing);
+        d.keysNonBool.addAll(in.keysNonBool);
+        boolean allFalse = in.keysOk && in.keysMissing.isEmpty() && in.keysNonBool.isEmpty();
+        for (int i = 0; i < PATCH_KEYS.length; ++i) {
+            final String v = in.patchValues[i];
+            d.patchValues[i] = v == null ? "?" : v;
+            if (!"false".equals(v)) allFalse = false;
+        }
+        d.keysAllFalse = allFalse;
+        if (!in.keysOk) d.state[DOC_CONFIG] = DOC_UNKNOWN;
+        else if (!in.keysMissing.isEmpty() || !in.keysNonBool.isEmpty()) d.state[DOC_CONFIG] = DOC_WARN;
+        else if (!in.mountKnown) d.state[DOC_CONFIG] = DOC_UNKNOWN;
+        else if (!in.mounted || !allFalse) d.state[DOC_CONFIG] = DOC_WARN;
+        else d.state[DOC_CONFIG] = DOC_OK;
+
+        // 4) actual active display mode
+        d.activeParsed = in.active != null && in.active.parsed;
+        d.activeHz = d.activeParsed ? in.active.hz : -1f;
+        d.maxHz = in.maxHz;
+        if (!d.activeParsed) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
+        else if (Float.isNaN(in.maxHz) || in.maxHz < 90f || in.maxHz > 1000f) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
+        else d.state[DOC_ACTIVE] = d.activeHz >= in.maxHz * 0.9f ? DOC_OK : DOC_WARN;
+
+        // 5) system settings: force_pad_floor_fps / peak_refresh_rate / min_refresh_rate
+        d.pad = clip(in.pad == null ? "?" : in.pad, 24);
+        d.peak = clip(in.peak == null ? "?" : in.peak, 24);
+        d.min = clip(in.min == null ? "?" : in.min, 24);
+        final boolean readable = !"?".equals(d.pad) && !"?".equals(d.peak) && !"?".equals(d.min);
+        d.specialOne = "1".equals(d.peak) && "1".equals(d.min);
+        boolean bad = false;
+        if (d.specialOne) {
+            d.settingsNotes.add("special_one");
+        } else if (readable) {
+            if (!"null".equals(d.pad) && !d.pad.matches("[0-9]{1,3}")) {
+                if (!d.settingsNotes.contains("bad_value")) d.settingsNotes.add("bad_value");
+                bad = true;
+            }
+            final boolean peakUnset = "null".equals(d.peak), minUnset = "null".equals(d.min);
+            final boolean peakNum = !peakUnset && d.peak.matches(NUM_OR_UNSET), minNum = !minUnset && d.min.matches(NUM_OR_UNSET);
+            final double pk = peakNum ? Double.parseDouble(d.peak) : -1, mn = minNum ? Double.parseDouble(d.min) : -1;
+            if ((!peakNum && !peakUnset) || (!minNum && !minUnset) || pk > 165 || mn > 165) {
+                if (!d.settingsNotes.contains("bad_value")) d.settingsNotes.add("bad_value");
+                bad = true;
+            }
+            if (peakNum && pk > 0 && !Float.isNaN(in.maxHz) && in.maxHz >= 90f && in.maxHz <= 1000f && pk < in.maxHz * 0.9f) {
+                d.settingsNotes.add("peak_low");
+                bad = true;
+            }
+            if (minNum && mn > 60) {
+                d.settingsNotes.add("min_high");
+                bad = true;
+            }
+            if (peakNum && minNum && pk > 0 && mn > 0 && mn > pk) {
+                d.settingsNotes.add("min_above");
+                bad = true;
+            }
+        }
+        if (bad) d.state[DOC_SETTINGS] = DOC_WARN;
+        else if (!readable) d.state[DOC_SETTINGS] = DOC_UNKNOWN;
+        else d.state[DOC_SETTINGS] = DOC_OK;
+
+        // 6) global 120 Hz vote vs saved per-app presets
+        d.voteOn = in.voteOn;
+        d.presets = Math.max(0, in.presets);
+        d.state[DOC_VOTE] = in.voteOn && d.presets > 0 ? DOC_WARN : DOC_OK;
+
+        // 7) displayed FPS from SurfaceFlinger timestats (only when it was measured)
+        d.timestatsParsed = in.timestatsParsed && !Float.isNaN(in.fps) && in.fps > 0f && in.fps <= 1000f;
+        d.fps = d.timestatsParsed ? in.fps : -1f;
+        if (!d.timestatsParsed) {
+            d.state[DOC_FPS] = DOC_UNKNOWN;
+        } else {
+            d.fpsVerdict = fpsVerdict(d.fps, d.activeParsed ? d.activeHz : -1f, in.maxHz);
+            d.state[DOC_FPS] = d.fpsVerdict == FPS_MATCH || d.fpsVerdict == FPS_TOP ? DOC_OK
+                    : d.fpsVerdict == FPS_UNKNOWN ? DOC_UNKNOWN : DOC_WARN;
+        }
+
+        for (int i = 0; i < DOC_ROWS; ++i) {
+            if (d.state[i] == DOC_WARN) ++d.warnings;
+            else if (d.state[i] == DOC_UNKNOWN) ++d.unknowns;
+        }
+        // First thing to do: the first warning in the order that unblocks the rest, then the unread items.
+        if (d.state[DOC_HELPER] == DOC_WARN) d.first = FIRST_CONNECT;
+        else if (d.state[DOC_TOUCH] == DOC_WARN) d.first = FIRST_TOUCHIDLE;
+        else if (d.state[DOC_CONFIG] == DOC_WARN) d.first = !d.keysMissing.isEmpty() || !d.keysNonBool.isEmpty() ? FIRST_KEYS : FIRST_MOUNT;
+        else if (d.state[DOC_VOTE] == DOC_WARN) d.first = FIRST_VOTE;
+        else if (d.state[DOC_SETTINGS] == DOC_WARN) d.first = FIRST_SETTINGS;
+        else if (d.state[DOC_ACTIVE] == DOC_WARN) d.first = FIRST_ACTIVE;
+        else if (d.state[DOC_FPS] == DOC_WARN) d.first = FIRST_FPS;
+        else if (d.state[DOC_HELPER] != DOC_OK) d.first = FIRST_CONNECT;
+        else if (d.state[DOC_FPS] == DOC_UNKNOWN) d.first = FIRST_MEASURE;
+        else if (d.unknowns > 0) d.first = FIRST_UNKNOWN;
+        else d.first = FIRST_OK;
+        return d;
     }
 
     // ------------------------------------------------------------------ diagnostics masking
@@ -1206,6 +1453,8 @@ final class Vrr {
         t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
         t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
+        // v0.0.6 audit: dash-separated MACs too.
+        t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
         // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
         t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
@@ -1221,9 +1470,9 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
         // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
         // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:no|number)?|imei|meid|android[-_ ]?id|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
         t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
-        t = t.replaceAll("(?<!\\d)\\d{15,17}(?!\\d)", "[number]"); // IMEI-like long digit runs
+        t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
         t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");
         return t;

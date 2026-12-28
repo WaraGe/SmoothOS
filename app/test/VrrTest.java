@@ -759,10 +759,46 @@ public class VrrTest {
         // v0.0.5 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.0.5"), "credit version 0.0.5 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.6"), "credit version 0.0.6 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.5"), "v0.0.5 history kept in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.4"), "v0.0.4 history kept in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.2"), "old credit version 0.0.2 gone in " + code);
+            // v0.0.6: Doctor, search and clear-all strings exist in every language and format
+            for (String key : new String[]{"s_doc_title", "s_doc_all", "s_doc_action", "s_doc_counts", "s_doc_copy", "s_doc_copied",
+                    "s_doc_empty", "s_doc_first", "s_doc_state_ok", "s_doc_state_warn", "s_doc_state_unknown", "s_doc_f_connect",
+                    "s_doc_f_touchidle", "s_doc_f_keys", "s_doc_f_mount", "s_doc_f_vote", "s_doc_f_settings", "s_doc_f_active",
+                    "s_doc_f_fps", "s_doc_f_measure", "s_doc_f_unknown", "s_doc_f_ok", "s_doc_r1", "s_doc_r2", "s_doc_r3", "s_doc_r4",
+                    "s_doc_r5", "s_doc_r6", "s_doc_r7", "s_doc_r1_helper", "s_doc_r1_root", "s_doc_r1_both", "s_doc_r1_none",
+                    "s_doc_r1_unknown", "s_doc_r2_off", "s_doc_r2_on", "s_doc_r2_on_nv", "s_doc_r2_unknown", "s_doc_r2_adfr",
+                    "s_doc_r3_ok", "s_doc_r3_unmounted", "s_doc_r3_true", "s_doc_r3_missing", "s_doc_r3_nonbool", "s_doc_r3_unknown",
+                    "s_doc_r4_ok", "s_doc_r4_low", "s_doc_r4_nomax", "s_doc_r4_unknown", "s_doc_r5_values", "s_doc_r5_unknown",
+                    "s_doc_r5_special_one", "s_doc_r5_peak_low", "s_doc_r5_min_high", "s_doc_r5_min_above", "s_doc_r5_bad_value",
+                    "s_doc_r5_unset", "s_doc_r6_ok_off", "s_doc_r6_ok_nopreset", "s_doc_r6_conflict", "s_doc_r7_unknown",
+                    "s_app_search", "s_app_search_none", "s_app_search_clear", "s_preset_clear", "s_preset_clear_q",
+                    "s_preset_clear_msg", "s_preset_clear_btn", "s_preset_clear_ok", "s_sc_reapply_msg"}) {
+                yes(Lang.s(key) != null && !Lang.s(key).trim().isEmpty() && !Lang.s(key).equals(key), "v0.0.6 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_doc_counts", 7, 1, 2).contains("7") && Lang.f("s_doc_counts", 7, 1, 2).contains("1") && Lang.f("s_doc_counts", 7, 1, 2).contains("2"), "doc counts format " + code);
+            yes(Lang.f("s_doc_first", "X").contains("X"), "doc first format " + code);
+            yes(Lang.f("s_doc_r2_on", 3500, 60).contains("3500") && Lang.f("s_doc_r2_on", 3500, 60).contains("60"), "doc r2 format " + code);
+            yes(Lang.f("s_doc_r3_unmounted", "touch_idle=true").contains("touch_idle=true"), "doc r3 format " + code);
+            yes(Lang.f("s_doc_r4_ok", "120.00 Hz", "120 Hz").contains("120.00 Hz"), "doc r4 format " + code);
+            yes(Lang.f("s_doc_r5_values", "0", "120", "60").contains("peak_refresh_rate=120"), "doc r5 format " + code);
+            yes(Lang.f("s_doc_r6_conflict", 2).contains("2"), "doc r6 format " + code);
+            yes(Lang.f("s_doc_r7_unknown", "x").contains("x"), "doc r7 format " + code);
+            yes(Lang.f("s_preset_clear", 3).contains("3") && Lang.f("s_preset_clear_ok", 3).contains("3"), "preset clear format " + code);
+            yes(Lang.f("s_preset_clear_msg", 3).contains("3"), "preset clear message format " + code);
+            yes(Lang.f("s_sc_reapply_msg", 2).contains("2"), "shortcut reapply message format " + code);
+            // v0.0.6 audit: launcher short labels fit the 10-code-point limit in every language (never cut a surrogate)
+            for (String key : new String[]{"s_sc_120_short", "s_sc_reapply_short", "s_sc_diag_short"}) {
+                final String v = Lang.s(key);
+                yes(Vrr.clipCodePoints(v, 10).equals(v), "short label fits 10 code points: " + key + " in " + code + " (" + v + ")");
+            }
+            for (String key : new String[]{"s_sc_120", "s_sc_reapply", "s_sc_diag", "s_sc_reapply_q"}) {
+                final String v = Lang.f(key, 2);
+                yes(Vrr.clipCodePoints(v, 100).equals(v), "long label fits 100 code points: " + key + " in " + code);
+            }
             for (String key : new String[]{"s_fps_fold", "s_fps_about", "s_fps_start", "s_fps_read", "s_fps_stop", "s_fps_vote",
                     "s_fps_vote_on", "s_fps_vote_off", "s_fps_active", "s_fps_shown", "s_fps_none", "s_fps_off", "s_fps_need",
                     "s_fps_fail", "s_fps_started", "s_fps_stopped", "s_fps_measured", "s_fps_match", "s_fps_lower", "s_fps_diff",
@@ -901,6 +937,297 @@ public class VrrTest {
         yes(Vrr.patch(STOCK).ok, "normal config still patches");
     }
 
+    private static Vrr.DoctorIn goodDoctor() {
+        final Vrr.DoctorIn in = new Vrr.DoctorIn();
+        in.helperAlive = true;
+        in.rootChecked = true;
+        in.rootOk = true;
+        in.dumpOk = true;
+        in.vrr = Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true adfr: false\nTouchIdleBean: TouchIdleBean{ mEnable=false, mHwEnable=false, mSwEnable=false, mTimeOut=3500, mLowestRate=60 }");
+        in.keysOk = true;
+        in.patchValues[0] = "false";
+        in.patchValues[1] = "false";
+        in.patchValues[2] = "false";
+        in.patchValues[3] = "false";
+        in.mountKnown = true;
+        in.mounted = true;
+        in.active = Vrr.parseActiveMode("Mode ID: 1, Resolution: 1680x2520, Refresh Rate: 120.00 Hz");
+        in.maxHz = 120f;
+        in.pad = "0";
+        in.peak = "120.00001";
+        in.min = "null";
+        in.voteOn = false;
+        in.presets = 2;
+        in.timestatsParsed = true;
+        in.fps = 120f;
+        return in;
+    }
+
+    private static void v006() {
+        // --- 120Hz Doctor: every row confirmed from real evidence
+        final Vrr.Doctor ok = Vrr.evaluateDoctor(goodDoctor());
+        for (int i = 0; i < Vrr.DOC_ROWS; ++i) is(ok.state[i], Vrr.DOC_OK);
+        is(ok.warnings, 0);
+        is(ok.unknowns, 0);
+        is(ok.first, Vrr.FIRST_OK);
+        is(ok.beanEnable, Boolean.FALSE);
+        is(ok.adfr, Boolean.FALSE);
+        yes(ok.mounted && ok.keysAllFalse, "keys all false and mounted");
+
+        // helper: neither connected nor root -> WARN + connect first; root not checked yet -> UNKNOWN (never OK)
+        Vrr.DoctorIn in = goodDoctor();
+        in.helperAlive = false;
+        in.rootOk = false;
+        Vrr.Doctor d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_HELPER], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_CONNECT);
+        in = goodDoctor();
+        in.helperAlive = false;
+        in.rootChecked = false;
+        in.rootOk = false;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_HELPER], Vrr.DOC_UNKNOWN);
+        is(d.first, Vrr.FIRST_CONNECT);
+        in = goodDoctor();
+        in.helperAlive = false;  // root ok alone is enough
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_HELPER], Vrr.DOC_OK);
+        yes(d.rooted && !d.helperAlive, "root only");
+
+        // TouchIdle on -> WARN + touchidle first; partial read (no mEnable) -> UNKNOWN, never OK; adfr carried
+        in = goodDoctor();
+        in.vrr = Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true adfr: true\nTouchIdleBean: TouchIdleBean{ mEnable=true, mTimeOut=3500, mLowestRate=60 }");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_TOUCH], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_TOUCHIDLE);
+        is(d.beanEnable, Boolean.TRUE);
+        is(d.adfr, Boolean.TRUE);
+        is(d.timeout, 3500);
+        is(d.lowestRate, 60);
+        in = goodDoctor();
+        in.vrr = Vrr.parseDumpsys("TouchIdleBean: TouchIdleBean{ mHwEnable=false }");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_TOUCH], Vrr.DOC_UNKNOWN);
+        in = goodDoctor();
+        in.dumpOk = false;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_TOUCH], Vrr.DOC_UNKNOWN);
+        is(d.beanEnable, null);
+        in = goodDoctor();
+        in.dumpOk = false;
+        in.vrr = Vrr.parseDumpsys("TouchIdleBean{ mEnable=false }");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_TOUCH], Vrr.DOC_UNKNOWN);  // parsed line without a successful dump read is still unknown
+
+        // config: unreadable -> UNKNOWN; missing / non-boolean -> WARN + keys first; unmounted or true -> WARN + mount first
+        in = goodDoctor();
+        in.keysOk = false;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_UNKNOWN);
+        in = goodDoctor();
+        in.keysMissing.add("hw_enable");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_KEYS);
+        in = goodDoctor();
+        in.keysNonBool.add("touch_idle");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_KEYS);
+        in = goodDoctor();
+        in.mounted = false;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_MOUNT);
+        in = goodDoctor();
+        in.mounted = false;
+        in.mountKnown = false;  // root gone: the mount is no longer known -> UNKNOWN
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_UNKNOWN);
+        is(d.mounted, false);
+        in = goodDoctor();
+        in.patchValues[0] = "true";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_CONFIG], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_MOUNT);
+        no(d.keysAllFalse, "not all false");
+
+        // active mode: parsed & high -> OK; low -> WARN; unparsed or panel max unknown -> UNKNOWN
+        in = goodDoctor();
+        in.active = Vrr.parseActiveMode("Mode ID: 2, Refresh Rate: 60.00 Hz");
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_ACTIVE], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_ACTIVE);
+        in = goodDoctor();
+        in.active = Vrr.parseActiveMode("Mode ID: 2, Refresh Rate: 90.00 Hz");  // 75% is under the 90% threshold
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_ACTIVE], Vrr.DOC_WARN);
+        in = goodDoctor();
+        in.active = new Vrr.ActiveMode();
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_ACTIVE], Vrr.DOC_UNKNOWN);
+        in = goodDoctor();
+        in.maxHz = 0f;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_ACTIVE], Vrr.DOC_UNKNOWN);
+
+        // settings: good -> OK; "?" partial -> UNKNOWN; peak 60 -> WARN; min>60 -> WARN; min>peak -> WARN;
+        // special value 1 -> OK; junk -> WARN; a huge value is clipped
+        in = goodDoctor();
+        in.peak = "?";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_UNKNOWN);
+        is(d.first, Vrr.FIRST_UNKNOWN);
+        in = goodDoctor();
+        in.peak = "60";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_SETTINGS);
+        yes(d.settingsNotes.contains("peak_low"), "peak_low noted");
+        in = goodDoctor();
+        in.min = "120";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        yes(d.settingsNotes.contains("min_high"), "min_high noted");
+        in = goodDoctor();
+        in.pad = "0";
+        in.peak = "90";
+        in.min = "120";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        yes(d.settingsNotes.contains("peak_low") && d.settingsNotes.contains("min_above"), "multiple notes");
+        in = goodDoctor();
+        in.peak = "1";
+        in.min = "1";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_OK);
+        yes(d.specialOne && d.settingsNotes.contains("special_one"), "special value 1 strategy");
+        in = goodDoctor();
+        in.peak = "abc";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        yes(d.settingsNotes.contains("bad_value"), "bad value noted");
+        in = goodDoctor();
+        in.peak = "9".repeat(5000);
+        d = Vrr.evaluateDoctor(in);
+        yes(d.peak.length() == 25, "settings value clipped to 24 + ellipsis: " + d.peak.length());
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        in = goodDoctor();
+        in.pad = null;
+        in.peak = "120";
+        in.min = "0";
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_SETTINGS], Vrr.DOC_UNKNOWN);
+
+        // vote vs presets: vote on + presets -> WARN + vote first; vote on without presets -> OK; vote off -> OK
+        in = goodDoctor();
+        in.voteOn = true;
+        in.presets = 3;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_VOTE], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_VOTE);
+        in = goodDoctor();
+        in.voteOn = true;
+        in.presets = 0;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_VOTE], Vrr.DOC_OK);
+        in = goodDoctor();
+        in.voteOn = false;
+        in.presets = 0;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_VOTE], Vrr.DOC_OK);
+        is(d.first, Vrr.FIRST_OK);
+
+        // timestats: match -> OK; 60 on 120 -> WARN + fps first; not measured -> UNKNOWN + measure first; 118 on 120 with no active -> TOP
+        in = goodDoctor();
+        in.fps = 60f;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_FPS], Vrr.DOC_WARN);
+        is(d.first, Vrr.FIRST_FPS);
+        is(d.fpsVerdict, Vrr.FPS_LOWER);
+        in = goodDoctor();
+        in.timestatsParsed = false;
+        in.fps = -1f;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_FPS], Vrr.DOC_UNKNOWN);
+        is(d.first, Vrr.FIRST_MEASURE);
+        in = goodDoctor();
+        in.active = new Vrr.ActiveMode();
+        in.fps = 118f;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_FPS], Vrr.DOC_OK);
+        is(d.fpsVerdict, Vrr.FPS_TOP);
+        in = goodDoctor();
+        in.fps = Float.NaN;
+        d = Vrr.evaluateDoctor(in);
+        is(d.state[Vrr.DOC_FPS], Vrr.DOC_UNKNOWN);
+        is(d.timestatsParsed, false);
+        d = Vrr.evaluateDoctor(null);
+        is(d.state[0], Vrr.DOC_UNKNOWN);
+        is(d.first, Vrr.FIRST_UNKNOWN);
+
+        // --- app search: Unicode/full-width spaces folded, case-insensitive, substring over package or app name
+        is(Vrr.foldSpaces("  com.example\u3000game\u00A0 "), "com.example game");
+        is(Vrr.foldSpaces("a\t\tb\nc"), "a b c");
+        is(Vrr.foldSpaces("a\u0007b\uD800c"), "a b c");
+        is(Vrr.foldSpaces(null), "");
+        yes(Vrr.appMatches("", "com.example.game", "Example Game"), "empty query matches all");
+        yes(Vrr.appMatches("  \u3000 ", "com.example.game"), "blank query matches all");
+        yes(Vrr.appMatches("COM.EXAMPLE", "com.example.game", "Game"), "case-insensitive package");
+        yes(Vrr.appMatches("example\u3000game", "com.example.game", "Example\u3000Game"), "folded full-width space in query and name");
+        yes(Vrr.appMatches("\uAC8C\uC784", "com.example.game", "\uC608\uC2DC \uAC8C\uC784"), "app label match");
+        no(Vrr.appMatches("kakao", "com.example.game", "Example Game"), "no match");
+        no(Vrr.appMatches("com", null, null), "null texts never match");
+        no(Vrr.appMatches("x", (String[]) null), "null array");
+
+        // --- audit: a clock moved back does not block the automatic re-vote for good
+        final long now = 2_000_000_000L;
+        yes(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, now, now + 30_000, now - 60_000, 1, 20), "vote timestamp in the future is not a cooldown");
+        yes(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, now, now - 60_000, now + 30_000, Vrr.VOTES_PER_WINDOW, 20), "window start in the future is a fresh window");
+
+        // --- audit: exportBackup only writes valid presets within the cap, so it always round-trips
+        final Vrr.Config cfg = new Vrr.Config();
+        cfg.appRates.put("com.example.game", Vrr.RATE_120);
+        cfg.appRates.put("bad..pkg", Vrr.RATE_120);
+        cfg.appRates.put("com.example.release", Vrr.RATE_OFF);
+        cfg.appRates.put("com.example.unknown", 5);
+        final Vrr.Backup rb = Vrr.parseBackup(Vrr.exportBackup(cfg));
+        yes(rb.ok, "export with invalid presets still round-trips: " + rb.error);
+        is(rb.config.appRates.size(), 1);
+        is(rb.config.appRates.get("com.example.game"), Vrr.RATE_120);
+        final Vrr.Config capCfg = new Vrr.Config();
+        for (int i = 0; i < 200; ++i) capCfg.appRates.put("com.test.app" + i, Vrr.RATE_120);
+        final Vrr.Backup capB = Vrr.parseBackup(Vrr.exportBackup(capCfg));
+        yes(capB.ok, "export caps presets: " + capB.error);
+        is(capB.config.appRates.size(), Vrr.APP_PRESET_MAX);
+
+        // --- audit: clip never splits a surrogate pair; clipCodePoints counts code points
+        final String emoji = "a\uD83D\uDE00b";
+        is(Vrr.clip(emoji, 2), "a\u2026");
+        is(Vrr.clip(emoji, 3), "a\uD83D\uDE00\u2026");
+        is(Vrr.clip(emoji, 4), emoji);
+        is(Vrr.clip("", 0), "");
+        is(Vrr.clip("abc", 0), "\u2026");
+        is(Vrr.clipCodePoints(emoji, 2), "a\uD83D\uDE00");
+        is(Vrr.clipCodePoints(emoji, 3), emoji);
+        is(Vrr.clipCodePoints(emoji, 1), "a");
+        is(Vrr.clipCodePoints("", 10), "");
+        is(Vrr.clipCodePoints("abcdef", 4), "abcd");
+        is(Vrr.clipCodePoints(null, 3), "");
+        is(Vrr.clipCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2), "\uD83D\uDE00\uD83D\uDE00");
+
+        // --- audit: masking additions (dash MAC, ICCID-like 18-20 digits, SERIAL_NUMBER / ICCID keywords)
+        final String m = Vrr.mask("mac AA-BB-CC-DD-EE-FF iccid 89880400123456789012 SERIAL_NUMBER=1234567890123456789 ICCID: 89881234567890123456");
+        no(m.contains("AA-BB-CC-DD-EE-FF"), "dash MAC masked");
+        no(m.contains("89880400123456789012"), "20-digit ICCID masked");
+        no(m.contains("1234567890123456789"), "19-digit number masked");
+        no(m.contains("89881234567890123456"), "ICCID value masked");
+        yes(m.contains("[mac]") && m.contains("[number]"), "mask placeholders present: " + m);
+        is(Vrr.mask("abc 123456789012345 def"), "abc [number] def");
+        is(Vrr.mask("123456789012345678901"), "123456789012345678901");  // 21 digits: boundaries keep it whole
+        is(Vrr.mask("TouchIdle switch: true hw: true sw: true adfr: true"), "TouchIdle switch: true hw: true sw: true adfr: true");
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -910,7 +1237,8 @@ public class VrrTest {
                 "parseActiveMode refresh", "parseActiveMode big", "serviceResult prefixes", "serviceResult spaces", "serviceResult hex", "patch big string",
                 "parseBackup big", "parseBackup deep", "validPackage dotted", "validPackage long", "cmdSafe", "looksLikeInjection", "News app long",
                 "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
-                "Lang.s long key", "Lang.f long arg", "Lang.t long"};
+                "Lang.s long key", "Lang.f long arg", "Lang.t long", "foldSpaces long", "appMatches long", "clip long", "clipCodePoints long",
+                "evaluateDoctor huge settings"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -961,7 +1289,21 @@ public class VrrTest {
                 },
                 () -> Lang.s(a200),
                 () -> Lang.f("s_revote_stats", 1, a200),
-                () -> Lang.t(a200, "x")};
+                () -> Lang.t(a200, "x"),
+                () -> Vrr.foldSpaces(" \u3000".repeat(50000) + a200),
+                () -> Vrr.appMatches(a200, "com.example.game", a200),
+                () -> Vrr.clip("\uD83D\uDE00".repeat(100000), 99999),
+                () -> Vrr.clipCodePoints("\uD83D\uDE00".repeat(100000), 99999),
+                () -> {
+                    final Vrr.DoctorIn in = new Vrr.DoctorIn();
+                    in.pad = a200; in.peak = a200; in.min = a200;
+                    in.rootChecked = true; in.rootOk = true; in.helperAlive = true; in.keysOk = true;
+                    in.mountKnown = true; in.mounted = true;
+                    in.vrr = Vrr.parseDumpsys("TouchIdleBean{ mEnable=true }"); in.dumpOk = true;
+                    in.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz"); in.maxHz = 120f;
+                    in.timestatsParsed = true; in.fps = 120f;
+                    Vrr.evaluateDoctor(in);
+                }};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -1002,6 +1344,7 @@ public class VrrTest {
         mask();
         perApp();
         v005();
+        v006();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

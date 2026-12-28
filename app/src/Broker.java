@@ -251,7 +251,7 @@ public class Broker extends Binder {
         if (Binder.getCallingUid() != appUid) throw new SecurityException();
         if (code == SET) {
             final Bundle b = data.readBundle();
-            main.post(() -> set(b));
+            if (b != null) main.post(() -> set(b));
         } else if (code == PLACE) {
             final String p = data.readString();
             if (p != null && p.matches("[0-9. ]{9,60}")) main.post(() -> {
@@ -259,7 +259,9 @@ public class Broker extends Binder {
                 hud();
             });
         } else if (code == REVOKE) {
-            main.post(() -> {
+            // v0.0.6 audit: pm/appops can take seconds; running them off the main thread keeps tick and the
+            // interpolation responsive while the user unregisters.
+            final Thread t = new Thread(() -> {
                 try {
                     // v0.0.5 audit: no unbounded wait on the main thread; a hung pm/appops is ended after 10 s.
                     final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start();
@@ -272,7 +274,9 @@ public class Broker extends Binder {
                 } catch (Exception e) {
                     System.out.println("revoke: " + e);
                 }
-            });
+            }, "fg-revoke");
+            t.setDaemon(true);
+            t.start();
         } else if (code == ENGINE) {
             reply.writeString(engine(data.readInt(), data.readInt(), data.createByteArray(), data.createByteArray()));
         } else if (code == SHELL) {
@@ -408,17 +412,24 @@ public class Broker extends Binder {
         }
         if (size < 0 || size > Pack.MAX || part == null) return "size";
         if (from == 0) incoming = new byte[size];
-        if (incoming == null || incoming.length != size || from < 0 || from > size - part.length) return "order";
+        if (incoming == null || incoming.length != size || from < 0 || from > size - part.length) {
+            incoming = null;  // v0.0.6 audit: never keep a half-received engine for a retry with another size
+            return "order";
+        }
         System.arraycopy(part, 0, incoming, from, part.length);
         if (from + part.length < size) return "";
         final byte[] all = incoming;
         incoming = null;
-        try (ZipFile z = new ZipFile(apk); InputStream in = z.getInputStream(z.getEntry("assets/engine.cer"))) {
-            final Pack p = Pack.open(all, maker == null ? Pack.key(in) : Pack.key(maker));
-            main.post(() -> {
-                if (!p.id.equals(packFailed)) use(p);
-            });
-            return "";
+        try (ZipFile z = new ZipFile(apk)) {
+            final ZipEntry cert = z.getEntry("assets/engine.cer");
+            if (cert == null) return "certificate";
+            try (InputStream in = z.getInputStream(cert)) {
+                final Pack p = Pack.open(all, maker == null ? Pack.key(in) : Pack.key(maker));
+                main.post(() -> {
+                    if (!p.id.equals(packFailed)) use(p);
+                });
+                return "";
+            }
         } catch (Exception e) {
             System.out.println("engine: " + e.getMessage());
             return String.valueOf(e.getMessage());
@@ -526,9 +537,11 @@ public class Broker extends Binder {
 
     void set(Bundle b) {
         final String words = b.getString("chosen", "");
-        final boolean changed = !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");
+        // v0.0.6 audit: a missing/null "chosen" was an NPE; a mode outside OFF/ON/GAMES counts as OFF.
+        final boolean changed = words != null && !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");
         if (changed) chosen = words;
-        mode = b.getInt("mode");
+        final int m = b.getInt("mode");
+        mode = m == ON || m == GAMES ? m : OFF;
         fps = b.getBoolean("fps");
         fpsSmall = b.getBoolean("fpsSmall");
         autoRevote = b.getBoolean("autoRevote", autoRevote);
@@ -972,7 +985,12 @@ public class Broker extends Binder {
             String l = null;
             for (int i = 0; i < 20; ++i) {
                 java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
-                l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
+                // v0.0.6 audit: close the stream and end the process so the retry loop never leaks children.
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                    l = r.readLine();
+                } finally {
+                    p.destroy();
+                }
                 if (l != null && l.startsWith("package:") && new File(l.substring(8)).exists()) break;
                 l = null;
                 SystemClock.sleep(500);

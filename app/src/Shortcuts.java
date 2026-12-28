@@ -23,7 +23,10 @@ import java.util.List;
 final class Shortcuts {
     static final String ACTION = "dev.warage.smoothos.action.SHORTCUT";
     static final String EXTRA = "shortcut";
+    /** v0.0.6: the launcher accepts only short labels within its limit; anything longer is clipped, never thrown on. */
+    static final int SHORT_MAX = 10, LONG_MAX = 100;
     private static volatile String shown = "";
+    private static volatile long retryAt;
 
     private Shortcuts() {
     }
@@ -32,21 +35,24 @@ final class Shortcuts {
         if (c == null) return;
         try {
             final Context app = c.getApplicationContext();
+            final int n = Math.max(0, Math.min(presetCount, Vrr.APP_PRESET_MAX));
+            final String key = Lang.resolved() + "/" + n;
+            if (key.equals(shown) || System.currentTimeMillis() < retryAt) return;
             final ShortcutManager sm = app.getSystemService(ShortcutManager.class);
             if (sm == null) return;
             final int max = Math.min(3, sm.getMaxShortcutCountPerActivity());
             if (max <= 0) return;
-            final int n = Math.max(0, Math.min(presetCount, Vrr.APP_PRESET_MAX));
-            final String key = Lang.resolved() + "/" + n;
-            if (key.equals(shown)) return;
             final List<ShortcutInfo> list = new ArrayList<>();
             add(app, list, "open120", Lang.s("s_sc_120_short"), Lang.s("s_sc_120"), Vrr.SC_SMOOTH);
             if (n > 0 && list.size() < max) add(app, list, "reapply", Lang.s("s_sc_reapply_short"), Lang.f("s_sc_reapply", n), Vrr.SC_REAPPLY);
             if (list.size() < max) add(app, list, "diag", Lang.s("s_sc_diag_short"), Lang.s("s_sc_diag"), Vrr.SC_DIAG);
             sm.setDynamicShortcuts(list);
             shown = key;
-        } catch (RuntimeException ignored) {
-            // a launcher without shortcut support must never break the 120Hz page
+            retryAt = 0;
+        } catch (RuntimeException e) {
+            // a launcher without shortcut support (or a refused label) must never break the 120Hz page; try again
+            // no more than once a minute instead of every second.
+            retryAt = System.currentTimeMillis() + 60_000L;
         }
     }
 
@@ -54,8 +60,8 @@ final class Shortcuts {
         final Intent i = new Intent(c, MainActivity.class).setAction(ACTION).putExtra(EXTRA, extra)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         final ShortcutInfo si = new ShortcutInfo.Builder(c, id)
-                .setShortLabel(shortLabel)
-                .setLongLabel(longLabel)
+                .setShortLabel(Vrr.clipCodePoints(shortLabel, SHORT_MAX))
+                .setLongLabel(Vrr.clipCodePoints(longLabel, LONG_MAX))
                 .setIcon(Icon.createWithResource(c, R.drawable.smoothos_icon))
                 .setIntent(i)
                 .build();
