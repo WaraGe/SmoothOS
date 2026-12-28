@@ -96,6 +96,28 @@ public class NewsTest {
         final StringBuilder parts = new StringBuilder("v1");
         while (parts.length() < 80) parts.append(".1");
         is(News.tagVersion(parts.toString()), null);
+        // v0.0.3 audit: Unicode whitespace / digits / surrogates / controls never slip through.
+        is(News.tagVersion("\u00A0v0.0.3"), null);
+        is(News.tagVersion("v0.0.3\u00A0"), null);
+        is(News.tagVersion("v0.0.3\u2003"), null);
+        is(News.tagVersion("v0.0.3\u2028"), null);
+        is(News.tagVersion("v\uFF10.\uFF10.\uFF13"), null);
+        is(News.tagVersion("v\u0660.\u0660.\u0663"), null);
+        is(News.tagVersion("v0.0.3\ud800"), null);
+        is(News.tagVersion("v0.0.3\u0000"), null);
+        is(News.tagVersion("v0.0.3\n"), null);
+        is(News.tagVersion("v0000.0000"), "0000.0000");
+        // newer(): non-ASCII digits, Unicode spaces, signs and controls count as 0 instead of throwing.
+        is(News.newer("\uFF11.\uFF10", "0.9"), false);
+        is(News.newer("1.0", "\u0661.\u0660"), true);
+        is(News.newer("\u00A01.0", "0.9"), false);
+        is(News.newer("1.0\u00A0", "1.0"), false);
+        is(News.newer("+1.0", "0.9"), false);
+        is(News.newer("0.+1", "0.1"), false);
+        is(News.newer("1.0\u0000", "1.0"), false);
+        is(News.newer("0000000000000000000000000000001.0", "1.0"), false);
+        is(News.newer("1.0", "0000000000000000000000000000001.0"), false);
+        is(News.newer("1.0000000000000000000000000000001", "1.0"), true);
         if (a.length > 0) {  // what app/updates.py wrote
             final String[] w = a[1].split(",");
             try {

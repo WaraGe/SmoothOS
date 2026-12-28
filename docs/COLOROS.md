@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.2가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
+이 문서는 SmoothOS v0.0.3이 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -77,11 +77,22 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - `service call`로 투표하면 `overridePeakRefreshRateIfNeed()`가 `peak_refresh_rate`를 투표값에 맞춰 자동으로 올리므로, 투표 뒤에 `peak_refresh_rate`를 손으로 고칠 필요가 없습니다.
 - ColorOS 17의 `refresh_rate_config.xml` 기본 상한(`maxrefreshsettings="3"`)은 120Hz이고, `oplus_customize_screen_refresh_rate`가 7이어도 정책이 3으로 되돌립니다. OPD2515는 패널 자체가 최대 120Hz입니다.
 
+## 빠른 설정 타일 · 지원 주사율 · dumpsys display 진단 (v0.0.3)
+
+- **빠른 설정 타일 (`SmoothOsTileService`):** 알림창을 내려 1탭으로 전역 120Hz 투표(`service call oplusscreenmode 4 i32 1 i32 3`)를 켜고 끕니다. 상태 라벨은 `SmoothOS 120Hz 투표됨` / `SmoothOS 기본` / `SmoothOS 브로커 필요`이고, 보조 문구로 `투표 ≠ 실제 120Hz 고정`을 항상 보여 줍니다. 투표는 잠금이 아니며 TouchIdle·발열·AOD가 우선합니다. 브로커(보간 도우미)가 없고 임시 루팅도 없으면 크래시 없이 앱을 열어 연결을 안내합니다. 앱의 120Hz 투표 버튼과 `voteOn` 설정을 공유합니다.
+  - 타일은 **앱이 마지막으로 보낸 투표 성공 상태**만 기억합니다(시스템에 투표 상태를 조회할 공개 API가 없음). 재부팅하면 `SmoothOS 기본`으로 돌아가고, 자동 재투표(Broker)가 보낸 투표는 타일에 별도로 반영되지 않습니다.
+  - 벤치마크: `Kangmori/Hz120Switch`의 타일(기기 최고 지원 주사율 사용), `TingYuNya/SmoothNya`의 실기기 검증·정직한 상태 표시 철학.
+- **지원 주사율 자동 감지 (`Display.getSupportedModes()`):** 120Hz 페이지 상단에 `지원 주사율: 60 / 90 / 120 Hz (최대 120 Hz)`를 보여 줍니다. 앱별 지정 칩은 `Vrr.ladderSupported()`/`ladderUnsupported()`로 구성해, OPD2515(최대 120Hz)처럼 144/165Hz 모드가 없는 기기에서는 `120Hz / 90Hz / 기본(해제)`만 활성이고 `165Hz / 144Hz (미지원 가능)` 칩은 비활성(회색)입니다. 기본 선택은 최고 지원 주사율이고, 지원 목록을 읽지 못했을 때만 예전 `120 / 144 / 90` 칩을 그대로 보여 줍니다.
+- **`dumpsys display` 진단 (`mActiveModeId` · `PRIORITY_*`):** `Vrr.parseDisplayDumpsys()`가 `mActiveModeId=1`, `mDefaultModeId`, `PRIORITY_* -> ...` 줄을 파싱해 진단 요약에 추가합니다. 값은 제어문자 제거·공백 정리·120자 제한을 거치고 우선순위 이름은 중복을 버리며 최대 16개만 남깁니다. `Macyear/oplus_vrr_120hz-lock`의 실제 `dumpsys display` 예시(`PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }`, `mActiveModeId=1`)를 형식 근거로 삼았습니다. 출력은 고정 필터(`dumpsys display | grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_'`)로 작게 받습니다.
+- **전역 투표와 앱별 지정의 상호 배타 (자체 발굴):** `Kangmori/Hz120Switch`는 “전역 잠금이 켜져 있으면 앱별 지정이 효과가 없다”고 적고 있습니다. v0.0.3은 전역 120Hz 투표가 켜져 있는 동안 앱별 지정 접기에 경고를 표시하고 진단 요약에도 기록합니다(자동으로 투표를 끄지는 않음).
+- **`TouchIdle switch` vs `TouchIdleBean.mEnable` (자체 발굴):** `Macyear/oplus_vrr_120hz-lock` FAQ에 따르면 `dumpsys oplus_vrr_service`의 `TouchIdle switch: true`는 기기 능력 표시이고 실제 스위치는 `TouchIdleBean.mEnable`입니다. 앱은 mEnable을 우선 표시하며, 이 구분을 테스트로 고정했습니다.
+- **글꼴 배율·대화상자 감사:** Activity에서 시스템 글꼴 배율을 1.25×로 상한(본문/팝업 1.25×, 버튼/칩/입력 1.2×), 모든 팝업은 순수 `#FFFFFF`/`#000000` 불투명 배경·높이 상한(화면 55%)·스크롤 본문·하단 버튼 고정입니다.
+
 ## 다이얼로그/화면에서 확인하는 것
 
-- `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다.
+- `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다. (실제 스위치는 `mEnable`, `TouchIdle switch`는 기기 능력 표시)
 - `oplus_vrr_config.json`의 네 키 값과 없는 키를 표시합니다.
-- PID 1 마운트 네임스페이스의 마운트 상태, 현재 주사율/패널 최대 주사율, 실제 활성 모드(`cmd display get-active-mode 0`), 앱별 지정 마지막 요청, peak=1 전략 상태를 표시합니다.
+- PID 1 마운트 네임스페이스의 마운트 상태, 현재 주사율/패널 최대 주사율, 지원 주사율 목록(`Display.getSupportedModes()`), 실제 활성 모드(`cmd display get-active-mode 0`), `dumpsys display`의 `mActiveModeId`·`PRIORITY_*` 투표 요약, 앱별 지정 마지막 요청, peak=1 전략 상태, 마지막 120Hz 투표 상태를 표시합니다.
 - 진단 텍스트는 `Vrr.mask()`로 시리얼·MAC·IP·와이파이 이름·이메일·토큰·PEM 개인키·Bearer/Basic 인증·Cookie·lowerCamelCase 비밀키·따옴표 값·긴 16진수·IMEI류를 가린 뒤 복사합니다.
 
 ## 정직한 한계
@@ -92,12 +103,14 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - `service call oplusscreenmode`(4번 투표·12번 앱별)의 adb shell 권한 동작, `cmd display get-active-mode 0`의 셸 출력, `settings put` 반영, 자동 재투표의 실제 효과, `peak/min=1` 전략의 효과는 기기에서 확인이 필요합니다.
 - 앱별 지정·전역 투표는 메모리 상태라 재부팅 시 사라지며, 발열·AOD·TouchIdle이 더 우선할 수 있습니다.
 - 게임 어시스턴트 우회는 공식 문서·실기기 검증이 없는 커뮤니티 제보입니다.
+- v0.0.3의 빠른 설정 타일 표시·동작, 지원 주사율 감지, `dumpsys display` 필터 출력 형식, 전역 투표와 앱별 지정의 배타성, 글꼴 배율 상한·대화상자 렌더링은 OPD2515에서 확인 전입니다.
 
 ## 참고 자료
 
-- [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)
+- [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) — ColorOS 17 `TouchIdle` 키·`dumpsys oplus_vrr_service`, `dumpsys display`의 `PRIORITY_*`·`mActiveModeId` 형식, `TouchIdle switch` vs `TouchIdleBean.mEnable` FAQ
 - [Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)
 - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) — `oplusscreenmode` 4/12, rateId 표, `cmd display get-active-mode 0`, 투표 우선순위
-- [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) — 빌드별 `IOplusScreenMode` 트랜잭션 표(`tool/tx-tables.md`), 트랜잭션 13/25/17/18, `requestRefreshRateWithToken`
-- [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) — `peak_refresh_rate`/`min_refresh_rate=1` 최고 주사율 특수값과 앱별 지정
+- [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) — 빌드별 `IOplusScreenMode` 트랜잭션 표(`tool/tx-tables.md`), 트랜잭션 13/25/17/18, `requestRefreshRateWithToken`, OnePlus 16 `rateId 8 = 185Hz`
+- [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) — `peak_refresh_rate`/`min_refresh_rate=1` 최고 주사율 특수값, `Display.getSupportedModes()` 지원 모드 선택, 타일, 전역 잠금과 앱별 고정의 상호 배타
+- [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) — ColorOS 17 타일·상태 표시·실기기 검증 공개 방식 참고
 - [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25

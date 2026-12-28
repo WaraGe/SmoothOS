@@ -3,6 +3,7 @@ package dev.warage.smoothos;
 import static dev.warage.smoothos.Lang.t;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -34,6 +35,11 @@ public class GamesActivity extends Activity {
 
     private final List<App> apps = new ArrayList<>();
     private Set<String> chosen;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Ui.capped(base, 1.25f));
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -106,7 +112,7 @@ public class GamesActivity extends Activity {
             v.setPadding(p, 0, p, 0);
             v.setMinHeight(Ui.dp(v, 56));
             v.setTextColor(Ui.TEXT);
-            v.setTextSize(16);
+            Ui.size(v, 16, 1.25f);
             v.setCheckMarkTintList(Ui.tint());
             v.setText(Ui.two(a.name, a.game ? t("게임", "Game") : ""));
             v.setChecked(chosen.contains(a.pkg));

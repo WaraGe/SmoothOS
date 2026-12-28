@@ -3,10 +3,10 @@ package dev.warage.smoothos;
 import static dev.warage.smoothos.Lang.t;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -51,10 +51,10 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
-    private static final int[] APP_RATE_IDS = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90, Vrr.RATE_OFF};
+    private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
     private static final String[] THEME_VALUES = {"system", "light", "dark"};
     private static final String[] LANG_VALUES = {"system", "ko", "en", "zh-CN", "zh-TW", "ja", "th"};
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
@@ -98,8 +98,8 @@ public class MainActivity extends Activity {
     private Button reconnect, withdraw, check;
 
     // SmoothOS: ColorOS 17 refresh-rate work (no root and temporary root)
-    private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothActual, smoothNote, smoothResult, smoothKeys,
-            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult;
+    private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothModes, smoothActual, smoothNote, smoothResult, smoothKeys,
+            smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear;
@@ -115,6 +115,11 @@ public class MainActivity extends Activity {
     private boolean smoothFilling, smoothStarted;
     private volatile String smoothMessage = "";
     private static final boolean[] smoothOnce = {false};
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Ui.capped(base, 1.25f));
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -399,6 +404,7 @@ public class MainActivity extends Activity {
 
     private void smooth(LinearLayout in) {
         smoothFilling = true;
+        ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
         appListShown = null;  // the views are built again: the check boxes must be too
         appChecks.clear();
         appLabels.clear();
@@ -415,6 +421,8 @@ public class MainActivity extends Activity {
         in.addView(smoothMount); Ui.gap(smoothMount, 4);
         smoothRate = Ui.text(this, "", 14, Ui.TEXT);
         in.addView(smoothRate); Ui.gap(smoothRate, 4);
+        smoothModes = Ui.text(this, "", 14, Ui.TEXT);
+        in.addView(smoothModes); Ui.gap(smoothModes, 4);
         smoothActual = Ui.text(this, "", 14, Ui.TEXT);
         smoothActual.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         in.addView(smoothActual); Ui.gap(smoothActual, 4);
@@ -534,18 +542,38 @@ public class MainActivity extends Activity {
         f2b.addView(smoothAppList); Ui.gap(smoothAppList, 4);
         final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
         f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
-        smoothAppPkg = new EditText(this);
-        smoothAppPkg.setHint("com.example.game");
-        smoothAppPkg.setTextSize(15);
-        smoothAppPkg.setTextColor(Ui.TEXT);
-        smoothAppPkg.setHintTextColor(Ui.DIM);
-        smoothAppPkg.setSingleLine(true);
+        smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
         smoothAppPkg.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         f2b.addView(smoothAppPkg);
         final TextView rateLabel = Ui.bold(this, Lang.s("s_app_rate"), 14, Ui.TEXT);
         f2b.addView(rateLabel); Ui.gap(rateLabel, 16);
-        smoothAppRate = Ui.choice(this, f2b, APP_RATE, 14f, Lang.s("s_app_rate_120"), Lang.s("s_app_rate_144"), Lang.s("s_app_rate_90"), Lang.s("s_app_rate_off"));
-        smoothAppRate.check(APP_RATE);
+        // v0.0.3: chips follow the panel's real Display.getSupportedModes() list. Unsupported ladder rates are
+        // shown disabled with "(미지원 가능)" instead of inviting a pointless tap; highest supported rate is default.
+        final float[] modes = ColorOs.supportedHZ;
+        final int[] supported = Vrr.ladderSupported(modes);
+        final int[] unsupported = Vrr.ladderUnsupported(modes);
+        smoothAppRateIds = new int[supported.length + 1];
+        final String[] chipNames = new String[supported.length + 1];
+        for (int i = 0; i < supported.length; ++i) {
+            smoothAppRateIds[i] = Vrr.rateIdForHz(supported[i]);
+            chipNames[i] = Lang.s("s_app_rate_" + supported[i]);
+        }
+        smoothAppRateIds[supported.length] = Vrr.RATE_OFF;
+        chipNames[supported.length] = Lang.s("s_app_rate_off");
+        smoothAppRate = Ui.choice(this, f2b, APP_RATE, chipNames.length > 4 ? 12f : 14f, chipNames);
+        if (smoothAppRateIds.length > 0) smoothAppRate.check(APP_RATE);
+        if (unsupported.length > 0) {
+            final String[] un = new String[unsupported.length];
+            for (int i = 0; i < unsupported.length; ++i) un[i] = Lang.f("s_unsupported_chip", Lang.s("s_app_rate_" + unsupported[i]));
+            final RadioGroup dis = Ui.choice(this, f2b, UNSUPPORTED_CHIPS, 12f, un);
+            for (int i = 0; i < dis.getChildCount(); ++i) {
+                dis.getChildAt(i).setEnabled(false);
+                dis.getChildAt(i).setAlpha(.4f);
+            }
+        }
+        smoothAppModes = Ui.note(this, f2b, "", 10);
+        smoothAppVoteWarn = Ui.note(this, f2b, Lang.s("s_app_vote_blocks"), 8);
+        smoothAppVoteWarn.setVisibility(View.GONE);
         final LinearLayout f2bline = Ui.actions(this, f2b);
         Ui.gap(f2bline, 14);
         smoothAppApply = Ui.button(this, f2bline, Lang.s("s_app_apply"), true);
@@ -656,10 +684,9 @@ public class MainActivity extends Activity {
         smoothCredit = Ui.text(this, Lang.s("s_credit_text"), 13, Ui.TEXT);
         f8.addView(smoothCredit); Ui.gap(smoothCredit, 10);
         smoothLegal = Ui.button(this, f8, Lang.s("s_credit_legal"), false);
-        smoothLegal.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(Lang.s("s_credit_fold"))
-                .setItems(new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
-                        (d, i) -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]))
-                .setNegativeButton(Lang.s("s_close"), null).show());
+        smoothLegal.setOnClickListener(v -> Ui.list(this, Lang.s("s_credit_fold"),
+                new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
+                i -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]), Lang.s("s_close")));
         final LinearLayout f8line = Ui.actions(this, f8);
         Ui.gap(f8line, 4);
         smoothUpstream = Ui.button(this, f8line, Lang.s("s_credit_upstream"), false);
@@ -674,21 +701,15 @@ public class MainActivity extends Activity {
         final LinearLayout box = Ui.column(this);
         into.addView(box); Ui.gap(box, 12);
         box.addView(Ui.bold(this, label, 14, Ui.TEXT));
-        final EditText e = new EditText(this);
+        final EditText e = Ui.editText(this, "", 15, false);
         e.setText("null".equals(value) || "?".equals(value) ? "0" : value);
-        e.setTextSize(15);
-        e.setTextColor(Ui.TEXT);
-        e.setHintTextColor(Ui.DIM);
-        e.setSingleLine(true);
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         box.addView(e);
         return e;
     }
 
     private void confirm(String title, String message, Runnable yes) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton(Lang.s("s_ok"), (d, w) -> yes.run())
-                .setNegativeButton(Lang.s("s_cancel"), null).show();
+        Ui.dialog(this, title, message, Lang.s("s_ok"), yes, Lang.s("s_cancel"));
     }
 
     /** What the per-app section asked for: the ticked target apps, or the typed package name. */
@@ -712,7 +733,8 @@ public class MainActivity extends Activity {
             return;
         }
         final int checked = smoothAppRate.getCheckedRadioButtonId() - APP_RATE;
-        final int id = clear ? Vrr.RATE_OFF : APP_RATE_IDS[Math.max(0, Math.min(APP_RATE_IDS.length - 1, checked))];
+        final int id = clear ? Vrr.RATE_OFF
+                : (checked >= 0 && checked < smoothAppRateIds.length ? smoothAppRateIds[checked] : Vrr.RATE_120);
         act(() -> ColorOs.appRates(getApplicationContext(), targets, id));
     }
 
@@ -735,7 +757,7 @@ public class MainActivity extends Activity {
             smoothAppList.removeAllViews();
             for (String pkg : now) {
                 final CheckBox c = new CheckBox(this);
-                c.setTextSize(15);
+                Ui.size(c, 15, 1.2f);
                 c.setTextColor(Ui.TEXT);
                 c.setButtonTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.ACCENT, Ui.DIM}));
                 c.setMinHeight(Ui.dp(this, 44));
@@ -823,35 +845,24 @@ public class MainActivity extends Activity {
     }
 
     private void pasteBackup() {
-        final EditText input = new EditText(this);
-        input.setHint(Lang.s("s_backup_hint"));
-        input.setTextSize(13);
-        input.setSingleLine(false);
-        input.setMinLines(6);
-        input.setMaxLines(14);
-        final ScrollView box = new ScrollView(this);
-        final int pad = Ui.dp(this, 16);
-        input.setPadding(pad, pad, pad, pad);
-        box.addView(input);
-        new AlertDialog.Builder(this).setTitle(Lang.s("s_backup_fold")).setView(box)
-                .setPositiveButton(Lang.s("s_ok"), (d, w) -> {
-                    final String text = input.getText().toString();
-                    final Vrr.Backup b = Vrr.parseBackup(text);
-                    if (!b.ok) {
-                        Toast.makeText(this, Lang.s("s_backup_bad") + b.error, Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    new Thread(() -> {
-                        final ColorOs.Result r = ColorOs.importConfig(getApplicationContext(), b.config);
-                        main.post(() -> {
-                            Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
-                            Ui.applyTheme(this);
-                            build();
-                            refresh();
-                        });
-                    }, "smoothos-import").start();
-                })
-                .setNegativeButton(Lang.s("s_cancel"), null).show();
+        final EditText input = Ui.editText(this, Lang.s("s_backup_hint"), 13, true);
+        Ui.dialogView(this, Lang.s("s_backup_fold"), null, input, Lang.s("s_ok"), () -> {
+            final String text = input.getText().toString();
+            final Vrr.Backup b = Vrr.parseBackup(text);
+            if (!b.ok) {
+                Toast.makeText(this, Lang.s("s_backup_bad") + b.error, Toast.LENGTH_LONG).show();
+                return;
+            }
+            new Thread(() -> {
+                final ColorOs.Result r = ColorOs.importConfig(getApplicationContext(), b.config);
+                main.post(() -> {
+                    Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+                    Ui.applyTheme(this);
+                    build();
+                    refresh();
+                });
+            }, "smoothos-import").start();
+        }, Lang.s("s_cancel"));
     }
 
     /** Updates the SmoothOS page from cached state and the live broker status. Main thread, cheap. */
@@ -872,6 +883,14 @@ public class MainActivity extends Activity {
         Ui.say(smoothTouch, Lang.s("s_status_touchidle") + ": " + touch);
         Ui.say(smoothMount, Lang.s("s_status_mount") + ": " + (!rooted ? Lang.s("s_unknown") + " (" + Lang.s("s_badge_noroot") + ")" : ColorOs.mounted ? Lang.s("s_applied") + " (bind-mount)" : Lang.s("s_not_applied")));
         Ui.say(smoothRate, Lang.s("s_status_rate") + ": " + String.format(Locale.ROOT, "%.0f Hz / %.0f Hz", ColorOs.hz, ColorOs.maxHz));
+        final String modeList = Vrr.formatHzList(ColorOs.supportedHZ);
+        final String maxStr = String.format(Locale.ROOT, "%.0f Hz", ColorOs.maxHz);
+        Ui.say(smoothModes, modeList.isEmpty() ? Lang.s("s_modes_unknown") : Lang.f("s_modes_supported", modeList, maxStr));
+        if (smoothAppModes != null) {
+            Ui.say(smoothAppModes, modeList.isEmpty() ? Lang.s("s_modes_unknown") : Lang.f("s_app_modes", modeList, maxStr));
+            Ui.show(smoothAppModes, !modeList.isEmpty());
+        }
+        if (smoothAppVoteWarn != null) Ui.show(smoothAppVoteWarn, ColorOs.voteOn(this));
         final Vrr.ActiveMode active = ColorOs.activeMode;
         final String actual = active != null && active.parsed ? active.text() : Lang.s("s_unknown");
         Ui.say(smoothActual, Lang.s("s_actual_label") + ": " + actual);
@@ -1006,8 +1025,7 @@ public class MainActivity extends Activity {
     /** Off again until the user has read what it does. */
     private void agree(Choices.Item i) {
         refresh();
-        new AlertDialog.Builder(this).setTitle(t(i.ask[0], i.ask[1])).setMessage(t(i.ask[2], i.ask[3]))
-                .setPositiveButton(t(i.ask[4], i.ask[5]), (d, w) -> choose(i.key, "1")).setNegativeButton(t("취소", "Cancel"), null).show();
+        Ui.dialog(this, t(i.ask[0], i.ask[1]), t(i.ask[2], i.ask[3]), t(i.ask[4], i.ask[5]), () -> choose(i.key, "1"), t("취소", "Cancel"));
     }
 
     /** Words of the engine: Korean, "|", English. `before` them if there are any. */
@@ -1105,12 +1123,12 @@ public class MainActivity extends Activity {
             if (filling) return;
             if (!on) Packs.custom(getApplicationContext(), false);
             refresh();
-            if (on) new AlertDialog.Builder(this).setTitle(t("직접 만든 엔진을 허용할까요?", "Allow custom engines?"))
-                    .setMessage(t("엔진은 화면을 읽고 adb와 같은 권한으로 돕니다. AYN·레트로이드 기기에서는 루트 권한까지 쓸 수 있습니다. 나쁜 엔진은 기기의 정보를 빼내거나 망가뜨릴 수 있습니다.\n\n직접 만들었거나 믿는 사람이 만든 엔진만 넣으세요. 처음 보는 서명은 넣을 때 다시 묻습니다.", "An engine reads the screen and runs with the same rights as adb. On AYN and Retroid devices it can even use root. A bad one can steal data from the device or damage it.\n\nOnly put in engines you built yourself or that come from somebody you trust. You will be asked again about every new signature."))
-                    .setPositiveButton(t("허용", "Allow"), (d, w) -> {
+            if (on) Ui.dialog(this, t("직접 만든 엔진을 허용할까요?", "Allow custom engines?"),
+                    t("엔진은 화면을 읽고 adb와 같은 권한으로 돕니다. AYN·레트로이드 기기에서는 루트 권한까지 쓸 수 있습니다. 나쁜 엔진은 기기의 정보를 빼내거나 망가뜨릴 수 있습니다.\n\n직접 만들었거나 믿는 사람이 만든 엔진만 넣으세요. 처음 보는 서명은 넣을 때 다시 묻습니다.", "An engine reads the screen and runs with the same rights as adb. On AYN and Retroid devices it can even use root. A bad one can steal data from the device or damage it.\n\nOnly put in engines you built yourself or that come from somebody you trust. You will be asked again about every new signature."),
+                    t("허용", "Allow"), () -> {
                         Packs.custom(getApplicationContext(), true);
                         refresh();
-                    }).setNegativeButton(t("취소", "Cancel"), null).show();
+                    }, t("취소", "Cancel"));
         });
         tryNow = Ui.note(this, foldDll, "", 10);
         pick = Ui.button(this, foldDll, t("DLL 파일 넣기", "Use a DLL file"), false);
@@ -1143,10 +1161,9 @@ public class MainActivity extends Activity {
         if (p == null) return;
         Packs.asking = null;
         final String key = p.maker.substring(0, 16).replaceAll("(.{4})(?=.)", "$1 ");
-        new AlertDialog.Builder(this).setTitle(t("이 엔진을 만든 사람을 믿나요?", "Do you trust the maker of this engine?"))
-                .setMessage(t("엔진: ", "Engine: ") + p.name + "\n" + t("서명: ", "Signature: ") + key + "\n\n" + t("이 앱을 만든 사람의 엔진이 아닙니다. 직접 빌드했다면 빌드할 때 나온 서명과 같은지 확인하세요. 믿으면 이 서명의 다음 엔진은 묻지 않고 넣습니다.", "It is not from the maker of this app. If you built it, check that this is the signature the build printed. If you trust it, later engines with this signature are put in without asking."))
-                .setPositiveButton(t("믿고 쓰기", "Trust and use"), (d, w) -> new Thread(() -> Packs.trust(getApplicationContext(), p)).start())
-                .setNegativeButton(t("취소", "Cancel"), null).show();
+        Ui.dialog(this, t("이 엔진을 만든 사람을 믿나요?", "Do you trust the maker of this engine?"),
+                t("엔진: ", "Engine: ") + p.name + "\n" + t("서명: ", "Signature: ") + key + "\n\n" + t("이 앱을 만든 사람의 엔진이 아닙니다. 직접 빌드했다면 빌드할 때 나온 서명과 같은지 확인하세요. 믿으면 이 서명의 다음 엔진은 묻지 않고 넣습니다.", "It is not from the maker of this app. If you built it, check that this is the signature the build printed. If you trust it, later engines with this signature are put in without asking."),
+                t("믿고 쓰기", "Trust and use"), () -> new Thread(() -> Packs.trust(getApplicationContext(), p)).start(), t("취소", "Cancel"));
     }
 
     /** Which engine it is, and which one there is. */
@@ -1210,34 +1227,33 @@ public class MainActivity extends Activity {
     private void withdraw() {
         final boolean known = Starter.enrolled();
         final LinearLayout in = Ui.column(this);
-        in.setPadding(Ui.dp(this, 24), Ui.dp(this, 8), Ui.dp(this, 24), 0);
         final CheckBox key = new CheckBox(this);
         key.setText(t("열쇠도 지우기", "Delete the key, too"));
-        key.setTextSize(16);
+        Ui.size(key, 16, 1.2f);
+        key.setTextColor(Ui.TEXT);
+        key.setButtonTintList(Ui.tint());
         key.setMinHeight(Ui.dp(this, 48));
         key.setChecked(!known);
         if (known) in.addView(key);
-        final TextView about = new TextView(this);  // in the colours of the dialog
-        about.setText(t("기기가 이 앱을 아예 믿지 않게 합니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control 항목이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요. 지우지 않으면 다시 등록해도 목록이 늘지 않습니다.", "Makes the device stop trusting this app altogether. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next. If the key stays, registering again does not add another entry.").replace("fg-control", Which.KEY));
+        final TextView about = Ui.text(this, t("기기가 이 앱을 아예 믿지 않게 합니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control 항목이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요. 지우지 않으면 다시 등록해도 목록이 늘지 않습니다.", "Makes the device stop trusting this app altogether. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next. If the key stays, registering again does not add another entry.").replace("fg-control", Which.KEY), 15, Ui.TEXT);
         in.addView(about);
-        final ScrollView all = new ScrollView(this);
-        all.addView(in);
-        final AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(known ? t("등록을 해제할까요?", "Unregister?") : t("이 앱의 열쇠를 지울까요?", "Delete this app's key?"));
-        if (known) b.setMessage(t("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다.", "The app will no longer reconnect by itself, and it gives back the permissions to change system settings and to show over other apps. If the helper is not running now, they are given back at the next connection. The current connection stays, but once it is lost or the device restarts you have to register again on this device or connect with the installer on a PC."));
-        b.setView(all).setPositiveButton(known ? t("해제", "Unregister") : t("지우기", "Delete"), (d, w) -> {
-            final boolean forget = key.isChecked();
-            new Thread(() -> {
-                if (known) Starter.withdraw(getApplicationContext());
-                if (forget && !Starter.enrolled()) Starter.forgetKey(getApplicationContext());
-                keyed = Adb.hasKey();
-                if (forget && !keyed) main.post(() -> {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
-                    } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
-                    }
-                });
-            }).start();
-        }).setNegativeButton(t("취소", "Cancel"), null).show();
+        if (known) Ui.gap(about, 6);
+        Ui.dialogView(this, known ? t("등록을 해제할까요?", "Unregister?") : t("이 앱의 열쇠를 지울까요?", "Delete this app's key?"),
+                known ? t("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다.", "The app will no longer reconnect by itself, and it gives back the permissions to change system settings and to show over other apps. If the helper is not running now, they are given back at the next connection. The current connection stays, but once it is lost or the device restarts you have to register again on this device or connect with the installer on a PC.") : null,
+                in, known ? t("해제", "Unregister") : t("지우기", "Delete"), () -> {
+                    final boolean forget = key.isChecked();
+                    new Thread(() -> {
+                        if (known) Starter.withdraw(getApplicationContext());
+                        if (forget && !Starter.enrolled()) Starter.forgetKey(getApplicationContext());
+                        keyed = Adb.hasKey();
+                        if (forget && !keyed) main.post(() -> {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                            } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
+                            }
+                        });
+                    }).start();
+                }, t("취소", "Cancel"));
     }
 
     // ---- the app itself ----
@@ -1277,10 +1293,9 @@ public class MainActivity extends Activity {
         Ui.note(this, in, Lang.s("s_credit_text"), 0);
         Ui.note(this, in, t("프레임 보간: qoqoqi\n소스가 공개된 앱입니다. 라이선스는 GPL-3.0-or-later이고, 출처를 밝히면 소스를 공개하지 않고도 쓸 수 있는 예외가 있습니다. 보증은 없습니다.", "Frame interpolation by qoqoqi\nThe source is open. The license is GPL-3.0-or-later, with an exception for use without publishing the source if you name where it comes from. There is no warranty."), 0);
         Ui.note(this, in, t("보간 코드와 셰이더는 직접 만들었습니다. 엔진의 큰 구조는 MAKO FG의 공개 문서와, 소스가 공개되지 않은 프로그램을 디컴파일해 본 함수와 단계의 이름, 호출 순서를 참고했습니다. 엔진 DLL의 번호와 연결 방식은 lsfg-vk Android(MIT)를 바탕으로 맞췄습니다. 두 프로젝트와 LSFG의 셰이더는 들어 있지 않습니다.", "The interpolation code and shaders are our own. The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The numbers and bindings in the engine DLL follow lsfg-vk for Android (MIT). No shaders of either project, or of LSFG, are included."), 8);
-        Ui.button(this, in, t("전문 보기", "Read the full texts"), false).setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(t("출처와 라이선스", "Credits and licenses"))
-                .setItems(new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
-                        (d, i) -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]))
-                .setNegativeButton(t("닫기", "Close"), null).show());
+        Ui.button(this, in, t("전문 보기", "Read the full texts"), false).setOnClickListener(v -> Ui.list(this, t("출처와 라이선스", "Credits and licenses"),
+                new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
+                i -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]), t("닫기", "Close")));
         Ui.button(this, in, t("SmoothOS 소스 보기", "Open SmoothOS source"), false).setOnClickListener(v -> openUrl("https://github.com/" + Update.REPO));
         Ui.button(this, in, t("원본 소스 보기", "Open upstream source"), false).setOnClickListener(v -> openUrl("https://github.com/qoqoqi/android-frame-interpolation"));
     }
@@ -1292,7 +1307,7 @@ public class MainActivity extends Activity {
         } catch (java.io.IOException e) {
             s = t("읽지 못했습니다: ", "Could not read it: ") + e.getMessage();
         }
-        new AlertDialog.Builder(this).setTitle(name).setMessage(s).setPositiveButton(t("닫기", "Close"), null).show();
+        Ui.dialog(this, name, s, t("닫기", "Close"), null, null);
     }
 
     /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */
@@ -1301,9 +1316,9 @@ public class MainActivity extends Activity {
             final String r = Starter.report(getApplicationContext());
             main.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                new AlertDialog.Builder(this).setTitle(t("이 내용을 채워 설문지를 열까요?", "Open the form with this filled in?"))
-                        .setMessage(t("설문지가 열릴 때 아래 내용이 구글로 전달됩니다. 답은 설문지에서 제출을 눌러야 들어갑니다.\n\n", "When the form opens, the content below goes to Google. It counts as an answer only when you submit the form. It is written in Korean for the maker of the app: device, screen, app settings, connection state and recent errors.\n\n") + r)
-                        .setPositiveButton(t("열기", "Open"), (d, w) -> {
+                Ui.dialog(this, t("이 내용을 채워 설문지를 열까요?", "Open the form with this filled in?"),
+                        t("설문지가 열릴 때 아래 내용이 구글로 전달됩니다. 답은 설문지에서 제출을 눌러야 들어갑니다.\n\n", "When the form opens, the content below goes to Google. It counts as an answer only when you submit the form. It is written in Korean for the maker of the app: device, screen, app settings, connection state and recent errors.\n\n") + r,
+                        t("열기", "Open"), () -> {
                             String said = "";
                             try {
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
@@ -1314,8 +1329,7 @@ public class MainActivity extends Activity {
                                 said = t("설문지를 열지 못했습니다: ", "Could not open the form: ") + e.getMessage();
                             }
                             if (!said.isEmpty()) Toast.makeText(this, said, Toast.LENGTH_LONG).show();
-                        })
-                        .setNegativeButton(t("취소", "Cancel"), null).show();
+                        }, t("취소", "Cancel"));
             });
         }).start();
     }
@@ -1430,15 +1444,13 @@ public class MainActivity extends Activity {
                 return;
             }
             final String notes = Link.prefs.getString("latestNotes", "");
-            new AlertDialog.Builder(this).setTitle(Lang.s("s_update_q"))
-                    .setMessage(Lang.f("s_update_new", v) + (notes.isEmpty() ? "" : "\n\n" + (notes.length() > 1200 ? notes.substring(0, 1200) + "…" : notes)))
-                    .setPositiveButton(Lang.s("s_update_now"), (d, w) -> {
+            Ui.dialog(this, Lang.s("s_update_q"),
+                    Lang.f("s_update_new", v) + (notes.isEmpty() ? "" : "\n\n" + (notes.length() > 1200 ? notes.substring(0, 1200) + "…" : notes)),
+                    Lang.s("s_update_now"), () -> {
                         Link.prefs.edit().putString("popupSeen", v).apply();
                         Update.install(getApplicationContext());
                         refresh();
-                    })
-                    .setNegativeButton(Lang.s("s_update_later"), (d, w) -> Link.prefs.edit().putString("popupSeen", v).apply())
-                    .show();
+                    }, Lang.s("s_update_later"));
         });
     }
 

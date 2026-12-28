@@ -3,6 +3,7 @@ package dev.warage.smoothos;
 import static dev.warage.smoothos.Lang.t;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +40,11 @@ public class PairActivity extends Activity {
     private PairFinder finder;
     private int heard;      // the port of this device's open pairing dialog, 0 while none
     private boolean tried;  // a problem from before this screen is not about pairing
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Ui.capped(base, 1.25f));
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -109,7 +115,7 @@ public class PairActivity extends Activity {
         e.setHint(hint);
         e.setHintTextColor(Ui.DIM);
         e.setTextColor(Ui.TEXT);
-        e.setTextSize(18);
+        Ui.size(e, 18, 1.2f);
         e.setMinHeight(Ui.dp(this, 48));
         e.setInputType(InputType.TYPE_CLASS_NUMBER);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});

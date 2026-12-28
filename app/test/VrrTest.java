@@ -121,6 +121,103 @@ public class VrrTest {
         no(none.parsed, "no TouchIdle lines -> not parsed");
         is(none.timeout, -1);
         no(Vrr.parseDumpsys(null).parsed, "null");
+
+        // v0.0.3 audit: Unicode whitespace, overlong numbers not partially matched, bad controls cleaned,
+        // and `TouchIdle switch` (capability) kept apart from `TouchIdleBean.mEnable` (the real switch).
+        final Vrr.VrrState macyear = Vrr.parseDumpsys("TouchIdle\u00A0switch:\u00A0true\u00A0hw:\u00A0true\u00A0sw:\u00A0false\u00A0adfr:\u00A0true\n"
+                + "TouchIdleBean{\u00A0mEnable\u00A0=\u00A0false,\u00A0mHwEnable\u00A0=\u00A0false,\u00A0mSwEnable\u00A0=\u00A0false,\u00A0mTimeOut\u00A0=\u00A03500,\u00A0mLowestRate\u00A0=\u00A06000\u00A0}\n"
+                + "ConfigSource\u00A0=\u00A0SYSTEM_CONFIG\u0007\nSystemSource = /my_product/etc/oplus_vrr_config.json\nDataSource\u2003=\u2003data/system/oplus_vrr_config.json");
+        yes(macyear.parsed, "unicode whitespace dumpsys parsed");
+        is(macyear.touchIdleSwitch, Boolean.TRUE);
+        is(macyear.beanEnable, Boolean.FALSE);
+        is(macyear.beanHw, Boolean.FALSE);
+        is(macyear.beanSw, Boolean.FALSE);
+        is(macyear.sw, Boolean.FALSE);
+        is(macyear.timeout, 3500);
+        is(macyear.lowestRate, -1);  // 6000 is four digits: refused, not read as 600
+        is(macyear.configSource, "SYSTEM_CONFIG");
+        is(macyear.systemSource, "/my_product/etc/oplus_vrr_config.json");
+        is(macyear.dataSource, "data/system/oplus_vrr_config.json");
+        is(Vrr.parseOplusVrrDumpsys("TouchIdle switch: true hw: true sw: true").touchIdleSwitch, Boolean.TRUE);
+        is(Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true\nTouchIdleBean{ mEnable=false }").beanEnable, Boolean.FALSE);
+        no(Vrr.parseDumpsys("TouchIdleBean{ mLowestRate=999 }\nTouchIdle switch: true hw: true sw: true").parsed == false, "bean alone marks parsed");
+        final Vrr.VrrState huge = Vrr.parseDumpsys("TouchIdle switch: true hw: true sw: true\nTouchIdleBean{ mTimeOut=1234567 mLowestRate=1234 }");
+        is(huge.timeout, -1);
+        is(huge.lowestRate, -1);
+        no(Vrr.parseDumpsys("TouchIdle switch: TRUE hw: true sw: true").parsed, "case-sensitive booleans");
+        no(Vrr.parseDumpsys("TouchIdle switch: true hw: true").parsed, "missing sw not parsed");
+    }
+
+    private static void displayDump() {
+        final String dump = "DISPLAY MANAGER (dumpsys display)\n"
+                + "  mDefaultModeId=1\n"
+                + "  mActiveModeId=1\n"
+                + "DisplayModeDirector\n"
+                + "  Votes:\n"
+                + "    PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }\n"
+                + "    PRIORITY_APP_REQUEST_RENDER_FRAME_RATE_RANGE -> RenderVote{ mMinRefreshRate=0.0, mMaxRefreshRate=120.00001 }\n"
+                + "    PRIORITY_MEMC -> RefreshRateVote{ mRefreshRate=120.0 }\n"
+                + "    PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> duplicate ignored\n"
+                + "\u00A0\u00A0PRIORITY_HIGH_TEMPERATURE\u00A0->\u00A0Vote{ rate=60\u0007 }\n";
+        final Vrr.DisplayDump d = Vrr.parseDisplayDumpsys(dump);
+        yes(d.parsed, "display dump parsed");
+        is(d.activeModeId, 1);
+        is(d.defaultModeId, 1);
+        is(d.priorities.size(), 4);  // duplicate name skipped
+        is(d.priorities.get(0), "PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }");
+        is(d.priorities.get(2), "PRIORITY_MEMC -> RefreshRateVote{ mRefreshRate=120.0 }");
+        no(d.priorities.get(3).contains("\u0007"), "control char cleaned");
+        is(d.priorities.get(3), "PRIORITY_HIGH_TEMPERATURE -> Vote{ rate=60 }");
+
+        final Vrr.DisplayDump longDump = Vrr.parseDisplayDumpsys("mActiveModeId=2\nPRIORITY_X -> " + "a".repeat(300) + "\n");
+        is(longDump.priorities.size(), 1);
+        yes(longDump.priorities.get(0).length() <= "PRIORITY_X -> ".length() + 121, "priority clipped");
+        final StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 30; ++i) many.append("PRIORITY_N").append(i).append(" -> v").append(i).append("\n");
+        is(Vrr.parseDisplayDumpsys(many.toString()).priorities.size(), 16);
+        no(Vrr.parseDisplayDumpsys(null).parsed, "null display dump");
+        no(Vrr.parseDisplayDumpsys("nothing").parsed, "plain text display dump");
+        is(Vrr.parseDisplayDumpsys(null).activeModeId, -1);
+        is(Vrr.parseDisplayDumpsys("mActiveModeId=1234567\nPRIORITY_X -> v").activeModeId, -1);
+        is(Vrr.parseDisplayDumpsys("mActiveModeId:\u00A07\n").activeModeId, 7);
+        is(Vrr.parseDisplayDumpsys("PRIORITY_X: v").priorities.size(), 1);
+        is(Vrr.parseDisplayDumpsys("PRIORITY_Y =>").priorities.size(), 0);  // empty value skipped
+        is(Vrr.parseDisplayDumpsys("PRIORITY_BAD! -> v").priorities.size(), 0);
+        final Vrr.DisplayDump p = Vrr.parseDisplayDumpsys(dump);
+        final String masked = Vrr.mask("dumpsys display: mActiveModeId=1 · " + p.priorities.get(0) + "\npassword=hunter2");
+        yes(masked.contains("mActiveModeId=1"), "display line survives mask");
+        yes(masked.contains("PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE"), "priority line survives mask");
+        no(masked.contains("hunter2"), "secret masked in display summary");
+
+        // supported modes (v0.0.3)
+        final float[] modes = {120f, 60f, 90f};
+        is(Vrr.formatHzList(modes), "60 / 90 / 120 Hz");
+        is(Vrr.formatHzList(new float[]{60f, 60f, 120f}), "60 / 120 Hz");
+        is(Vrr.formatHzList(new float[0]), "");
+        is(Vrr.formatHzList(null), "");
+        is(Vrr.formatHzList(new float[]{Float.NaN, -1f, 0f, 2000f}), "");
+        is(Vrr.formatHzList(new float[]{120.00001f}), "120 Hz");
+        yes(Vrr.modesKnown(modes), "modes known");
+        no(Vrr.modesKnown(new float[0]), "empty modes unknown");
+        no(Vrr.modesKnown(new float[]{Float.NaN}), "NaN modes unknown");
+        yes(Vrr.rateSupported(120, modes), "120 supported");
+        yes(Vrr.rateSupported(120, new float[]{120.00001f}), "near 120 supported");
+        no(Vrr.rateSupported(144, modes), "144 unsupported on 120 panel");
+        no(Vrr.rateSupported(165, modes), "165 unsupported on 120 panel");
+        yes(Vrr.rateSupported(144, new float[0]), "unknown modes never disable");
+        is(java.util.Arrays.toString(Vrr.ladderSupported(modes)), "[120, 90]");
+        is(java.util.Arrays.toString(Vrr.ladderUnsupported(modes)), "[165, 144]");
+        is(java.util.Arrays.toString(Vrr.ladderSupported(new float[]{165f, 144f, 120f, 90f})), "[165, 144, 120, 90]");
+        is(Vrr.ladderUnsupported(new float[]{165f, 144f, 120f, 90f}).length, 0);
+        is(java.util.Arrays.toString(Vrr.ladderSupported(new float[0])), "[120, 144, 90]");
+        is(Vrr.ladderUnsupported(new float[0]).length, 0);
+        is(java.util.Arrays.toString(Vrr.ladderSupported(new float[]{60f})), "[]");
+
+        final String[] dargv = Vrr.displayDumpArgv();
+        is(dargv[0], "/system/bin/sh");
+        is(dargv[1], "-c");
+        yes(dargv[2].contains("dumpsys display") && dargv[2].contains("PRIORITY_"), "display dump filter");
+        is(Vrr.OP_DISPLAY_DUMP, 9);
     }
 
     private static void settings() {
@@ -287,6 +384,20 @@ public class VrrTest {
         final StringBuilder big = new StringBuilder(json);
         while (big.length() <= 65536) big.append(' ');
         no(Vrr.parseBackup(big.toString()).ok, "too long");
+
+        // v0.0.3 audit: U+2028/U+2029 escaped on export; Unicode whitespace outside JSON strings is refused.
+        final Vrr.Config sep = new Vrr.Config();
+        sep.theme = "a\u2028b\u2029c";
+        final String ex = Vrr.exportBackup(sep);
+        no(ex.contains("\u2028") || ex.contains("\u2029"), "line separators escaped");
+        yes(ex.contains("\\u2028") && ex.contains("\\u2029"), "escape spelled");
+        no(Vrr.parseBackup(ex).ok, "bad theme still refused after roundtrip");
+        no(Vrr.parseBackup(json + "\u00A0").ok, "NBSP trailing refused");
+        no(Vrr.parseBackup("\u00A0" + json).ok, "NBSP leading refused");
+        no(Vrr.parseBackup(json.replace(": ", ":\u00A0")).ok, "NBSP inside JSON refused");
+        no(Vrr.parseBackup(json.replace("\"schema\": 1", "\"schema\": 1\u2003")).ok, "ideographic space refused");
+        // a lone surrogate in a numeric field name is rejected cleanly
+        no(Vrr.parseBackup(json.replace("\"peakRefreshRate\"", "\"peakRefresh\ud800Rate\"")).ok, "surrogate field name refused");
     }
 
     private static void revote() {
@@ -365,6 +476,38 @@ public class VrrTest {
         no(mm.contains("mtok999"), "mToken masked");
         // ordinary diagnostic lines stay as they were
         yes(Vrr.mask("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false").equals("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false"), "normal diagnostics kept");
+
+        // v0.0.3 audit: UPPER_CASE, prefixed/hyphenated header names, Unicode spaces, extra token families, lone surrogates.
+        final String upper = "X-API-Key: abc123secret MY_SECRET_KEY=topsecret SECRET=hidden PROXY-AUTHORIZATION: Basic dXNlcjpwYXNz\n"
+                + "Password\u00A0=\u00A0unicodeSpacePw APIKEY: keyss Client_Secret='spaced secret'\n"
+                + "github_pat_abcdefghijklmnopqrstuvwxyz glpat-abcdefghijklmnop AIzaSyA1234567890abcdefghijklmnop xoxb-1234567890-abcdef\n"
+                + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz";
+        final String um = Vrr.mask(upper);
+        no(um.contains("abc123secret"), "X-API-Key masked");
+        no(um.contains("topsecret"), "MY_SECRET_KEY masked");
+        no(um.contains("hidden"), "SECRET masked");
+        no(um.contains("dXNlcjpwYXNz"), "Proxy-Authorization masked");
+        no(um.contains("unicodeSpacePw"), "unicode whitespace password masked");
+        no(um.contains("keyss"), "APIKEY masked");
+        no(um.contains("spaced secret"), "Client_Secret masked");
+        no(um.contains("github_pat_"), "github_pat masked");
+        no(um.contains("glpat-abcdefghijklmnop"), "glpat masked");
+        no(um.contains("AIzaSyA1234567890"), "google api key masked");
+        no(um.contains("xoxb-1234567890-abcdef"), "slack token masked");
+        no(um.contains("eyJhbGciOiJIUzI1NiJ9"), "jwt masked");
+        final String weird = Vrr.mask("token=\ud800abc\u0007 password=ok\uD83D\uDE00");
+        yes(weird.contains("[masked]"), "surrogate input still masked");
+        final String diag = "mActiveModeId=1 PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }\n"
+                + "ConfigSource = SYSTEM_CONFIG SystemSource = /my_product/etc/oplus_vrr_config.json\n"
+                + "mTimeOut=3500 mLowestRate=60 peak_refresh_rate: 120.00001 touch_idle=false";
+        is(Vrr.mask(diag), diag);
+        // v0.0.3 audit: long innocuous words must not trigger quadratic email/key backtracking.
+        final String longWord = "z".repeat(20000) + "=x";
+        is(Vrr.mask(longWord), longWord);
+        is(Vrr.mask("a".repeat(20000)), "[hex]");
+        // many unterminated PEM markers must stay fast and be masked to the end.
+        final String pemMarkers = "-----BEGIN RSA PRIVATE KEY-----\n".repeat(500);
+        is(Vrr.mask(pemMarkers), "[private-key]");
     }
 
     private static void perApp() {
@@ -452,6 +595,35 @@ public class VrrTest {
         no(Vrr.parseActiveMode("Refresh Rate: 0.00 Hz").parsed, "zero rate not parsed");
         is(Vrr.parseActiveMode("error: unknown").text(), "error: unknown");
 
+        // v0.0.3 audit: Unicode whitespace, clean raw text, overlong numbers not partially matched.
+        final Vrr.ActiveMode nb = Vrr.parseActiveMode("Mode\u00A0ID:\u00A05,\u00A0Resolution:\u00A01216\u00A0x\u00A02640,\u00A0Refresh\u00A0Rate:\u00A0165.000000\u00A0Hz");
+        yes(nb.parsed, "unicode whitespace active mode");
+        is(nb.id, 5);
+        is(nb.hz, 165.0f);
+        is(nb.width, 1216);
+        is(nb.height, 2640);
+        final Vrr.ActiveMode dirty = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz\u0000\u0007\n<script>");
+        is(dirty.text(), "120.00 Hz (Mode ID 1)");
+        no(dirty.raw.contains("\u0007") || dirty.raw.contains("\n"), "raw sanitized");
+        no(Vrr.parseActiveMode("Mode ID: 123456, Refresh Rate: 120.00 Hz").parsed, "overlong mode id not partial");
+        final Vrr.ActiveMode ovw = Vrr.parseActiveMode("Mode ID: 1, Resolution: 168000x2520, Refresh Rate: 120.00 Hz");
+        is(ovw.width, -1);
+        is(ovw.height, -1);
+        no(ovw.text().contains("16800"), "overlong width not partial");
+        no(Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.1234567 Hz").parsed, "7 decimals not parsed");
+        no(Vrr.parseActiveMode("Mode{id=2, refreshRate=1200}").parsed, "absurd fallback");
+        no(Vrr.parseActiveMode("Mode{id=123456, refreshRate=120.0}").parsed, "overlong fallback id");
+        yes(Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz").raw.length() <= 200, "raw shortened");
+        yes(Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz" + "x".repeat(500)).raw.length() <= 201, "long raw clipped");
+
+        // v0.0.3 audit: package allowlist vs Unicode whitespace, surrogates and look-alike dots.
+        no(Vrr.validPackage("com.x\u00A0y"), "NBSP refused");
+        no(Vrr.validPackage("com.x\u2003"), "ideographic space refused");
+        no(Vrr.validPackage("com.x\ud800"), "surrogate refused");
+        no(Vrr.validPackage("com.x\uFF0Egame"), "fullwidth dot refused");
+        is(Vrr.parseRateId("3\u00A0"), -1);
+        is(Vrr.parseRateId("\uFF13"), -1);
+
         // The boolean `service call` returns: second word of Result: Parcel( ... ).
         is(Vrr.serviceResult("Result: Parcel( 00000000 00000001 '........')"), Boolean.TRUE);
         is(Vrr.serviceResult("Result: Parcel(\n  00000000 00000001 '........')"), Boolean.TRUE);
@@ -460,6 +632,15 @@ public class VrrTest {
         is(Vrr.serviceResult("Error: not found"), null);
         is(Vrr.serviceResult(null), null);
         is(Vrr.serviceResult("Result: Parcel()"), null);
+        // v0.0.3 audit: quoted payload cannot pose as the boolean words; Unicode whitespace; missing words.
+        is(Vrr.serviceResult("Result: Parcel( 00000000 00000001 '0000000a')"), Boolean.TRUE);
+        is(Vrr.serviceResult("Result: Parcel( 00000000 0000000a '00000001')"), null);
+        is(Vrr.serviceResult("Result\u00A0:\u00A0Parcel(\u00A000000000\u00A000000001\u00A0'...')"), Boolean.TRUE);
+        is(Vrr.serviceResult("Result: Parcel( 00000000 00000001)"), Boolean.TRUE);
+        is(Vrr.serviceResult("Result: Parcel( 00000000)"), null);
+        is(Vrr.serviceResult("Result: Parcel(null)"), null);
+        is(Vrr.serviceResult("Result: Parcel('00000000 00000001')"), null);
+        is(Vrr.serviceResult("Result: Parcel( 00000001 00000000 'x')"), Boolean.FALSE);
     }
 
     private static void languages() {
@@ -472,6 +653,9 @@ public class VrrTest {
         }
         yes(Lang.rowCount() >= 100, "enough SmoothOS sentences: " + Lang.rowCount());
         Lang.set("ko"); is(Lang.s("tab_home"), "홈");
+        is(Lang.s("s_tile_voted"), "SmoothOS 120Hz 투표됨");
+        is(Lang.s("s_tile_default"), "SmoothOS 기본");
+        is(Lang.s("s_tile_need"), "SmoothOS 브로커 필요");
         Lang.set("en"); is(Lang.s("tab_home"), "Home");
         Lang.set("zh-CN"); is(Lang.s("tab_home"), "主页");
         Lang.set("zh-TW"); is(Lang.s("tab_home"), "首頁");
@@ -494,11 +678,18 @@ public class VrrTest {
         yes(Lang.f("s_revote_stats", 3, "now").contains("3") && Lang.f("s_revote_stats", 3, "now").contains("now"), "f two args");
         yes(Lang.f("s_app_applied", 2, "120Hz").contains("2") && Lang.f("s_app_applied", 2, "120Hz").contains("120Hz"), "f per-app summary");
         yes(Lang.f("s_app_assigned", "120Hz").contains("120Hz"), "f assigned");
-        // v0.0.2 credit text names the right version in all six languages
+        // v0.0.3 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.0.2"), "credit version 0.0.2 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.3"), "credit version 0.0.3 in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
+            no(Lang.s("s_credit_text").contains("v0.0.2"), "old credit version 0.0.2 gone in " + code);
+            for (String key : new String[]{"s_tile_voted", "s_tile_default", "s_tile_need", "s_tile_working", "s_tile_caveat",
+                    "s_modes_supported", "s_modes_unknown", "s_app_modes", "s_unsupported_chip", "s_app_rate_165", "s_app_vote_blocks"}) {
+                yes(Lang.s(key) != null && !Lang.s(key).trim().isEmpty() && !Lang.s(key).equals(key), "v0.0.3 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_modes_supported", "60 / 90 / 120 Hz", "120 Hz").contains("120 Hz"), "modes format " + code);
+            yes(Lang.f("s_unsupported_chip", "144Hz").contains("144Hz"), "unsupported chip format " + code);
         }
         Lang.set("system");
     }
@@ -507,6 +698,7 @@ public class VrrTest {
         languages();
         patch();
         dumpsys();
+        displayDump();
         settings();
         backup();
         revote();

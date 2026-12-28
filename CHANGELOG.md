@@ -1,5 +1,38 @@
 # 변경 내역
 
+## 0.0.3 (2026-12-28)
+
+`v0.0.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 3). 상단 **빠른 설정 타일**, 기기 **지원 주사율 자동 감지**, `dumpsys display` 진단, 글꼴 배율·대화상자·보안/파서 심층 감사를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**
+
+### 새 기능
+
+- **빠른 설정 타일 (`SmoothOsTileService`) — v0.0.3:** 알림창을 내려 1탭으로 **120Hz 투표 켜기/끄기**. 상태 라벨은 정직합니다: `SmoothOS 120Hz 투표됨` / `SmoothOS 기본` / `SmoothOS 브로커 필요`, 보조 문구는 `투표 ≠ 실제 120Hz 고정`(TouchIdle·발열·AOD가 더 우선할 수 있음). 브로커 미연결·루트 없음·요청 실패 시 크래시 없이 앱을 열어 안내합니다. 앱의 120Hz 투표 버튼과 같은 `voteOn` 상태를 공유하고 `TileService.requestListeningState`로 즉시 갱신합니다. (benchmark: Kangmori/Hz120Switch·TingYuNya/SmoothNya)
+- **지원 주사율 자동 감지 (`Display.getSupportedModes`) — v0.0.3:** 120Hz 페이지에 `지원 주사율: 60 / 90 / 120 Hz (최대 120 Hz)`를 표시합니다(6개 언어). 앱별 지정 칩은 기기 지원 목록에 맞춰 자동 구성되어, OPD2515(최대 120Hz)에서는 `120Hz / 90Hz / 기본(해제)`만 활성이고 `165Hz / 144Hz (미지원 가능)` 칩은 비활성(회색)으로 표시합니다. 기본 선택은 최고 지원 주사율이며 165Hz 칩도 추가했습니다. 지원 목록을 읽지 못한 경우에만 예전처럼 `120 / 144 / 90`을 표시합니다.
+- **`dumpsys display` 간단 진단 — v0.0.3:** `mActiveModeId`/`mDefaultModeId`와 `PRIORITY_*` 투표 줄(`PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ ... }` 등)을 안전하게 파싱해 진단 요약에 `dumpsys display: mActiveModeId=1 · PRIORITY_* N건: ...`으로 추가합니다. 제어문자·서로게이트 제거, 값당 120자·16개 제한, `Vrr.mask` 통과를 테스트했습니다. 고정 필터(`OP_DISPLAY_DUMP`, `dumpsys display | grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_'`)로 작은 출력만 받습니다.
+- **자체 발굴 (`web_search` 1회) — v0.0.3:**
+  - `Kangmori/Hz120Switch` 실측: **전역 잠금과 앱별 고정은 상호 배타** — 전역 120Hz 투표가 켜져 있으면 앱별 지정이 덮일 수 있습니다. 이제 앱별 지정 접기에 경고를 표시하고 진단 요약에도 기록합니다.
+  - `Macyear/oplus_vrr_120hz-lock`: `dumpsys display`의 `PRIORITY_*`·`mActiveModeId` 형식과 "`TouchIdle switch`는 기기 능력 표시이고 실제 스위치는 `TouchIdleBean.mEnable`" FAQ를 문서화하고 테스트로 고정했습니다. 지원 모드 칩 자동 구성도 Hz120Switch의 `Display.getSupportedModes()` 방식에서 착안했습니다.
+  - `tryptz/Force165hz-Oneplus-15-NoRoot`: OnePlus 16(`refresh_rate_config.xml` v20260902)의 `rateId 8 = 185Hz`를 문서에 기록했습니다(OPD2515에는 해당 없음).
+
+### 보안·파서·UI/UX 심층 감사
+
+- **글꼴 배율·화면 크기 예산:** Activity `attachBaseContext`에서 시스템 글꼴 배율을 1.25×로 상한. 본문/팝업 1.25×, 버튼/칩/입력 1.2×를 `px`로 계산합니다. 세로 부모의 모든 버튼은 전체 폭 + 줄바꿈(최대 4줄), 접이식 헤더는 좌측 정렬 + 최대 5줄, 칩은 2줄, 라디오 목록은 3줄까지 줄바꿈합니다. 360dp 폰과 태블릿 가로모드에서 잘리지 않도록 여백을 점검했습니다.
+- **대화상자 안전성:** 모든 `AlertDialog`를 순수 `#FFFFFF`/`#000000` 불투명 배경의 커스텀 `Dialog` 도우미(`Ui.dialog`/`dialogView`/`list`)로 교체했습니다. 제목은 고정, 본문은 한 번 측정해 화면 높이의 55% 이내(최소 96dp)로 상한, `ScrollView`로 스크롤, 하단 버튼 행은 `weight=0`으로 스크롤 밖에 고정합니다(재측정·`requestLayout` 반복 없음). 입력칸도 순수 색 배경으로 통일했고 등록 해제 대화상자의 기본 TextView 색이 테마와 어긋나던 문제를 고쳤습니다.
+- **`Vrr.mask`:** `X-API-Key`, `MY_SECRET_KEY`, `SECRET`, `APIKEY`, `Client_Secret`, `PROXY-AUTHORIZATION`, `Password`(NBSP 구분) 같은 대문자·접두·하이픈 키와 `secretValue`/`tokenValue`까지 마스킹합니다. `github_pat_`, `glpat-`, `xox[baprs]-`, `AIza…`, `sk_`/`pk_`/`rk_`, JWT 토큰과 `Authorization`/`Cookie` 헤더 전체를 가립니다. 유니코드 공백·단독 서로게이트 입력에서도 예외 없이 가리며, 정상 진단 줄(`mActiveModeId`, `PRIORITY_*`, `mTimeOut`, `peak_refresh_rate`, `ConfigSource`, `SystemSource`)은 그대로 둡니다.
+- **`Vrr.parseDumpsys`/`parseOplusVrrDumpsys`:** 유니코드 공백(NBSP·전각 공백) 허용, 제어문자 제거, `mTimeOut`/`mLowestRate` 자릿수 초과 시 부분 일치 금지, 512KB 상한. `TouchIdle switch`(능력)와 `TouchIdleBean.mEnable`(실제 스위치)를 구분하는 회귀 테스트를 추가했습니다.
+- **`Vrr.parseActiveMode`:** 유니코드 공백 허용, `raw`의 제어문자 제거·200자 제한, `Mode ID`/해상도/fallback `refreshRate`의 자릿수 초과 부분 일치 금지, 소수 6자리까지, `Mode ID` 미확인 시 미파싱.
+- **`Vrr.serviceResult`:** 따옴표 ASCII 페이로드 안의 가짜 `00000001`을 무시하고 그 앞 32비트 워드만 읽으며 유니코드 공백을 허용합니다.
+- **백업 JSON:** `exportBackup`이 U+2028/U+2029도 `\uXXXX`로 이스케이프합니다. `parseBackup`의 JSON 바깥 유니코드 공백·서로게이트 필드명 거부 회귀 테스트를 추가했습니다.
+- **`News.tagVersion`/`newer`:** 유니코드 공백·비ASCII 숫자·서로게이트·제어문자를 거부하고 임의 길이 숫자 비교를 테스트로 고정했습니다.
+- **`Vrr.perAppArgv`/`validPackage`/`parseRateId`:** NBSP·전각 공백·서로게이트·전각 점을 거부하는 테스트를 추가했습니다.
+- **6개 언어·문서:** 타일 상태 5종, 지원 주사율, 미지원 칩, 165Hz 칩, 전역 투표 경고 등 신규 문자열을 6개 언어로 추가하고 `s_credit_text`를 v0.0.3으로 갱신했습니다. README 6종·`THIRD_PARTY.md`·`docs/COLOROS.md`·`CHANGELOG.md`를 최신화했습니다. 순수 단색 배경·접이식 설정을 유지합니다.
+- **테스트:** `VrrTest` 1,883검사(기존 1,588 + 295), `NewsTest` 확장, `tools/test.sh` versionCode 3 검사. 전체 `bash tools/test.sh`와 `app/build.py` 통과.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 빠른 설정 타일 동작·타일 라벨 표시, 지원 주사율 감지, `dumpsys display` 필터 출력 형식, 전역 투표와 앱별 지정의 배타성, 글꼴 배율 상한과 새 대화상자 렌더링은 기기에서 확인이 필요합니다.
+- 타일은 앱이 마지막으로 보낸 투표 상태만 기억합니다(시스템이 투표 자체를 조회할 공개 API가 없음). 재부팅 후에는 타일이 `SmoothOS 기본`으로 돌아가며 자동 재투표(Broker)가 보낸 투표도 타일에는 별도로 표시되지 않습니다.
+
 ## 0.0.2 (2026-12-28)
 
 `v0.0.1` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 2). 해외 ColorOS 17 실측 자료에서 확인된 **비루팅 앱별 주사율 지정**과 **실제 활성 모드 검증**, **최고 주사율 특수값 1 전략**을 추가하고 앱 자체 감사에서 찾은 버그를 고쳤습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**

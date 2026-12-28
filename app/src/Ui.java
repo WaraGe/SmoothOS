@@ -4,11 +4,14 @@ import static dev.warage.smoothos.Lang.t;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -17,13 +20,18 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -71,10 +79,37 @@ final class Ui {
         return Math.round(d * c.getResources().getDisplayMetrics().density);
     }
 
+    /** A context whose system font scale is capped (1.25x for popups and lists, so huge accessibility fonts still fit). */
+    static Context capped(Context base, float cap) {
+        final Configuration c = new Configuration(base.getResources().getConfiguration());
+        final float fs = c.fontScale > 0f ? c.fontScale : 1f;
+        if (fs <= cap) return base;
+        c.fontScale = cap;
+        try {
+            return base.createConfigurationContext(c);
+        } catch (RuntimeException e) {
+            return base;
+        }
+    }
+
+    static float fontScale(Context c) {
+        final float f = c.getResources().getConfiguration().fontScale;
+        return f > 0f ? f : 1f;
+    }
+
+    /** Text size in pixels with the system font scale capped: buttons/chips 1.2x, body/popups 1.25x. */
+    static float pxForSp(Context c, float sp, float cap) {
+        return sp * c.getResources().getDisplayMetrics().density * Math.min(fontScale(c), cap);
+    }
+
+    static void size(TextView t, float sp, float cap) {
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, pxForSp(t.getContext(), sp, cap));
+    }
+
     static TextView text(Context a, String s, float sp, int color) {
         TextView t = new TextView(a);
         t.setText(s);
-        t.setTextSize(sp);
+        size(t, sp, 1.25f);
         t.setTextColor(color);
         t.setLineSpacing(0, 1.15f);
         return t;
@@ -192,21 +227,23 @@ final class Ui {
         final Button b = new Button(a);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(16);
+        size(b, 16, 1.2f);
         b.setMinHeight(dp(a, 48));
         b.setMinimumHeight(dp(a, 48));
         b.setMinWidth(dp(a, 120));
-        b.setPadding(dp(a, 20), dp(a, 8), dp(a, 20), dp(a, 8));
+        b.setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 8));
+        b.setSingleLine(false);
         b.setStateListAnimator(null);
         b.setElevation(0);
         look(b, primary);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         l.topMargin = into.getOrientation() == LinearLayout.VERTICAL ? dp(a, 12) : 0;  // in a line, the line has the space above
-        if (into.getOrientation() == LinearLayout.VERTICAL && "stack".equals(into.getTag())) {
+        if (into.getOrientation() == LinearLayout.VERTICAL) {
+            // A full-width button wraps its label instead of running past the edge of a 360 dp screen.
             l.width = ViewGroup.LayoutParams.MATCH_PARENT;
             b.setMinimumWidth(0);
             b.setMinWidth(0);
-        } else if (into.getOrientation() == LinearLayout.HORIZONTAL && "row".equals(into.getTag())) {
+        } else if ("row".equals(into.getTag())) {
             // share the row equally and wrap the label inside the half instead of being cut off at the edge
             l.width = 0;
             l.weight = 1;
@@ -227,7 +264,7 @@ final class Ui {
     static Switch toggle(Context a, LinearLayout into, String name, String about, boolean on) {
         final Switch w = new Switch(a);
         w.setText(two(name, about));
-        w.setTextSize(16);
+        size(w, 16, 1.25f);
         w.setTextColor(TEXT);
         w.setLineSpacing(0, 1.12f);
         w.setGravity(Gravity.CENTER_VERTICAL);
@@ -274,8 +311,12 @@ final class Ui {
             r.setText(names[i]);
             r.setButtonDrawable(null);
             r.setGravity(Gravity.CENTER);
-            r.setTextSize(textSp);
+            size(r, textSp, 1.2f);
+            r.setSingleLine(false);
             r.setMinHeight(dp(a, 48));
+            r.setMinimumHeight(dp(a, 48));
+            r.setMinWidth(0);
+            r.setMinimumWidth(0);
             r.setPadding(p, p, p, p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));
             r.setBackground(press(a, 0, TEXT, 9));  // not teal: "off" can be the chosen one
@@ -300,7 +341,8 @@ final class Ui {
             r.setText(names[i]);
             r.setButtonDrawable(null);
             r.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            r.setTextSize(15);
+            size(r, 15, 1.2f);
+            r.setSingleLine(false);
             r.setMinHeight(dp(a, 44));
             r.setPadding(dp(a, 14), p, dp(a, 14), p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));
@@ -316,6 +358,8 @@ final class Ui {
     /** A line that opens and closes a body below it (closed to begin with). Returns the body; add its views there. */
     static LinearLayout fold(Context a, LinearLayout into, String title) {
         final Button head = button(a, into, "\u25B8  " + title, false);
+        head.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        head.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
         head.setContentDescription(title);
         head.setStateDescription(t("접힘", "closed"));
         final LinearLayout body = column(a);
@@ -473,6 +517,159 @@ final class Ui {
                 }
             }
         }
+    }
+
+    /** A single-line or multi-line input in the app's solid theme (no system underline that clashes with white/black). */
+    static EditText editText(Context a, String hint, float sp, boolean multiline) {
+        final EditText e = new EditText(a);
+        e.setHint(hint);
+        e.setHintTextColor(DIM);
+        e.setTextColor(TEXT);
+        size(e, sp, 1.2f);
+        e.setBackground(shape(a, FIELD, 10, LINE));
+        final int p = dp(a, 12);
+        e.setPadding(p, p, p, p);
+        if (multiline) {
+            e.setSingleLine(false);
+            e.setGravity(Gravity.TOP | Gravity.START);
+            e.setMinLines(5);
+            e.setMaxLines(12);
+            e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            e.setVerticalScrollBarEnabled(true);
+        } else {
+            e.setSingleLine(true);
+            e.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        }
+        return e;
+    }
+
+    // ---- dialogs: pure opaque #FFFFFF/#000000, capped height, scrolling body, fixed bottom buttons ----
+
+    /** A confirmation or message dialog in the app's colours. */
+    static Dialog dialog(Activity a, String title, CharSequence message, String positive, Runnable onPositive, String negative) {
+        return dialogView(a, title, message, null, positive, onPositive, negative);
+    }
+
+    /** A dialog with a message and/or a custom view in the scrolling body. */
+    static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative) {
+        final LinearLayout body = column(a);
+        if (message != null && message.length() > 0) {
+            final TextView m = text(a, message.toString(), 16, TEXT);
+            m.setLineSpacing(0, 1.15f);
+            body.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (content != null) {
+            final LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (body.getChildCount() > 0) cl.topMargin = dp(a, 12);
+            body.addView(content, cl);
+        }
+        return show(a, title, body, positive, onPositive, negative);
+    }
+
+    /** A list of choices in the same dialog shell (licence texts, etc.). */
+    static Dialog list(Activity a, String title, String[] items, java.util.function.IntConsumer onPick, String negative) {
+        final LinearLayout body = column(a);
+        final Dialog[] dlg = new Dialog[1];
+        for (int i = 0; i < items.length; ++i) {
+            final int k = i;
+            final Button b = button(a, body, items[i], false);
+            b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            b.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
+            b.setOnClickListener(v -> {
+                if (dlg[0] != null) dlg[0].dismiss();
+                if (onPick != null) onPick.accept(k);
+            });
+        }
+        final Dialog d = show(a, title, body, null, null, negative);
+        dlg[0] = d;
+        return d;
+    }
+
+    private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative) {
+        final Dialog d = new Dialog(a);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        final int pad = dp(a, 18);
+        final boolean hasTitle = title != null && !title.isEmpty();
+        final LinearLayout root = column(a);
+        root.setBackgroundColor(CARD);
+        root.setPadding(pad, dp(a, 16), pad, dp(a, 14));
+        if (hasTitle) {
+            final TextView t = bold(a, title, 18, TEXT);
+            t.setAccessibilityHeading(true);
+            root.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        final ScrollView scroll = new ScrollView(a);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setDefaultFocusHighlightEnabled(false);
+        scroll.addView(body, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int top = hasTitle ? dp(a, 12) : 0;
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) scroll.getLayoutParams();
+        slp.topMargin = top;
+
+        final LinearLayout buttons = line(a);
+        buttons.setTag("row");
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        final Dialog[] self = new Dialog[1];
+        if (negative != null) {
+            final Button n = button(a, buttons, negative, false);
+            n.setOnClickListener(v -> {
+                if (self[0] != null) self[0].dismiss();
+            });
+        }
+        if (positive != null) {
+            final Button p = button(a, buttons, positive, true);
+            if (negative != null) sep(p, 8);
+            p.setOnClickListener(v -> {
+                if (self[0] != null) self[0].dismiss();
+                if (onPositive != null) onPositive.run();
+            });
+        }
+        if (buttons.getChildCount() > 0) {
+            root.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            gap(buttons, 12);
+        }
+        d.setContentView(root);
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+        self[0] = d;
+
+        final int screenW = a.getResources().getDisplayMetrics().widthPixels;
+        final int screenH = a.getResources().getDisplayMetrics().heightPixels;
+        int width = Math.min(screenW - dp(a, 24), dp(a, 520));
+        if (width < dp(a, 200)) width = screenW;
+        final int innerW = Math.max(dp(a, 160), width - pad * 2);
+        // One measure pass for the body's natural height (skipped for very long text, which always caps);
+        // the body is capped so the buttons stay on screen.
+        final int natural;
+        if (body.getChildCount() == 1 && body.getChildAt(0) instanceof TextView
+                && ((TextView) body.getChildAt(0)).getText().length() > 4000) {
+            natural = Integer.MAX_VALUE;
+        } else {
+            body.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            natural = body.getMeasuredHeight();
+        }
+        final int maxBody = Math.max(dp(a, 96), Math.min(Math.round(screenH * 0.55f), screenH - dp(a, 220)));
+        final int bodyH = Math.max(dp(a, 24), Math.min(natural, maxBody));
+        final LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH);
+        flp.topMargin = top;
+        scroll.setLayoutParams(flp);
+        final Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(CARD));
+            final WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = width;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.CENTER;
+            lp.dimAmount = 0.55f;
+            lp.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+            w.setAttributes(lp);
+            w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        return d;
     }
 
     private Ui() {

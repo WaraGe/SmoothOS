@@ -50,7 +50,9 @@ final class ColorOs {
     static volatile String diag = "";
     static volatile String diagAt = "";
     static volatile float hz, maxHz;
+    static volatile float[] supportedHZ = new float[0];
     static volatile Vrr.ActiveMode activeMode = new Vrr.ActiveMode();
+    static volatile Vrr.DisplayDump displayDump = new Vrr.DisplayDump();
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
 
@@ -139,7 +141,7 @@ final class ColorOs {
 
     // ------------------------------------------------------------------ state
 
-    /** Cheap, no process: current and maximum refresh rate of the default display. */
+    /** Cheap, no process: current and maximum refresh rate of the default display, and its supported rates. */
     static void readDisplay(Context c) {
         try {
             final DisplayManager dm = c.getSystemService(DisplayManager.class);
@@ -147,7 +149,18 @@ final class ColorOs {
             if (d == null) return;
             hz = d.getRefreshRate();
             float mx = 0;
-            for (Display.Mode m : d.getSupportedModes()) mx = Math.max(mx, m.getRefreshRate());
+            final Display.Mode[] modes = d.getSupportedModes();
+            if (modes != null) {
+                final float[] rates = new float[modes.length];
+                int n = 0;
+                for (Display.Mode m : modes) {
+                    if (m == null) continue;
+                    final float r = m.getRefreshRate();
+                    if (r > 0f && !Float.isNaN(r) && r <= 1000f) rates[n++] = r;
+                    mx = Math.max(mx, r);
+                }
+                supportedHZ = java.util.Arrays.copyOf(rates, n);
+            }
             maxHz = mx;
         } catch (RuntimeException ignored) {
         }
@@ -183,9 +196,26 @@ final class ColorOs {
             final Bundle b = Link.shell(Vrr.OP_DUMPSYS_VRR, null, null);
             if (b != null && b.getInt("exit", -1) == 0 && b.getString("out", "").length() > 0) return b.getString("out", "");
         }
-        R r = su("dumpsys oplus_vrr_service", null, 15);
-        if (r.ok() && !r.out.isEmpty()) return r.out;
-        r = exec(new String[]{"/system/bin/dumpsys", "oplus_vrr_service"}, null, 15);
+        if (checkRoot(false)) {
+            final R r = su("dumpsys oplus_vrr_service", null, 15);
+            if (r.ok() && !r.out.isEmpty()) return r.out;
+        }
+        final R r = exec(new String[]{"/system/bin/dumpsys", "oplus_vrr_service"}, null, 15);
+        return r.ok() ? r.out : "";
+    }
+
+    /** `dumpsys display` filtered to mActiveModeId/mDefaultModeId and PRIORITY_* vote lines (v0.0.3 diagnostics). */
+    static String dumpsysDisplay() {
+        if (Link.alive()) {
+            final Bundle b = Link.shell(Vrr.OP_DISPLAY_DUMP, null, null);
+            if (b != null && b.getInt("exit", -1) == 0 && !b.getString("out", "").isEmpty()) return b.getString("out", "");
+        }
+        if (checkRoot(false)) {
+            final String script = "/system/bin/dumpsys display | /system/bin/grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_' || true";
+            final R r = su(script, null, 15);
+            if (r.ok() && !r.out.isEmpty()) return r.out;
+        }
+        final R r = exec(Vrr.displayDumpArgv(), null, 15);
         return r.ok() ? r.out : "";
     }
 
@@ -339,7 +369,7 @@ final class ColorOs {
                 final int exit = b.getInt("exit", -1);
                 if (exit == 0) {
                     noteVote();
-                    return voteResult(on, Vrr.serviceResult(b.getString("out", "")));
+                    return recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
                 }
                 why = b.getString("out", "") + " " + b.getString("err", "");
             }
@@ -348,11 +378,41 @@ final class ColorOs {
             final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
             if (r.ok()) {
                 noteVote();
-                return voteResult(on, Vrr.serviceResult(r.out));
+                return recordVote(c, on, Vrr.serviceResult(r.out));
             }
             why = r.text();
         }
         return new Result(false, why.trim().isEmpty() ? Lang.s("s_vote_need") : Lang.s("s_vote_bad") + why.trim(), false);
+    }
+
+    /** Remembers the last successful vote for the Quick Settings tile and advises the tile to redraw. */
+    private static Result recordVote(Context c, boolean on, Boolean accepted) {
+        final Result r = voteResult(on, accepted);
+        if (r.ok) {
+            prefs(c).edit().putBoolean("voteOn", on).apply();
+            requestTile(c);
+        }
+        return r;
+    }
+
+    /** The last 120 Hz vote this app sent successfully (a vote is not a lock: TouchIdle/heat can still lower it). */
+    static boolean voteOn(Context c) {
+        return prefs(c).getBoolean("voteOn", false);
+    }
+
+    private static void requestTile(Context c) {
+        try {
+            final android.content.ComponentName cn = new android.content.ComponentName(c, SmoothOsTileService.class);
+            c.getMainExecutor().execute(() -> {
+                try {
+                    android.service.quicksettings.TileService.requestListeningState(c, cn);
+                } catch (RuntimeException ignored) {
+                    // no quick settings service on this device: the tile simply stays as it was
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // never let a tile refresh break the vote result
+        }
     }
 
     /** Says whether the system took the vote (the boolean `service call` returned) and what mode the display really uses now. */
@@ -572,6 +632,9 @@ final class ColorOs {
         final String dump = dumpsysVrr();
         vrr = Vrr.parseDumpsys(dump);
         final Vrr.ActiveMode active = readActiveMode();
+        final String displayOut = dumpsysDisplay();
+        final Vrr.DisplayDump dd = Vrr.parseDisplayDumpsys(displayOut);
+        displayDump = dd;
 
         String version = "?";
         try {
@@ -591,7 +654,27 @@ final class ColorOs {
         if (!ota.isEmpty()) b.append(", ota ").append(ota);
         b.append("\n");
         b.append(Lang.ko("- 현재 주사율: ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz / 최대 %.1f Hz", hz, maxHz)).append("\n");
+        final String modes = Vrr.formatHzList(supportedHZ);
+        b.append(Lang.ko("- 지원 주사율(Display.getSupportedModes): ")).append(modes.isEmpty() ? Lang.ko("확인 불가") : modes)
+                .append(Lang.ko(" (최대 ")).append(String.format(java.util.Locale.ROOT, "%.0f Hz", maxHz)).append(Lang.ko(")\n"));
         b.append(Lang.ko("- 실제 활성 모드(cmd display get-active-mode 0): ")).append(active.parsed ? active.text() : (active.raw.isEmpty() ? Lang.ko("확인 불가") : Lang.ko("해석 불가: ") + active.raw)).append("\n");
+        if (displayOut.trim().isEmpty()) {
+            b.append(Lang.ko("- dumpsys display: 응답 없음\n"));
+        } else {
+            b.append(Lang.ko("- dumpsys display: mActiveModeId=")).append(dd.activeModeId >= 0 ? String.valueOf(dd.activeModeId) : Lang.ko("확인 불가"));
+            if (dd.defaultModeId >= 0) b.append(Lang.ko(", mDefaultModeId=")).append(dd.defaultModeId);
+            if (dd.priorities.isEmpty()) {
+                b.append(Lang.ko(" · PRIORITY_* 투표 없음"));
+            } else {
+                b.append(Lang.ko(" · PRIORITY_* ")).append(dd.priorities.size()).append(Lang.ko("건: "));
+                for (int i = 0; i < Math.min(6, dd.priorities.size()); ++i) {
+                    if (i > 0) b.append(" | ");
+                    b.append(dd.priorities.get(i));
+                }
+                if (dd.priorities.size() > 6) b.append(" | …");
+            }
+            b.append("\n");
+        }
         final Map<String, Integer> rates = appRates(c);
         if (rates.isEmpty()) {
             b.append(Lang.ko("- 앱별 주사율 지정(마지막 요청): 없음\n"));
@@ -632,6 +715,9 @@ final class ColorOs {
         b.append(Lang.ko("- 자동 재투표: ")).append(p.getBoolean("autoRevote", true) ? Lang.ko("켜짐") : Lang.ko("꺼짐"))
                 .append(Lang.ko(", 쿨다운 ")).append(p.getInt("revoteCooldownSec", 20)).append(Lang.ko("초"))
                 .append(Lang.ko(", 이 앱에서 보낸 투표 ")).append(votesInWindow).append(Lang.ko("회(최근 10분 기준)\n"));
+        b.append(Lang.ko("- 120Hz 투표(앱이 마지막으로 보낸 상태, 빠른 설정 타일과 공유): ")).append(voteOn(c) ? Lang.ko("켜짐") : Lang.ko("꺼짐"));
+        if (voteOn(c)) b.append(Lang.ko(" — 전역 투표가 켜져 있으면 앱별 지정이 덮일 수 있음(Hz120Switch 실측)"));
+        b.append("\n");
         final Bundle s = Link.status();
         if (s != null) {
             b.append(Lang.ko("- 보간: running=")).append(s.getBoolean("running", false))

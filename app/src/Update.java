@@ -40,7 +40,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.2";
+    static final String VERSION = "0.0.3";
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;

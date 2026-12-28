@@ -52,7 +52,14 @@ final class Vrr {
     static final String[] SETTING_KEYS = {K_FORCE_PAD, K_PEAK, K_MIN, K_USER, K_OPLUS};
 
     static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6,
-            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8;
+            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9;
+
+    /** Whitespace as dumpsys and service output can carry it: ASCII plus Unicode spaces (NBSP, ideographic space). */
+    private static final String WS = "[\\s\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
+    /** Horizontal whitespace only: for line-based parsing where a match must not cross a line break. */
+    private static final String HWS = "[\\t \\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
+    /** One character that is not whitespace by the same rule. */
+    private static final String NWS = "[^\\s\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
 
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
@@ -62,6 +69,32 @@ final class Vrr {
     static final long VOTE_WINDOW_MS = 10 * 60 * 1000L;
     static final int VOTES_PER_WINDOW = 8;
     static final int BATTERY_FLOOR = 15;
+
+    /** Removes control characters and lone surrogates and collapses every whitespace run to one space. */
+    static String clean(String s) {
+        if (s == null) return "";
+        final StringBuilder b = new StringBuilder(s.length());
+        boolean gap = false;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            final boolean ws = Character.isWhitespace(c) || Character.isSpaceChar(c) || c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c);
+            if (ws) {
+                gap = b.length() > 0;
+                continue;
+            }
+            if (gap) {
+                b.append(' ');
+                gap = false;
+            }
+            b.append(c);
+        }
+        return b.toString();
+    }
+
+    static String clip(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
 
     // ------------------------------------------------------------------ JSON
 
@@ -389,8 +422,10 @@ final class Vrr {
     static VrrState parseDumpsys(String d) {
         final VrrState s = new VrrState();
         if (d == null) return s;
+        final String text = d.length() > 512 * 1024 ? d.substring(0, 512 * 1024) : d;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "TouchIdle\\s+switch\\s*:\\s*(true|false)\\s+hw\\s*:\\s*(true|false)\\s+sw\\s*:\\s*(true|false)(?:\\s+adfr\\s*:\\s*(true|false))?").matcher(d);
+                "TouchIdle" + WS + "+switch" + WS + "*:" + WS + "*(true|false)" + WS + "+hw" + WS + "*:" + WS + "*(true|false)"
+                        + WS + "+sw" + WS + "*:" + WS + "*(true|false)(?:" + WS + "+adfr" + WS + "*:" + WS + "*(true|false))?").matcher(text);
         if (m.find()) {
             s.parsed = true;
             s.touchIdleSwitch = flag(m, 1);
@@ -398,30 +433,71 @@ final class Vrr {
             s.sw = flag(m, 3);
             s.adfr = flag(m, 4);
         }
-        final int at = d.indexOf("TouchIdleBean");
+        final int at = text.indexOf("TouchIdleBean");
         if (at >= 0) {
-            final String b = d.substring(at, Math.min(d.length(), at + 600));
-            m = java.util.regex.Pattern.compile("mEnable=(true|false)").matcher(b);
+            final String b = text.substring(at, Math.min(text.length(), at + 600));
+            m = java.util.regex.Pattern.compile("mEnable" + WS + "*=" + WS + "*(true|false)").matcher(b);
             if (m.find()) {
                 s.parsed = true;
                 s.beanEnable = flag(m, 1);
             }
-            m = java.util.regex.Pattern.compile("mHwEnable=(true|false)").matcher(b);
+            m = java.util.regex.Pattern.compile("mHwEnable" + WS + "*=" + WS + "*(true|false)").matcher(b);
             if (m.find()) s.beanHw = flag(m, 1);
-            m = java.util.regex.Pattern.compile("mSwEnable=(true|false)").matcher(b);
+            m = java.util.regex.Pattern.compile("mSwEnable" + WS + "*=" + WS + "*(true|false)").matcher(b);
             if (m.find()) s.beanSw = flag(m, 1);
-            m = java.util.regex.Pattern.compile("mTimeOut=(\\d{1,6})").matcher(b);
+            m = java.util.regex.Pattern.compile("mTimeOut" + WS + "*=" + WS + "*(\\d{1,6})(?![0-9])").matcher(b);
             if (m.find()) s.timeout = Integer.parseInt(m.group(1));
-            m = java.util.regex.Pattern.compile("mLowestRate=(\\d{1,3})").matcher(b);
+            m = java.util.regex.Pattern.compile("mLowestRate" + WS + "*=" + WS + "*(\\d{1,3})(?![0-9])").matcher(b);
             if (m.find()) s.lowestRate = Integer.parseInt(m.group(1));
         }
-        m = java.util.regex.Pattern.compile("ConfigSource\\s*=\\s*(\\S+)").matcher(d);
-        if (m.find()) s.configSource = m.group(1);
-        m = java.util.regex.Pattern.compile("SystemSource\\s*=\\s*(\\S+)").matcher(d);
-        if (m.find()) s.systemSource = m.group(1);
-        m = java.util.regex.Pattern.compile("DataSource\\s*=\\s*(\\S+)").matcher(d);
-        if (m.find()) s.dataSource = m.group(1);
+        m = java.util.regex.Pattern.compile("ConfigSource" + WS + "*=" + WS + "*(" + NWS + "{1,64})").matcher(text);
+        if (m.find()) s.configSource = clean(m.group(1));
+        m = java.util.regex.Pattern.compile("SystemSource" + WS + "*=" + WS + "*(" + NWS + "{1,128})").matcher(text);
+        if (m.find()) s.systemSource = clean(m.group(1));
+        m = java.util.regex.Pattern.compile("DataSource" + WS + "*=" + WS + "*(" + NWS + "{1,128})").matcher(text);
+        if (m.find()) s.dataSource = clean(m.group(1));
         return s;
+    }
+
+    /** Alias for the audit brief's name: the same parser as {@link #parseDumpsys(String)}. */
+    static VrrState parseOplusVrrDumpsys(String d) {
+        return parseDumpsys(d);
+    }
+
+    /** What `dumpsys display` says about the active mode and the votes (only safe fields are kept). */
+    static final class DisplayDump {
+        boolean parsed;
+        int activeModeId = -1, defaultModeId = -1;
+        final List<String> priorities = new ArrayList<>();  // "NAME -> value", sanitized and shortened
+    }
+
+    /**
+     * Parses `mActiveModeId`, `mDefaultModeId` and `PRIORITY_*` vote lines from `dumpsys display`.
+     * The Macyear/oplus_vrr_120hz-lock dump shows the format: `PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE ->
+     * BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }` and `mActiveModeId=1`.
+     * Every value is cleaned (no control characters, surrogates or newlines) and at most 120 characters.
+     */
+    static DisplayDump parseDisplayDumpsys(String out) {
+        final DisplayDump d = new DisplayDump();
+        if (out == null) return d;
+        final String text = out.length() > 512 * 1024 ? out.substring(0, 512 * 1024) : out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("mActiveModeId" + WS + "*[=:]" + WS + "*(\\d{1,6})(?![0-9])").matcher(text);
+        if (m.find()) {
+            d.activeModeId = Integer.parseInt(m.group(1));
+            d.parsed = true;
+        }
+        m = java.util.regex.Pattern.compile("mDefaultModeId" + WS + "*[=:]" + WS + "*(\\d{1,6})(?![0-9])").matcher(text);
+        if (m.find()) d.defaultModeId = Integer.parseInt(m.group(1));
+        m = java.util.regex.Pattern.compile("(?m)^" + HWS + "*(PRIORITY_[A-Z0-9_]{1,48})" + HWS + "*(?:->|=>|:)" + HWS + "*([^\\r\\n]{0,240})").matcher(text);
+        final java.util.HashSet<String> seen = new java.util.HashSet<>();
+        while (m.find() && d.priorities.size() < 16) {
+            final String name = m.group(1);
+            final String value = clean(m.group(2));
+            if (value.isEmpty() || !seen.add(name)) continue;
+            d.priorities.add(name + " -> " + clip(value, 120));
+            d.parsed = true;
+        }
+        return d;
     }
 
     // ------------------------------------------------------------------ settings keys
@@ -568,6 +644,68 @@ final class Vrr {
         return new String[]{"/system/bin/cmd", "display", "get-active-mode", "0"};
     }
 
+    /**
+     * argv for the filtered `dumpsys display`: only mode-id and PRIORITY_* lines, so the output stays small.
+     * The script is a constant of this app; no user text reaches the shell.
+     */
+    static String[] displayDumpArgv() {
+        return new String[]{"/system/bin/sh", "-c",
+                "/system/bin/dumpsys display | /system/bin/grep -E 'mActiveModeId|mDefaultModeId|PRIORITY_' || true"};
+    }
+
+    /** ColorOS's rate ladder as (Hz -> rateId): 165=7, 144=4, 120=3, 90=1 (highest first). 60 is not offered. */
+    static final int[] RATE_LADDER_HZ = {165, 144, 120, 90};
+
+    static boolean modesKnown(float[] modes) {
+        if (modes == null) return false;
+        for (float hz : modes) if (!Float.isNaN(hz) && hz > 0.5f && hz <= 1000f) return true;
+        return false;
+    }
+
+    /** Whether the panel reports a mode at or within 1 Hz of `hz`. Unknown modes never disable anything. */
+    static boolean rateSupported(int hz, float[] modes) {
+        if (!modesKnown(modes)) return true;
+        for (float m : modes) if (!Float.isNaN(m) && Math.abs(m - hz) <= 1.0f) return true;
+        return false;
+    }
+
+    /** Ladder rates the panel supports, highest first; {120,144,90} when the modes are unknown (0.0.2 behaviour). */
+    static int[] ladderSupported(float[] modes) {
+        if (!modesKnown(modes)) return new int[]{120, 144, 90};
+        final int[] out = new int[RATE_LADDER_HZ.length];
+        int n = 0;
+        for (int hz : RATE_LADDER_HZ) if (rateSupported(hz, modes)) out[n++] = hz;
+        return Arrays.copyOf(out, n);
+    }
+
+    /** Ladder rates the panel does not report, highest first (empty when the modes are unknown). */
+    static int[] ladderUnsupported(float[] modes) {
+        if (!modesKnown(modes)) return new int[0];
+        final int[] out = new int[RATE_LADDER_HZ.length];
+        int n = 0;
+        for (int hz : RATE_LADDER_HZ) if (!rateSupported(hz, modes)) out[n++] = hz;
+        return Arrays.copyOf(out, n);
+    }
+
+    /** "60 / 90 / 120 Hz" from the display's supported refresh rates (distinct, ascending, rounded). */
+    static String formatHzList(float[] modes) {
+        if (modes == null) return "";
+        final java.util.TreeSet<Integer> set = new java.util.TreeSet<>();
+        for (float hz : modes) {
+            if (Float.isNaN(hz) || hz <= 0f || hz > 1000f) continue;
+            set.add(Math.round(hz));
+        }
+        if (set.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (int hz : set) {
+            if (n++ >= 8) break;
+            if (b.length() > 0) b.append(" / ");
+            b.append(hz);
+        }
+        return b + " Hz";
+    }
+
     /** The actual active display mode as `cmd display get-active-mode 0` prints it. */
     static final class ActiveMode {
         boolean parsed;
@@ -594,29 +732,29 @@ final class Vrr {
     static ActiveMode parseActiveMode(String out) {
         final ActiveMode m = new ActiveMode();
         if (out == null) return m;
-        final String s = out.trim();
+        final String s = clean(out);
         if (s.isEmpty()) return m;
-        m.raw = s.length() > 200 ? s.substring(0, 200) : s;
-        java.util.regex.Matcher x = java.util.regex.Pattern.compile("Mode\\s*ID\\s*:\\s*(\\d{1,5})").matcher(s);
+        m.raw = clip(s, 200);
+        java.util.regex.Matcher x = java.util.regex.Pattern.compile("Mode" + WS + "*ID" + WS + "*:" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
         if (x.find()) m.id = Integer.parseInt(x.group(1));
-        x = java.util.regex.Pattern.compile("Refresh\\s*Rate\\s*:\\s*(\\d{1,3}(?:\\.\\d{1,4})?)\\s*Hz").matcher(s);
+        x = java.util.regex.Pattern.compile("Refresh" + WS + "*Rate" + WS + "*:" + WS + "*(\\d{1,3}(?:\\.\\d{1,6})?)" + WS + "*Hz").matcher(s);
         if (x.find()) m.hz = parseHz(x.group(1));
-        x = java.util.regex.Pattern.compile("Resolution\\s*:\\s*(\\d{1,5})\\s*x\\s*(\\d{1,5})").matcher(s);
+        x = java.util.regex.Pattern.compile("Resolution" + WS + "*:" + WS + "*(\\d{1,5})(?![0-9])" + WS + "*x" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
         if (x.find()) {
             m.width = Integer.parseInt(x.group(1));
             m.height = Integer.parseInt(x.group(2));
         }
         if (m.hz <= 0f) {
-            x = java.util.regex.Pattern.compile("id=(\\d{1,5})").matcher(s);
+            x = java.util.regex.Pattern.compile("id" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.id = Integer.parseInt(x.group(1));
-            x = java.util.regex.Pattern.compile("refreshRate=([0-9]{1,3}(?:\\.[0-9]{1,4})?)").matcher(s);
+            x = java.util.regex.Pattern.compile("refreshRate" + WS + "*=" + WS + "*([0-9]{1,3}(?:\\.[0-9]{1,6})?)(?![0-9.])").matcher(s);
             if (x.find()) m.hz = parseHz(x.group(1));
-            x = java.util.regex.Pattern.compile("width=(\\d{1,5})").matcher(s);
+            x = java.util.regex.Pattern.compile("width" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.width = Integer.parseInt(x.group(1));
-            x = java.util.regex.Pattern.compile("height=(\\d{1,5})").matcher(s);
+            x = java.util.regex.Pattern.compile("height" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.height = Integer.parseInt(x.group(1));
         }
-        if (m.hz > 0f && m.hz <= 1000f) {
+        if (m.hz > 0f && m.hz <= 1000f && m.id >= 0 && m.id <= 99999) {
             m.parsed = true;
         } else {
             m.hz = -1f;
@@ -638,9 +776,12 @@ final class Vrr {
      */
     static Boolean serviceResult(String out) {
         if (out == null) return null;
-        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("Result\\s*:\\s*Parcel\\((.*?)\\)", java.util.regex.Pattern.DOTALL).matcher(out);
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("Result" + WS + "*:" + WS + "*Parcel" + WS + "*\\((.*?)\\)", java.util.regex.Pattern.DOTALL).matcher(out);
         if (!m.find()) return null;
-        final java.util.regex.Matcher h = java.util.regex.Pattern.compile("(?<![0-9a-fA-F])([0-9a-fA-F]{8})(?![0-9a-fA-F])").matcher(m.group(1));
+        String body = m.group(1);
+        final int quote = body.indexOf('\'');
+        if (quote >= 0) body = body.substring(0, quote);  // the quoted ASCII payload is not one of the parcel words
+        final java.util.regex.Matcher h = java.util.regex.Pattern.compile("(?<![0-9a-fA-F])([0-9a-fA-F]{8})(?![0-9a-fA-F])").matcher(body);
         int n = 0;
         while (h.find()) {
             if (++n == 2) {
@@ -838,7 +979,7 @@ final class Vrr {
             else if (c == '\n') b.append("\\n");
             else if (c == '\r') b.append("\\r");
             else if (c == '\t') b.append("\\t");
-            else if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) b.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+            else if (c == 0x2028 || c == 0x2029 || c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) b.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
             else b.append(c);
         }
         return b.append('"').toString();
@@ -889,18 +1030,28 @@ final class Vrr {
     static String mask(String s) {
         if (s == null) return "";
         String t = s;
-        // PEM private keys: the whole block, or from an unterminated BEGIN to the end of the text.
-        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
+        // PEM private keys: a complete block (stopping at the next BEGIN keeps this linear on hostile input), or
+        // from an unterminated BEGIN to the end of the text (over-masking is safer than leaving a key).
+        t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "[private-key]");
         t = t.replaceAll("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*", "[private-key]");
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
-        t = t.replaceAll("(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[email]");
+        // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
+        t = t.replaceAll("(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]++@[A-Z0-9.-]{1,253}\\.[A-Z]{2,24}(?![A-Z0-9])", "[email]");
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
-        t = t.replaceAll("(?i)\\b(?:set-)?cookie\\s*:\\s*[^\\r\\n]+", "Cookie: [masked]");
-        // key=value / key: value, including lowerCamelCase and snake_case names (apiKey, accessToken, clientSecret).
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:token|secret|password|passwd|pwd|api[_ ]?key|access[_ ]?key|private[_ ]?key|secret[_ ]?key|session[_ ]?id|cookie|authorization|serial(?:no|number)?|imei|meid|android[_ ]?id|ssid|bssid|wifi(?:[_ ]?(?:name|ssid|mac))?))\\b(\\s*[:=]\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|\\S+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
+        t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
+        // Whole header lines first, so a credential after a space is not left behind.
+        t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
+        t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
+        // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
+        // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:no|number)?|imei|meid|android[-_ ]?id|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
+        t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         t = t.replaceAll("(?<!\\d)\\d{15,17}(?!\\d)", "[number]"); // IMEI-like long digit runs
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
         t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");

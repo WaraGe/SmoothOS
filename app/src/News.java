@@ -69,7 +69,7 @@ final class News {
     }
 
     /**
-     * The version a release tag names ("v0.0.2" or "0.0.2"), or null when it is not a plain version string.
+     * The version a release tag names ("v0.0.3" or "0.0.3"), or null when it is not a plain version string.
      * Only a real string in the release JSON counts: a number (1e999 becomes Infinity), a boolean, null or
      * anything else is refused. A lone "v", "vv1.0", a suffix or a part longer than four digits is refused too.
      */

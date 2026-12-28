@@ -24,6 +24,11 @@ public final class Recovery extends Activity {
     }
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Ui.capped(base, 1.25f));
+    }
+
+    @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) { finish(); return; } // do not replay a tap on recreation
