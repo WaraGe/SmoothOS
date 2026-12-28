@@ -1,5 +1,47 @@
 # 변경 내역
 
+## 0.3.5 (2026-12-28)
+
+`v0.3.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 35). 성욱님의 실기기 피드백을 최우선으로 **"전체 다 선명한 반투명 크리스탈 유리" 탭바(서리 블러 0% · 불투명 반전 알약 0%)** 와 **Nothing OS · 애플 설정 스타일 전면 리디자인(42sp 히어로 · 1줄 요약 · 원탭 CTA 1개 · 1dp 구분선 아코디언)**, `reference-skills/README.md` 5종 점검/적용과 v0.3.4 후보(복구 안내 영속화 · 가짜 FS 테스트)를 반영했습니다. 기능은 100% 보존(권한 9개 그대로, 새 의존성·`.github/workflows` 없음).
+
+### ① 하단 플로팅 탭바 — 선명한 반투명 크리스탈 유리 (`LiquidGlassTabBar`)
+
+- **서리 블러 0% + 불투명 흰/검 반전 알약 0%:** `RenderEffect`/배경 블러를 쓰지 않고(뒤 콘텐츠가 선명하게 비침), 선택 알약도 불투명 채움이 아닌 **반투명 유리**입니다. PayCal v0.4.2 · PadGuard v0.2.3과 같은 공식(`Glass.crystalCapsuleAlpha` · `Glass.crystalPillAlpha` · `crystalCapsuleColor` · `crystalPillColor`, 기준 `CRYSTAL_PERCENT = 50`):
+  - 바깥 캡슐: 라이트 흰빛 **0.22~0.35**(56~89/255, 50%에서 0.29) / 다크 흰빛 **0.08~0.14**(20~36/255, 50%에서 0.11) + **1dp 헤어라인** + **1.5dp 스펙큘러 림**(위→아래 알파 그라데이션) + **상단 렌즈 하이라이트**(0.45 높이까지).
+  - 선택 알약: 라이트 `rgba(0,0,0,0.09~0.14)`(23~36/255, 50%에서 0.12) / 다크 `rgba(255,255,255,0.18~0.26)`(46~66/255, 50%에서 0.22) 반투명 유리 + **1.25dp 스펙큘러 림** + 상단 렌즈 하이라이트. 알파 그라데이션은 이 바의 림/렌즈 페인트에만 한정(나머지 화면은 그라데이션 0%).
+  - 선택 아이콘/글자: 라이트 **`#111111`** / 다크 **`#FFFFFF`**, 비선택은 같은 잉크의 **55% 알파**(141/255).
+  - **1.07× 확대**(`Glass.GRAB_SCALE`, 1.06~1.08 창) + 감쇠 스프링 스냅 + **햅틱**(`HapticFeedbackConstants.CLOCK_TICK`, 탭 변경·잡기 순간, 새 권한 없음). 동심원 `28−4=24dp`·드래그 이동·게임패드 포커스 링·TalkBack 설명·태블릿 세로 메뉴 바 유지.
+
+### ② 화면 구조 전면 리디자인 (Nothing OS · 애플 설정 스타일)
+
+- **초대형 히어로:** 순수 `#FFFFFF`/`#000000` 위 40~44sp(기본 **42sp**) Bold `tabular-nums`(`tnum`, 자간 −0.02em)로 현재 주사율/상태(`120 Hz` · `60 Hz` · `연결 대기`)를 크게 보여 줍니다(`Ui.hero`). 바로 아래 **1줄 요약**(`배터리 34.0 °C · 활성 120 Hz · 순정|임시 루팅`)과 **핵심 원탭 CTA 1개**(연결 시 `120Hz 적용` → 120Hz 투표, 미연결 시 `지금 연결`)가 시원하게 놓입니다.
+- **중첩 박스 제거 · 1dp 구분선 행 · 아코디언:** `Ui.panel`은 둥근 유리 박스·엘리베이션·안쪽 패딩을 버리고 1dp 헤어라인으로 구분되는 평면 섹션이 되었고, `Ui.fold`는 1dp 구분선 아래 48dp 행(제목 + `자세히 보기`)으로 바뀌어 펼치면 `접기`로 바뀝니다(6개 언어 키 `s_fold_more`·`s_fold_less`·`s_fold_open`·`s_fold_closed`·`s_details_fold`). 120Hz 페이지의 세부 상태(모드·su·TouchIdle·마운트·주사율·활성 모드·배터리·발열·백오프)는 `상태 세부 정보` 아코디언 안 1dp 행으로 정리했고, 120Hz Doctor · TouchIdle 해제 · 주사율 방어 · 앱별 프리셋 · FPS 측정 · 게임 어시스턴트 · 진단 · 명령 3탭 · 백업 · 테마/언어 · 출처·라이선스 · 확인 이력 · 용어 · 비루팅 체크리스트는 모두 `자세히 보기` 아코디언 / `?` 도움말로 수납했습니다. 홈의 버튼은 평면 보조 버튼으로 내려 채움 CTA는 히어로 1곳에 모았습니다.
+- **여백 5대 공식 유지:** 8·16·24dp(`Glass.snap8`), 왼쪽 정렬선 하나(패널 패딩을 없애 페이지 좌우 여백에 정렬), 48×48dp 터치(`Glass.ROW_MIN_DP`), 인접 버튼 8dp 간격.
+
+### ③ v0.3.4 후보 반영 · 참고 스킬 5종 점검
+
+- **복구 안내 영속화:** `Packs.recovered`/`recoveredKo`를 SharedPreferences `engineRecovered`/`engineRecoveredKo`에 저장하는 `Packs.rememberRecovered`를 도입해, 자동 복구 안내가 재시작 뒤에도 엔진 카드·통합 보고서·진단에 남습니다. 순수 결정 `Vrr.recoveredRestored(fix)` — `ENGINE_FIX_READ`/`ENGINE_FIX_NONE`은 저장된 안내를 유지, `ENGINE_FIX_RECOVER`는 복구 결과가 새로 정하고, `ENGINE_FIX_VANISHED`·새 엔진 설치·되돌리기·롤백 실패·앱 업데이트로 엔진을 넘어선 경우에는 지웁니다.
+- **가짜 FS JVM 회귀 테스트:** `VrrTest v035`의 `FakeFs`(메모리 파일 시스템)로 `Packs.load`의 engine-before.dll 복구 분기를 직접 돌려 — 복구 성공(engine.dll 생성·백업 이동), 읽기 실패(일시적 유지·`ENGINE_ABSENT`), 영구 불가 백업(한 번 삭제·`ENGINE_CORRUPT`), 이동 실패(백업 유지·`ENGINE_ROLLBACK_FAILED`), 정상 engine.dll(변경 없음), 빈 디스크(내장 엔진) — 와 `custom(false)`의 공식/직접 백업 유지·삭제(`Vrr.engineBackupKeep`)를 고정했습니다.
+- **`reference-skills/README.md` 5종:** ① `ponytail` — 공유 헬퍼(`Ui.fold`/`Ui.panel`/`Ui.hero`) 한 곳 수정, 삭제 우선(중첩 박스 제거), 비자명한 압축 알파·색·모션 공식에 `VrrTest v035` 단언 추가. ② `security-audit-skill` — 변경 diff와 전체 저장소를 나눠 점검: 복구 안내 저장 라이프사이클(설정·유지·소거 경로 전수), 새 권한·외부 전송 0, `?`·다이얼로그·아코디언 진입점 확인. ③ `impeccable` — 무의미한 그라데이션(유리 림/렌즈 제외 0%), 카드 안 카드 제거, 장식 타일·빡빡한 패딩 정리. ④ `taste-skill` — 첫 화면에 핵심 숫자·상태와 제어 버튼을 한눈에, 장황한 설명문은 아코디언/`?`로 이동, 버튼이 바꾸는 값(요약 줄)을 버튼 옆에 배치. ⑤ `ECC` — plan → test → implement → verify 순환과 회귀 테스트 고정. 용량 표기는 **KB/MB/GB만** 사용(MB/GB 표기 제거).
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 35`, `Update.VERSION = "0.3.5"`, `AndroidManifest.xml` versionCode 35 / versionName 0.3.5, `tools/test.sh` 기대값 35.
+- `Lang.java` 6개 언어: `s_hero_wait`·`s_hero_connecting`·`s_hero_apply`·`s_hero_unknown`·`s_hero_summary`·`s_hero_battery`·`s_hero_active`·`s_hero_root`·`s_hero_stock`·`s_details_fold`·`s_fold_more`·`s_fold_less`·`s_fold_open`·`s_fold_closed`, `s_whats_new_title`·`s_whats_new_1..3`, `s_credit_text` v0.3.5 이력.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.5 블록. 권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **18,277 checks**(v0.3.4 17,442 → `v035()` **835검사 추가**).
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 크리스탈 유리 탭바(스펙큘러 림·렌즈·1.07× 확대·햅틱·반투명 알약), 42sp 히어로·1dp 구분선 아코디언 리디자인, 복구 안내 영속화·가짜 FS 테스트는 JVM 테스트(`Glass`·`VrrTest v035`)·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다.
+- 참고 스킬 5종은 외부 저장소를 설치하지 않고 `reference-skills/README.md`의 체크리스트 원칙만 이번 릴리스에 적용했습니다.
+
+### 다음 버전(v0.3.6) 개선 후보
+
+1. **실기기 피드백 기반 유리·모션 튜닝:** OPD2515에서 크리스탈 유리 대비(라이트 흰빛 0.22~0.35/다크 0.08~0.14, 알약 0.09~0.14/0.18~0.26)와 1.07×·스프링(`SPRING_K/C`) 체감을 확인해 `CRYSTAL_PERCENT`·감쇠를 조정하고, 경계 고무줄 여유(overscroll give)·저사양 하드웨어 가속 폴백 단색 알약을 검토.
+2. **히어로 상태 확장·접근성 마감:** 히어로 아래 요약 줄에 재부팅 재적용 필요·발열 일시 중단·절전 제한을 상태 배지로 통합하고, 아코디언 펼침 상태를 화면 회전·재진입에서도 유지(`onSaveInstanceState`)하며, TalkBack·게임패드 포커스 순서 체크리스트를 화면별로 정리.
+3. **가짜 FS 테스트를 `Packs` 본체로 승격:** `Packs.load`/`recover`/`customOff`가 파일 연산 인터페이스를 통하도록 최소 추출해 실제 코드 경로를 `FakeFs`로 실행하고, `engineRecovered` 저장이 여러 번의 재시작·엔진 교체를 거쳐도 한 번만 표시되는지 회귀 고정.
+
 ## 0.3.4 (2026-12-28)
 
 `v0.3.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 34). 성욱님이 최우선으로 지시한 **UI/UX 전면 개편**(순수 Android Java 리퀴드 글래스 플로팅 탭바 `LiquidGlassTabBar`, @leem0gi 4대 공식, 여백 5대 공식)과 **v0.3.3에서 확보한 3대 개선**(엔진 상태/사유 원자적 스냅샷 `Packs.stateSnapshot()`, 복구 불가 백업 1회 정리 `Vrr.engineBackupRetry`, `Packs.custom(false)` 백그라운드 파일 읽기/RSA 검증)을 반영하고, `Live.guard` 연속 실패 판단을 순수 함수 `Guard.failCount`/`givesUp`으로 뽑아 `VrrTest`로 검증했으며 **Kangmori/Hz120Switch 안내**(60Hz 숫자 지정 복귀·90Hz 등 비최고 주사율 한계·`oplusscreenmode` 12)를 6개 언어로 강화했습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 그라데이션 0%, 순수 `#FFFFFF`/`#000000` 배경.
@@ -439,7 +481,7 @@
 
 ### `tools/` 보조 스크립트 경계값·예외 처리 감사 (v0.2.3)
 
-- **`tools/feedback/devices.py`:** 설문 답은 낯선 사람이 보내는 CSV입니다. ① **5,000자리 숫자 → `ValueError`**(Python 3.11+ `int()` 4,300자리 제한)로 전체 실행이 중단되던 경로를 `version()`·보간 숫자 파싱 상한으로 막았습니다. ② Python 기본 128 KiB CSV 필드 제한을 넘는 긴 붙여넣기 진단이 `csv.Error`로 죽던 것을 **1 MiB 상한**으로 올리고, 읽기 오류(파일 없음·UTF-8 아님·CSV 오류)는 **트레이스백 대신 한 줄 안내**로 끝냅니다. ③ `unpack(None)`·`plain(None)`(짧은 행·빈 칸) 가드, `add()`의 README 표시 누락 시 명확한 `SystemExit`.
+- **`tools/feedback/devices.py`:** 설문 답은 낯선 사람이 보내는 CSV입니다. ① **5,000자리 숫자 → `ValueError`**(Python 3.11+ `int()` 4,300자리 제한)로 전체 실행이 중단되던 경로를 `version()`·보간 숫자 파싱 상한으로 막았습니다. ② Python 기본 128 KiB CSV 필드 제한을 넘는 긴 붙여넣기 진단이 `csv.Error`로 죽던 것을 **1 MB 상한**으로 올리고, 읽기 오류(파일 없음·UTF-8 아님·CSV 오류)는 **트레이스백 대신 한 줄 안내**로 끝냅니다. ③ `unpack(None)`·`plain(None)`(짧은 행·빈 칸) 가드, `add()`의 README 표시 누락 시 명확한 `SystemExit`.
 - **`tools/api_check.py`:** ① `find_sdk()`가 플랫폼을 문자열로 정렬해 `android-9`가 `android-35`보다 뒤에 오던 문제를 **API 숫자 정렬**로 고쳤습니다. ② 미리보기 SDK의 비숫자 `since`(코드명)에서 `int()`가 죽던 `Api` 파싱을 `api_since()`로 안전하게 처리합니다(클래스/기본 수준으로 대체, 낮은 값으로 숨기지 않음). ③ 깨진 `api-versions.xml`·실행 오류는 트레이스백 대신 안내 후 소스 패턴 검사 결과를 보고합니다. ④ **`tools/api_check_test.py`** 경계 테스트 5건을 추가해 `tools/test.sh`에 넣었습니다.
 
 ### 심층 감사 · 자체 발굴 (v0.2.3)
@@ -473,7 +515,7 @@
 
 ### 엔진 팩 보안·안정성 감사 — `Pack`·`Packs`·`Update` (v0.2.2)
 
-- **ZIP 폭탄 엔트리 수 상한 (`Pack.MAX_ENTRIES = 64`):** 엔진 zip은 이름 정규식(`[a-z0-9_]{1,40}\.(spv|so|dex|txt)`)으로 경로 구분자·`..`를 막아 zip-slip은 이미 불가능했지만, 엔트리 개수 상한이 없어 작은 빈 엔트리 수백만 개로 TreeMap을 부풀릴 수 있었습니다. `Pack` 생성자가 **엔트리 64개를 넘으면 `bad("entries")`로 거부**하고, 서명 검증 전에 읽는 `maker()` 스캔도 같은 상한에서 멈춥니다. 해제 총량 상한(엔트리당 `MAX`=16MiB, 합계 32MiB)은 그대로입니다. `PackTest`에 64개 경계 통과·65개 거부·다른 제작자 엔진의 65+ 엔트리 거부 회귀를 추가했습니다.
+- **ZIP 폭탄 엔트리 수 상한 (`Pack.MAX_ENTRIES = 64`):** 엔진 zip은 이름 정규식(`[a-z0-9_]{1,40}\.(spv|so|dex|txt)`)으로 경로 구분자·`..`를 막아 zip-slip은 이미 불가능했지만, 엔트리 개수 상한이 없어 작은 빈 엔트리 수백만 개로 TreeMap을 부풀릴 수 있었습니다. `Pack` 생성자가 **엔트리 64개를 넘으면 `bad("entries")`로 거부**하고, 서명 검증 전에 읽는 `maker()` 스캔도 같은 상한에서 멈춥니다. 해제 총량 상한(엔트리당 `MAX`=16MB, 합계 32MB)은 그대로입니다. `PackTest`에 64개 경계 통과·65개 거부·다른 제작자 엔진의 65+ 엔트리 거부 회귀를 추가했습니다.
 - **저장된 엔진 파일 상한 읽기 (`Pack.read(File, max)`):** `Packs.load`가 `Files.readAllBytes`로 파일 전체(최대 수 GB일 수 있음)를 메모리에 올린 뒤에야 `Pack.open`의 크기 검사를 거치던 경로를 **크기 확인 후 `Pack.MAX`까지만 읽는 방식**으로 바꿨습니다(`engine.dll`·`engine-before.dll`). `PackTest`에 초과 파일 거부·경계 읽기 회귀를 추가했습니다.
 - **엔진 변경 임시 파일 누수 (`Packs.take`·`Packs.load`):** `engine-new.dll`은 실패(번호 불일치·이동 실패·거부) 시 파일 디렉터리에 남았고, 프로세스가 쓰기와 이름 바꾸기 사이에 죽으면 영원히 남았습니다. 이제 `take`의 `finally`에서 남은 임시 파일을 지우고, `load` 시작 시에도 남은 `engine-new.dll`을 정리합니다.
 - **내려받은 엔진 리다이렉트 버그 (`Packs.fetch` → `Update.follow`):** `Packs.fetch`는 리다이렉트를 따르지 않는 `Update.open`을 썼습니다. GitHub 릴리스 자산 URL(`github.com/.../releases/download/engine-N/frame-interpolation.dll`)은 302를 돌려주므로 **엔진 다운로드가 항상 "엔진을 받지 못했습니다. 응답 302"로 실패**하던 실제 버그입니다. `Update.follow`(허용 호스트만 리다이렉트 추적, 최대 4회)를 패키지 공개로 바꿔 `Packs.fetch`가 사용하게 고쳤습니다.
@@ -1106,7 +1148,7 @@
 ### 보안·파서·UI/UX 심층 감사 (발견·수정)
 
 - **Vrr.java**
-  - 백업 JSON 상한을 문서대로 **1MiB(`BACKUP_MAX = 1024*1024`)**로 맞췄습니다(이전 64KiB). 선택 필드 **`versionCode`**(1~1000000)를 검증하고 `exportBackup`이 8을 씁니다. 범위 밖·음수·소수·문자열·불리언·null은 `field:versionCode:*`로 거부하며, `versionCode`가 없는 이전 백업은 그대로 복원됩니다. 비정상 `appRates` 값(중첩 객체·배열·null·불리언·오버플로)도 거부합니다.
+  - 백업 JSON 상한을 문서대로 **1MB(`BACKUP_MAX = 1024*1024`)**로 맞췄습니다(이전 64KiB). 선택 필드 **`versionCode`**(1~1000000)를 검증하고 `exportBackup`이 8을 씁니다. 범위 밖·음수·소수·문자열·불리언·null은 `field:versionCode:*`로 거부하며, `versionCode`가 없는 이전 백업은 그대로 복원됩니다. 비정상 `appRates` 값(중첩 객체·배열·null·불리언·오버플로)도 거부합니다.
   - `Vrr.clip`은 잘라낼 위치가 0이거나 문자열 끝일 때의 서로게이트 검사를 추가해 어떤 경계에서도 외톨이 서로게이트를 만들지 않습니다(이모지 경계 회귀 테스트).
   - `Vrr.rebooted`의 `Math.abs(cur - prev)` 오버플로 가능성을 양방향 차이 비교로 바꿨습니다.
   - `Vrr.validStoredValue`의 `force_pad_floor_fps`가 `00`·`060` 같은 선행 0 문자열을 받던 문제를 고쳤습니다(0 또는 1~3자리, ≤120).
@@ -1126,7 +1168,7 @@
   - Doctor 카드 마지막 점검 줄, 주사율 설정 접기 최고 미만 안내, 홈 What's New 배지와 `dismissWhatsNew`(접근성 포커스 이동).
 - **Lang.java / Manifest / tools/test.sh**
   - 신규 18개 UI 키(+ 미사용 1개)를 `ko/en/zh-CN/zh-TW/ja/th` 6개 언어에 추가하고 `s_credit_text`를 v0.0.8로 갱신했습니다. `AndroidManifest.xml` versionCode 8 / versionName 0.0.8, `tools/test.sh` 기대 versionCode 8. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.**
-- **테스트:** `VrrTest.v008()` 추가 — `diffBackup` 동일/추가·변경·삭제/이름·이전→이후/null/20개 상한/파싱 경로 왕복, `checkStale` 24시간 경계·미점검·시계 역행, `belowTopSetting`·`hzValue`, `clip` 이모지 경계, 마스킹 5종 추가와 시각·날짜·비율 보존, `force_pad_floor_fps` 선행 0, `rebooted` 오버플로, 1MiB 경계·`versionCode` 범위·비정상 `appRates`, 6개 언어 신규 키와 포맷. ReDoS 적대 입력 53종. **`VrrTest` 5,077검사.**
+- **테스트:** `VrrTest.v008()` 추가 — `diffBackup` 동일/추가·변경·삭제/이름·이전→이후/null/20개 상한/파싱 경로 왕복, `checkStale` 24시간 경계·미점검·시계 역행, `belowTopSetting`·`hzValue`, `clip` 이모지 경계, 마스킹 5종 추가와 시각·날짜·비율 보존, `force_pad_floor_fps` 선행 0, `rebooted` 오버플로, 1MB 경계·`versionCode` 범위·비정상 `appRates`, 6개 언어 신규 키와 포맷. ReDoS 적대 입력 53종. **`VrrTest` 5,077검사.**
 
 ### 정직한 한계
 

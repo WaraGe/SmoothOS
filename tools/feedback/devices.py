@@ -123,7 +123,7 @@ def main():
     a = p.parse_args()
     # v0.2.3 audit: the answers come from strangers, so a malformed file is reported instead of crashing with a
     # traceback: field_size_limit used to be Python's 128 KiB default (a long pasted diagnostic raised csv.Error),
-    # and a missing file, NUL byte or broken encoding raised straight out of main. The limit is raised to 1 MiB, still
+    # and a missing file, NUL byte or broken encoding raised straight out of main. The limit is raised to 1 MB, still
     # bounded, and every read error ends with one clear line.
     csv.field_size_limit(1_000_000)
     try:

@@ -46,6 +46,8 @@ final class Packs {
      * diagnostics in the app's language and in Korean. Cleared when an engine is put in or taken out again.
      */
     static volatile String recovered = "", recoveredKo = "";
+    /** v0.3.5: the recovery notice is kept in the preferences too, so it is still shown after a restart. */
+    private static final String RECOVERED = "engineRecovered", RECOVERED_KO = "engineRecoveredKo";
     private static final String FAILED = "engineFailed", LEFT = "engineLeft";
     private static final String STATE = "engineState", STATE_DETAIL = "engineDetail";
     /** v0.2.2 audit: the temp file an engine change is written to before the atomic rename. */
@@ -72,6 +74,13 @@ final class Packs {
     /** v0.3.1: the short reason kept with {@link #state()} ("" when there is none). */
     static String stateDetail() {
         return state.detail;
+    }
+
+    /** v0.3.5: sets the recovery notice (English, Korean) and persists it across restarts; "" clears the stored one. */
+    private static void rememberRecovered(Context c, String ko, String en) {
+        recoveredKo = ko == null ? "" : ko;
+        recovered = en == null ? "" : en;
+        if (Link.prefs != null) Link.prefs.edit().putString(RECOVERED, recovered).putString(RECOVERED_KO, recoveredKo).apply();
     }
 
     private static String clipMessage(String s) {
@@ -314,9 +323,9 @@ final class Packs {
         before = null;
         clearState(c);
         Link.prefs.edit().putBoolean("foreign", foreign()).apply();
-        recoveredKo = Lang.ko("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ") + p.name;
-        recovered = t("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ",
-                "Recovered the previous engine that was left in engine-before.dll: ") + p.name;
+        rememberRecovered(c, Lang.ko("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ") + p.name,
+                t("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ",
+                "Recovered the previous engine that was left in engine-before.dll: ") + p.name);
         problem = "";
         return true;
     }
@@ -333,6 +342,10 @@ final class Packs {
                 final int k = Link.prefs.getInt(STATE, Vrr.ENGINE_OK);
                 final String d = Link.prefs.getString(STATE_DETAIL, "");
                 state = new State(k, d == null ? "" : d);
+                // v0.3.5: a recovery notice recorded before a restart is still shown (engine card, report, diagnostics)
+                final String rs = Link.prefs.getString(RECOVERED, ""), rk = Link.prefs.getString(RECOVERED_KO, "");
+                recovered = rs == null ? "" : rs;
+                recoveredKo = rk == null ? "" : rk;
             }
         }
         final File f = file(c), o = old(c);
@@ -364,8 +377,8 @@ final class Packs {
             // v0.3.4: the recovery notice is decided by Vrr.recoveredNotice: cleared when nothing was recovered,
             // prefixed with the custom-engine-taken-out sentence when a vanished custom engine came back official.
             final boolean customOut = inUseNow && wasForeign && pack != null && pack.maker.isEmpty();
-            recoveredKo = Vrr.recoveredNotice(inUseNow, customOut, recoveredKo, Lang.ko("직접 만든 엔진을 뺐습니다. "));
-            recovered = Vrr.recoveredNotice(inUseNow, customOut, recovered, t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. "));
+            rememberRecovered(c, Vrr.recoveredNotice(inUseNow, customOut, recoveredKo, Lang.ko("직접 만든 엔진을 뺐습니다. ")),
+                    Vrr.recoveredNotice(inUseNow, customOut, recovered, t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. ")));
             if (wasInUse || inUseNow) Link.engine();
             return;
         }
@@ -375,7 +388,7 @@ final class Packs {
             // happened, go back to the engine in the app and tell the broker.
             pack = null;
             before = null;
-            recovered = recoveredKo = "";  // v0.3.3 audit: no stale recovery notice next to the vanished-engine problem
+            rememberRecovered(c, "", "");  // v0.3.3 audit: no stale recovery notice next to the vanished-engine problem
             Link.prefs.edit().putBoolean("foreign", false).apply();
             rememberState(c, Vrr.ENGINE_CORRUPT, t("실행 중 engine.dll이 사라졌습니다(복구할 백업 없음)", "engine.dll disappeared while in use (no backup to restore)"));
             final State vanishedState = state;
@@ -402,7 +415,8 @@ final class Packs {
             }
             pack = p;
             clearState(c);  // a sound engine.dll is in use again
-            recovered = recoveredKo = "";
+            // v0.3.5: keep a restored recovery notice (load() read it from the preferences); a new engine clears it in take()
+            if (!Vrr.recoveredRestored(fix)) rememberRecovered(c, "", "");
         } catch (IOException e) {
             final boolean overtaken = e instanceof Pack.Overtaken;
             final boolean wasForeign = Link.prefs != null && Link.prefs.getBoolean("foreign", false);
@@ -416,14 +430,15 @@ final class Packs {
                 o.delete();
                 problem = "";
                 clearState(c);
+                rememberRecovered(c, "", "");
                 Link.engine();
             } else if (o.exists()) {
                 final boolean ok = recover(c, o, f, Vrr.ENGINE_CORRUPT, reason);
                 if (ok) {
                     // v0.3.2 engine recovery: the damaged engine.dll is gone and the previous engine left in
                     // engine-before.dll is back in place.
-                    recoveredKo = Vrr.recoveredNotice(true, wasForeign, recoveredKo, Lang.ko("직접 만든 엔진을 뺐습니다. "));
-                    recovered = Vrr.recoveredNotice(true, wasForeign, recovered, t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. "));
+                    rememberRecovered(c, Vrr.recoveredNotice(true, wasForeign, recoveredKo, Lang.ko("직접 만든 엔진을 뺐습니다. ")),
+                            Vrr.recoveredNotice(true, wasForeign, recovered, t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. ")));
                 } else {
                     // recover() recorded the honest state and problem (corrupt engine and why the backup could not be
                     // used, or a failed rollback); only add the custom-engine sentence when that engine was foreign.
@@ -573,7 +588,7 @@ final class Packs {
                 clearState(c);  // a new engine is in place: an old damaged / failed-rollback state no longer applies
                 // v0.3.3 audit: clear the recovery notice only when an engine really went in (a failed take that kept
                 // the engine in place no longer wipes it).
-                recovered = recoveredKo = "";
+                rememberRecovered(c, "", "");
                 Link.prefs.edit().putBoolean("foreign", foreign()).apply();
             }
             Link.engine();
@@ -586,7 +601,7 @@ final class Packs {
                 // v0.3.1: the rollback itself failed; say so and make the broker use the engine the disk really has
                 // (no engine.dll) instead of leaving the old engine running while the files say it is gone.
                 rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, restoreWhy);
-                recovered = recoveredKo = "";  // v0.3.3 audit: the engine in use is gone, so an old recovery notice no longer fits
+                rememberRecovered(c, "", "");  // v0.3.3 audit: the engine in use is gone, so an old recovery notice no longer fits
                 problem = t("새 엔진을 넣지 못했고 직전 엔진 파일도 되돌리지 못해 앱에 든 엔진으로 돌아왔습니다. ",
                         "Could not put in the new engine, and could not put the previous engine file back either; the engine in the app is in use. ") + clipMessage(msg);
                 Link.prefs.edit().putBoolean("foreign", false).apply();
@@ -629,7 +644,7 @@ final class Packs {
             if (was.maker.isEmpty()) Link.prefs.edit().putInt(why.isEmpty() ? LEFT : FAILED, was.number).apply();
             pack = null;
             before = null;
-            recovered = recoveredKo = "";
+            rememberRecovered(c, "", "");
             file(c).delete();
             boolean restoreFailed = false;
             String restoreWhy = "";

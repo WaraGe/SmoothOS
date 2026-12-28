@@ -28,13 +28,86 @@ final class Glass {
     static final int ICON_GRID_DP = 24, ICON_PAD_DP = 4;
     static final float ICON_STROKE_DP = 1.5f;
 
-    // Drag: magnify the pill on grab (1.04..1.06), fling if faster than this many slots per second, then spring-snap.
-    static final float GRAB_SCALE = 1.05f;
+    // v0.3.5: clear crystal glass tab bar (same formula as PayCal v0.4.2 / PadGuard v0.2.3). No frosted blur
+    // (RenderEffect is never used) and no opaque inverted pill: the outer capsule and the selection pill are both
+    // translucent glass with a specular rim and a top lens highlight. The alpha LinearGradients are confined to those
+    // rim/lens paints of the bar; the rest of the app stays 100 % gradient-free.
+    static final float GRAB_SCALE = 1.07f;            // v0.3.5: 1.07x (within the 1.06..1.08 window)
+    static final float GRAB_SCALE_MIN = 1.06f, GRAB_SCALE_MAX = 1.08f;
+    static final int CRYSTAL_PERCENT = 50;            // middle of the 0..100 % transparency range (same default as PayCal)
+    static final float SPECULAR_RIM_DP = 1.5f;        // outer capsule rim
+    static final float PILL_RIM_DP = 1.25f;           // selection pill rim
+    static final int CAPSULE_LIGHT_ALPHA_MIN = 56, CAPSULE_LIGHT_ALPHA_MAX = 89;  // white 0.22..0.35 (light)
+    static final int CAPSULE_DARK_ALPHA_MIN = 20, CAPSULE_DARK_ALPHA_MAX = 36;    // white 0.08..0.14 (dark)
+    static final int PILL_LIGHT_ALPHA_MIN = 23, PILL_LIGHT_ALPHA_MAX = 36;        // black 0.09..0.14 (light)
+    static final int PILL_DARK_ALPHA_MIN = 46, PILL_DARK_ALPHA_MAX = 66;          // white 0.18..0.26 (dark)
+    static final int SELECTED_INK_LIGHT = 0xFF111111, SELECTED_INK_DARK = 0xFFFFFFFF;
+    static final int UNSELECTED_ALPHA = 141;          // 55 % of the selected ink
+    // 1 dp capsule hairline and the rim / lens highlight colours (alpha gradients only on the bar).
+    static final int CAPSULE_BORDER_LIGHT = 0x3D14202C, CAPSULE_BORDER_DARK = 0x59E7EBF0;
+    static final int PILL_BORDER_LIGHT = 0xB3FFFFFF, PILL_BORDER_DARK = 0xCCFFFFFF;
+    static final int RIM_LIGHT_TOP = 0xD9FFFFFF, RIM_LIGHT_MID = 0x1AFFFFFF, RIM_LIGHT_BOTTOM = 0x80FFFFFF;
+    static final int RIM_DARK_TOP = 0xB3FFFFFF, RIM_DARK_MID = 0x1FFFFFFF, RIM_DARK_BOTTOM = 0x59FFFFFF;
+    static final int LENS_LIGHT_TOP = 0x59FFFFFF, LENS_DARK_TOP = 0x40FFFFFF;
+    static final int PILL_RIM_LIGHT_TOP = 0xCCFFFFFF, PILL_RIM_LIGHT_MID = 0x22FFFFFF, PILL_RIM_LIGHT_BOTTOM = 0x99FFFFFF;
+    static final int PILL_RIM_DARK_TOP = 0xFFFFFFFF, PILL_RIM_DARK_MID = 0x40FFFFFF, PILL_RIM_DARK_BOTTOM = 0xCCFFFFFF;
+    static final int PILL_LENS_LIGHT_TOP = 0x66FFFFFF, PILL_LENS_DARK_TOP = 0x80FFFFFF;
+
+    // v0.3.5 hero typography (Nothing OS / iOS Settings style): the status fills the top, 40..44 sp bold tabular-nums.
+    static final float HERO_SP = 42f, HERO_MIN_SP = 40f, HERO_MAX_SP = 44f;
+    static final float HERO_LETTER_SPACING = -0.02f;
+    static final String TABULAR_FEATURES = "tnum";
+    static final float STATE_SP = 17f, SUMMARY_SP = 13f;
+    // Flat rows separated by a 1 dp hairline every 48 dp touch target at the very least.
+    static final int ROW_MIN_DP = 48;
+    static final int DIVIDER_DP = 1;
+
     static final float FLING_SLOTS_PER_SEC = 3f;
     static final float SPRING_K = 280f, SPRING_C = 22f, SPRING_MAX_DT = 0.032f;
     static final float SETTLE_POS = 0.5f, SETTLE_VEL = 5f;
 
     private Glass() {
+    }
+
+    /** v0.3.5: outer capsule translucent alpha (0..255). Light white 0.22..0.35, dark white 0.08..0.14; 0 % = max. */
+    static int crystalCapsuleAlpha(boolean dark, int percent) {
+        final int p = clampInt(percent, 0, 100);
+        final int max = dark ? CAPSULE_DARK_ALPHA_MAX : CAPSULE_LIGHT_ALPHA_MAX;
+        final int min = dark ? CAPSULE_DARK_ALPHA_MIN : CAPSULE_LIGHT_ALPHA_MIN;
+        return min + (int) Math.round((max - min) * (1.0 - p / 100.0));
+    }
+
+    /** v0.3.5: selection pill translucent alpha (0..255). Light black 0.09..0.14, dark white 0.18..0.26. Never opaque. */
+    static int crystalPillAlpha(boolean dark, int percent) {
+        final int p = clampInt(percent, 0, 100);
+        final int max = dark ? PILL_DARK_ALPHA_MAX : PILL_LIGHT_ALPHA_MAX;
+        final int min = dark ? PILL_DARK_ALPHA_MIN : PILL_LIGHT_ALPHA_MIN;
+        return min + (int) Math.round((max - min) * (1.0 - p / 100.0));
+    }
+
+    /** Outer capsule fill: white glass tint in both themes (alpha carries the density). */
+    static int crystalCapsuleColor(boolean dark, int percent) {
+        return (crystalCapsuleAlpha(dark, percent) << 24) | 0x00FFFFFF;
+    }
+
+    /** Selection pill fill: faint ink glass in light, brighter white crystal in dark. */
+    static int crystalPillColor(boolean dark, int percent) {
+        return (crystalPillAlpha(dark, percent) << 24) | (dark ? 0x00FFFFFF : 0x00000000);
+    }
+
+    /** Selected tab icon/label ink: light #111111 / dark #FFFFFF. */
+    static int selectedInk(boolean dark) {
+        return dark ? SELECTED_INK_DARK : SELECTED_INK_LIGHT;
+    }
+
+    /** Unselected tab icon/label: the selected ink at 55 % alpha. */
+    static int unselectedInk(boolean dark) {
+        return (UNSELECTED_ALPHA << 24) | (selectedInk(dark) & 0x00FFFFFF);
+    }
+
+    /** v0.3.5: the bar's alpha is translucent crystal at hardware acceleration; opaque solid only as a fallback. */
+    static boolean crystal(boolean hardwareAccelerated) {
+        return hardwareAccelerated;
     }
 
     /** Concentric corner formula: inner radius = outer radius - padding (never below zero). */
@@ -126,6 +199,10 @@ final class Glass {
     }
 
     private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : Math.min(v, hi);
+    }
+
+    private static int clampInt(int v, int lo, int hi) {
         return v < lo ? lo : Math.min(v, hi);
     }
 }

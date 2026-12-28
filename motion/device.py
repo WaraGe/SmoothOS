@@ -79,7 +79,7 @@ if __name__ == '__main__':
                     r['clock_battery'] = ' '.join(adb('shell', 'cat /sys/class/kgsl/kgsl-3d0/gpuclk; dumpsys battery | grep -E "^ *(level|temperature)"', check=False).split())
                     rows.append(r)
                     print(f"{c:9}{r['plan']:16} gpu={r['gpu_ms']['median']:.2f} p95={r['gpu_ms']['p95']:.2f} wall={r['wall_ms']['median']:.2f} psnr={r['psnr']:.2f} "
-                          f"mem={r['image_mib']:.0f}MiB | " + ' '.join(f'{k}={v:.2f}' for k, v in r['stages']) + f" | {r['clock_battery']}", flush=True)
+                          f"mem={r['image_mib']:.0f}MB | " + ' '.join(f'{k}={v:.2f}' for k, v in r['stages']) + f" | {r['clock_battery']}", flush=True)
     finally:
         Path(a.out).write_text(json.dumps(rows, indent=1))
         adb('shell', f'rm -rf {D}', check=False)

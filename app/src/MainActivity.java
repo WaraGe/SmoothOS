@@ -66,7 +66,9 @@ public class MainActivity extends Activity {
     private int page = HOME;
 
     private Ui.Frames frames;
-    private TextView state, detail;
+    private TextView state, detail, hero, summary;
+    private Button heroCta;
+    private boolean heroLive;
     private ScrollView scroll;
     private LiquidGlassTabBar bar;
     private final LinearLayout[] pages = new LinearLayout[PAGES.length];
@@ -222,7 +224,7 @@ public class MainActivity extends Activity {
         shown = null;
         listed = null;
         frames = new Ui.Frames(this);
-        state = Ui.bold(this, "", wide ? 22 : 20, Ui.TEXT);
+        state = Ui.bold(this, "", Glass.STATE_SP, Ui.TEXT);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         detail = Ui.text(this, "", 14, Ui.DIM);
 
@@ -240,11 +242,27 @@ public class MainActivity extends Activity {
 
         final LinearLayout all = new LinearLayout(this);
         final LinearLayout now = Ui.column(this);
-        now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, wide ? 34 : 26)));
+        // v0.3.5 Nothing OS / iOS Settings hero: the current rate (or waiting state) at 42 sp bold tabular-nums,
+        // a one-line summary (battery temperature · active mode · boot mode), the interpolation state, and ONE
+        // filled primary action (120Hz 적용 / 지금 연결).
+        hero = Ui.hero(this, "", Ui.TEXT);
+        hero.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        now.addView(hero);
+        summary = Ui.summary(this, "", Ui.DIM);
+        now.addView(summary);
+        Ui.gap(summary, Glass.GAP_IN);
+        now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, wide ? 18 : 14)));
+        Ui.gap(frames, Glass.GAP_GROUP);
         now.addView(state);
         now.addView(detail);
-        Ui.gap(state, wide ? 16 : 12);
-        Ui.gap(detail, 4);
+        Ui.gap(state, Glass.GAP_IN);
+        Ui.gap(detail, Glass.GAP_IN);
+        heroCta = Ui.button(this, now, "", true);
+        heroCta.setOnClickListener(v -> {
+            if (heroLive) act(() -> ColorOs.vote(getApplicationContext(), true));
+            else recover();
+        });
+        Ui.gap(heroCta, Glass.GAP_GROUP);
         // v0.3.4: the floating liquid-glass capsule bar (bottom on a phone, a vertical menu bar in the tablet rail).
         bar = new LiquidGlassTabBar(this, wide);
         final String[] tabNames = new String[TAB_KEYS.length];
@@ -499,18 +517,14 @@ public class MainActivity extends Activity {
         smoothHistBadgeText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         smoothHistBadge.addView(smoothHistBadgeText);
         smoothHistBadge.setVisibility(View.GONE);
-        // v0.0.6: 120Hz Doctor - honest traffic-light checklist (confirmed / needs action / unconfirmed) at the top.
-        final LinearLayout doc = Ui.panel(this, in);
-        final TextView docHead = Ui.bold(this, Lang.s("s_doc_title"), 17, Ui.TEXT);
-        docHead.setAccessibilityHeading(true);
-        doc.addView(docHead);
+        // v0.0.6: 120Hz Doctor - honest traffic-light checklist in a flat 1 dp divider accordion.
+        final LinearLayout doc = Ui.fold(this, in, Lang.s("s_doc_title"));
         // v0.1.2: compact monochrome summary badges at the top of the card (확인됨 / 주의 / 미확인 counts). Tapping
         // 주의 selects [조치 필요], tapping 확인됨 or 미확인 returns to [전체], so the badges and the filter agree.
         final LinearLayout badges = new LinearLayout(this);
         badges.setOrientation(LinearLayout.HORIZONTAL);
         badges.setBaselineAligned(false);
         doc.addView(badges, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        Ui.gap(badges, 10);
         for (int i = 0; i < docBadge.length; ++i) {
             final int which = i;
             final TextView b = Ui.badge(this, "", i == 1);
@@ -561,6 +575,7 @@ public class MainActivity extends Activity {
             r.setBackground(Ui.press(this, 0, Ui.GLASS, Glass.PILL_RADIUS));
             final int rp = Ui.dp(this, 8);
             r.setPadding(rp, rp, rp, rp);
+            if (i > 0) Ui.divider(this, doc, Glass.GAP_IN);
             doc.addView(r);
             Ui.gap(r, 4);
             docRow[i] = r;
@@ -597,9 +612,11 @@ public class MainActivity extends Activity {
         Ui.gap(gloss, 10);
         for (String id : Glossary.IDS) addTerm(gloss, id);
         // v0.0.4: one-tap re-apply of the saved per-app refresh-rate presets (ColorOS clears them on reboot).
-        smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), true);
+        // v0.3.5: flat secondary row — the one filled primary CTA on screen is the hero button above.
+        Ui.divider(this, in, Glass.GAP_OUT);
+        smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), false);
         smoothPresetReapply.setOnClickListener(v -> reapplyPresets());
-        smoothPresetNote = Ui.note(this, in, "", 4);
+        smoothPresetNote = Ui.note(this, in, "", 8);
         // v0.0.5: in-app banner after a reboot (no extra permission, no boot receiver): one-tap re-apply or close.
         smoothRebootBanner = Ui.panel(this, in);
         smoothRebootText = Ui.bold(this, "", 15, Ui.TEXT);
@@ -620,38 +637,37 @@ public class MainActivity extends Activity {
             refreshSmooth();
         });
         smoothRebootBanner.setVisibility(View.GONE);
-        smoothBadge = Ui.bold(this, "", 17, Ui.TEXT);
+        // v0.3.5: detail status lines are kept in one accordion, each under a 1 dp hairline row.
+        final LinearLayout st = Ui.fold(this, in, Lang.s("s_details_fold"));
+        smoothBadge = Ui.bold(this, "", 16, Ui.TEXT);
         smoothBadge.setAccessibilityHeading(true);
-        in.addView(smoothBadge);
-        smoothNote = Ui.note(this, in, Lang.s("s_limit_notice"), 6);
-        smoothSu = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothSu); Ui.gap(smoothSu, 10);
+        st.addView(smoothBadge);
+        smoothNote = Ui.note(this, st, Lang.s("s_limit_notice"), 8);
+        smoothSu = row(st, Ui.text(this, "", 14, Ui.TEXT));
         smoothTouch = Ui.text(this, "", 14, Ui.TEXT);
-        helpRow(in, smoothTouch, 4, "touchidle", "adfr");
+        Ui.divider(this, st, Glass.GAP_IN);
+        helpRow(st, smoothTouch, 0, "touchidle", "adfr");
         smoothMount = Ui.text(this, "", 14, Ui.TEXT);
-        helpRow(in, smoothMount, 4, "bind_mount");
-        smoothRate = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothRate); Ui.gap(smoothRate, 4);
-        smoothModes = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothModes); Ui.gap(smoothModes, 4);
+        Ui.divider(this, st, Glass.GAP_IN);
+        helpRow(st, smoothMount, 0, "bind_mount");
+        smoothRate = row(st, Ui.text(this, "", 14, Ui.TEXT));
+        smoothModes = row(st, Ui.text(this, "", 14, Ui.TEXT));
         smoothActual = Ui.text(this, "", 14, Ui.TEXT);
         smoothActual.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        in.addView(smoothActual); Ui.gap(smoothActual, 4);
+        row(st, smoothActual);
         // v0.1.3: one-line battery temperature from the permission-free sticky battery broadcast (hidden caption unless hot).
-        smoothBattery = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothBattery); Ui.gap(smoothBattery, 2);
-        smoothBatteryCaption = Ui.note(this, in, "", 2);
+        smoothBattery = row(st, Ui.text(this, "", 14, Ui.TEXT));
+        smoothBatteryCaption = Ui.note(this, st, "", 0);
         smoothBatteryCaption.setTextColor(Ui.WARN);
         smoothBatteryCaption.setVisibility(View.GONE);
         // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), same sentence as Doctor row 4 and the report.
-        smoothThermal = Ui.text(this, "", 14, Ui.TEXT);
-        in.addView(smoothThermal); Ui.gap(smoothThermal, 4);
+        smoothThermal = row(st, Ui.text(this, "", 14, Ui.TEXT));
         // v0.1.0: honest re-vote back-off stage and next allowed automatic re-vote time (six languages).
         smoothBackoffStatus = Ui.text(this, "", 14, Ui.TEXT);
         smoothBackoffStatus.setTextIsSelectable(true);
-        in.addView(smoothBackoffStatus); Ui.gap(smoothBackoffStatus, 4);
-        smoothResult = Ui.note(this, in, "", 8);
-        smoothReread = Ui.button(this, in, Lang.s("s_reread"), false);
+        row(st, smoothBackoffStatus);
+        smoothResult = Ui.note(this, st, "", 8);
+        smoothReread = Ui.button(this, st, Lang.s("s_reread"), false);
         smoothReread.setOnClickListener(v -> reread());
 
         // 1) TouchIdle unlock (temporary root)
@@ -1156,8 +1172,17 @@ public class MainActivity extends Activity {
         return line;
     }
 
-    /** A compact self-labelled glossary button (term name + ?), wrapped rather than clipped. */
-    private void addTerm(LinearLayout into, String id) {
+    /** v0.3.5: a flat detail row under a 1 dp hairline (status lines on the 120Hz page). */
+    private <T extends View> T row(LinearLayout into, T v) {
+        Ui.divider(this, into, Glass.GAP_IN);
+        final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        l.topMargin = Ui.dp(this, Glass.GAP_IN);
+        l.bottomMargin = Ui.dp(this, Glass.GAP_IN);
+        into.addView(v, l);
+        return v;
+    }
+
+    /** A compact self-labelled glossary button (term name + ?), wrapped rather than clipped. */    private void addTerm(LinearLayout into, String id) {
         final Button b = new Button(this);
         b.setText(Glossary.name(id) + "  ?");
         b.setAllCaps(false);
@@ -2752,9 +2777,9 @@ public class MainActivity extends Activity {
         Ui.show(help, !live);
         if (!live) help(recovery, again);
         advise(live, known && !again);
-        // v0.3.4: one filled primary CTA per surface — on Home: Connect while not connected, Update once connected.
-        Ui.look(connect, !live);
-        Ui.look(update, live);
+        // v0.3.5: the one filled primary CTA is the hero button (120Hz 적용 / 지금 연결); Home's buttons stay flat.
+        Ui.look(connect, false);
+        Ui.look(update, false);
 
         // the state, in view on every page
         if (!live) {
@@ -2815,6 +2840,35 @@ public class MainActivity extends Activity {
                 right(t("네트워크", "Network"), true, t("이 기기의 adb에 접속하고, '업데이트 확인'이나 업데이트 버튼을 누를 때만 GitHub에서 새 버전을 확인하고 받는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.", "Used only to connect to adb on this device and, when you press 'Check for updates' or an update button, to look up and download a new version from GitHub. Neither the picture nor any information is sent out."))));
 
         refreshSmooth();
+
+        // v0.3.5 hero: current refresh rate (or the waiting state), one-line summary (battery temperature · active
+        // mode · boot mode) and the one filled primary action (120Hz 적용 while connected, 지금 연결 otherwise).
+        heroLive = live;
+        final Vrr.ActiveMode amNow = ColorOs.activeMode;
+        final String heroStr;
+        if (!live) {
+            heroStr = recovery == RecoveryStep.BUSY ? Lang.s("s_hero_connecting") : Lang.s("s_hero_wait");
+        } else if (amNow != null && amNow.parsed && amNow.hz > 0f) {
+            heroStr = String.format(Locale.ROOT, "%.0f Hz", amNow.hz);
+        } else if (ColorOs.hz > 0f) {
+            heroStr = String.format(Locale.ROOT, "%.0f Hz", ColorOs.hz);
+        } else {
+            heroStr = Lang.s("s_hero_unknown");
+        }
+        Ui.say(hero, heroStr);
+        hero.setTextColor(Ui.TEXT);
+        final float batteryC = ColorOs.readBatteryTempC(this);
+        final String batteryTxt = Float.isNaN(batteryC) || Float.isInfinite(batteryC) || batteryC < -50f || batteryC > 150f
+                ? "\u2014" : String.format(Locale.ROOT, "%.1f \u00B0C", batteryC);
+        final String activeTxt = amNow != null && amNow.parsed ? amNow.text()
+                : ColorOs.hz > 0f ? String.format(Locale.ROOT, "%.0f Hz", ColorOs.hz) : Lang.s("s_unknown");
+        final boolean rootedNow = ColorOs.rootChecked && ColorOs.rootOk;
+        Ui.say(summary, Lang.f("s_hero_summary", Lang.f("s_hero_battery", batteryTxt), Lang.f("s_hero_active", activeTxt),
+                Lang.s(rootedNow ? "s_hero_root" : "s_hero_stock")));
+        heroCta.setText(live ? Lang.s("s_hero_apply") : recoveryButton(recovery));
+        final boolean ctaOn = live ? !ColorOs.busy && !acting : recovery != RecoveryStep.BUSY && !Starter.busy;
+        heroCta.setEnabled(ctaOn);
+        heroCta.setAlpha(ctaOn ? 1f : .5f);
 
         // app
         check.setEnabled(!Update.checking && !Update.busy);

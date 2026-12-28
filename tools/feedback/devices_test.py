@@ -96,7 +96,7 @@ class Test(unittest.TestCase):
         self.assertFalse(d.Answer(answer('프레임 보간 0.2.3\n기기: A B (C)\nAndroid 15\nSTAT rest=0 in_fps=' + '9' * 5000 + ' out_fps=120\n')).proven)
         with self.assertRaises(SystemExit):
             d.add('표시가 없는 README', {'x': '| x |'})
-        # a field longer than Python's 128 KiB csv default is read (raised to 1 MiB), still bounded
+        # a field longer than Python's 128 KiB csv default is read (raised to 1 MB), still bounded
         r, _ = self.run_tool([dict(self.good[0], **{d.MORE: '가' * 200_000})])
         self.assertEqual(r.returncode, 0, r.stderr)
         with tempfile.TemporaryDirectory() as t:

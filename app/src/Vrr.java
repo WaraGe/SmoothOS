@@ -98,6 +98,17 @@ final class Vrr {
     }
 
     /**
+     * v0.3.5: whether a recovery notice saved in the preferences stays after this load's engine-fix decision.
+     * ENGINE_FIX_READ (a sound engine.dll is on disk) and ENGINE_FIX_NONE (nothing on disk — the built-in engine,
+     * e.g. after an update replaced the app) keep it, so a recovery is still visible in the engine card and the
+     * diagnostics after a restart. ENGINE_FIX_RECOVER decides anew (recover() records or clears it) and
+     * ENGINE_FIX_VANISHED clears it (the engine is gone, an old recovery no longer fits).
+     */
+    static boolean recoveredRestored(int fix) {
+        return fix == ENGINE_FIX_READ || fix == ENGINE_FIX_NONE;
+    }
+
+    /**
      * v0.3.3: whether Packs.custom(false) keeps the leftover engine-before.dll backup. `known`: the backup is a Pack
      * already read into memory (`custom`: it is from another maker); otherwise `official` is whether its bytes
      * verified as an engine of the maker of this app. A known official backup, or an existing unknown file that
@@ -176,8 +187,8 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 34;
-    /** A backup JSON larger than this (1 MiB) is refused before parsing. */
+    static final int VERSION_CODE = 35;
+    /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
     static final long CHECK_STALE_MS = 24L * 60 * 60 * 1000;

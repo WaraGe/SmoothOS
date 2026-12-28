@@ -42,10 +42,11 @@ import android.widget.TextView;
  */
 final class Ui {
     // SmoothOS: pure #FFFFFF (light) or pure #000000 (dark) backgrounds only; no gradients, no coloured orbs.
-    // v0.3.4: low-alpha translucent glass surfaces with a 1 dp hairline (same tone as the floating tab bar).
-    static int BG = 0xFF000000, RAIL = 0xFF000000, CARD = 0xFF000000, FIELD = 0xFF000000, LINE = 0xFF333333,
+    // v0.3.5: flat Nothing OS / iOS Settings surfaces — 1 dp hairlines instead of boxes, and the clear crystal glass
+    // tone of the floating tab bar (same formula as PayCal v0.4.2 / PadGuard v0.2.3).
+    static int BG = 0xFF000000, RAIL = 0xFF000000, CARD = 0xFF000000, FIELD = 0xFF000000, LINE = 0xFF262626,
             TEXT = 0xFFFFFFFF, DIM = 0xFFA0A0A0, ACCENT = 0xFFFFFFFF, ON_ACCENT = 0xFF000000, WARN = 0xFFFFFFFF,
-            GLASS = 0x14FFFFFF, GLASS_SURFACE = 0xB8000000, GLASS_PILL = 0x29FFFFFF, GLASS_LINE = 0x33FFFFFF;
+            GLASS = 0x14FFFFFF, GLASS_SURFACE = 0x1CFFFFFF, GLASS_PILL = 0x38FFFFFF, GLASS_LINE = 0x33FFFFFF;
     static boolean light;
 
     /** Reads the theme setting: system (follows the system's light/dark), light (#FFFFFF), dark (#000000). */
@@ -56,27 +57,27 @@ final class Ui {
         light = !dark;
         if (light) {
             BG = RAIL = CARD = FIELD = 0xFFFFFFFF;
-            LINE = 0xFFD9D9D9;
+            LINE = 0xFFE8EAED;
             TEXT = 0xFF000000;
             DIM = 0xFF555555;
             ACCENT = 0xFF000000;
             ON_ACCENT = 0xFFFFFFFF;
             WARN = 0xFF000000;
             GLASS = 0x0A000000;
-            GLASS_SURFACE = 0xB8FFFFFF;
-            GLASS_PILL = 0x14000000;
+            GLASS_SURFACE = Glass.crystalCapsuleColor(false, Glass.CRYSTAL_PERCENT);
+            GLASS_PILL = Glass.crystalPillColor(false, Glass.CRYSTAL_PERCENT);
             GLASS_LINE = 0x1F000000;
         } else {
             BG = RAIL = CARD = FIELD = 0xFF000000;
-            LINE = 0xFF333333;
+            LINE = 0xFF262626;
             TEXT = 0xFFFFFFFF;
             DIM = 0xFFA0A0A0;
             ACCENT = 0xFFFFFFFF;
             ON_ACCENT = 0xFF000000;
             WARN = 0xFFFFFFFF;
             GLASS = 0x14FFFFFF;
-            GLASS_SURFACE = 0xB8000000;
-            GLASS_PILL = 0x29FFFFFF;
+            GLASS_SURFACE = Glass.crystalCapsuleColor(true, Glass.CRYSTAL_PERCENT);
+            GLASS_PILL = Glass.crystalPillColor(true, Glass.CRYSTAL_PERCENT);
             GLASS_LINE = 0x33FFFFFF;
         }
     }
@@ -133,11 +134,57 @@ final class Ui {
 
     /** The name of a page. */
     static TextView heading(Context a, LinearLayout into, String s) {
-        final TextView t = bold(a, s, 22, TEXT);
+        final TextView t = bold(a, s, 20, TEXT);
         t.setAccessibilityHeading(true);
         into.addView(t);
         gap(t, Glass.snap8(Glass.GAP_IN));
         return t;
+    }
+
+    /**
+     * v0.3.5: the hero status — the one big thing at the top of the screen (e.g. "120 Hz", "60 Hz", "연결 대기"),
+     * 42 sp bold tabular-nums with the tight -0.02em tracking of Nothing OS / iOS Settings.
+     */
+    static TextView hero(Context a, String s, int color) {
+        final TextView t = new TextView(a);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, pxForSp(a, Glass.HERO_SP, 1.2f));
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setFontFeatureSettings(Glass.TABULAR_FEATURES);
+        t.setLetterSpacing(Glass.HERO_LETTER_SPACING);
+        t.setTextColor(color);
+        t.setSingleLine(true);
+        t.setAccessibilityHeading(true);
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+
+    /** The one-line summary under the hero (battery temperature · active mode · boot mode), 13 sp dim. */
+    static TextView summary(Context a, String s, int color) {
+        final TextView t = text(a, s, Glass.SUMMARY_SP, color);
+        t.setSingleLine(false);
+        return t;
+    }
+
+    /** A 1 dp hairline that sets a flat section or row off from the one before it. */
+    static View divider(Context a, LinearLayout into, float aboveDp) {
+        final View line = new View(a);
+        line.setBackgroundColor(LINE);
+        final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, Glass.DIVIDER_DP)));
+        l.topMargin = dp(a, Glass.snap8(aboveDp));
+        into.addView(line, l);
+        return line;
+    }
+
+    /** A flat 48 dp row under a 1 dp divider (Nothing OS / iOS Settings list row). Add the row's content to it. */
+    static LinearLayout dividerRow(Context a, LinearLayout into, float aboveDp) {
+        divider(a, into, aboveDp);
+        final LinearLayout row = line(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setMinimumHeight(dp(a, Glass.ROW_MIN_DP));
+        row.setPadding(0, dp(a, 8), 0, dp(a, 8));
+        into.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
     }
 
     /** The name of a group on a page, with a line above it that sets it off from the one before. */
@@ -201,16 +248,21 @@ final class Ui {
         return c;
     }
 
-    /** A translucent panel (low-alpha glass + 1 dp hairline, elevation level 1); one surface per group, no boxes inside. */
+    /**
+     * v0.3.5: a flat section separated by a 1 dp hairline — no rounded box, no elevation, no nested card. The divider
+     * is the section's own first child, so hiding the section (Ui.show) hides its hairline too. The content sits on
+     * the page's single left alignment axis (page side padding), directly on pure #FFFFFF / #000000.
+     */
     static LinearLayout panel(Context a, LinearLayout into) {
         final LinearLayout c = column(a);
-        c.setBackground(shape(a, GLASS, Glass.PANEL_RADIUS, GLASS_LINE));
-        c.setElevation(dp(a, Glass.ELEVATION_1_DP));
-        final int p = dp(a, Glass.PANEL_PAD);
-        c.setPadding(p, p, p, p);
-        final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = dp(a, Glass.GAP_OUT);
-        into.addView(c, l);
+        final int top = dp(a, Glass.GAP_IN);
+        c.setPadding(0, top, 0, 0);
+        final View line = new View(a);
+        line.setBackgroundColor(LINE);
+        final LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, Glass.DIVIDER_DP)));
+        ll.topMargin = dp(a, Glass.GAP_OUT) - top;  // 24 dp above the hairline in total
+        c.addView(line, ll);
+        into.addView(c, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return c;
     }
 
@@ -405,24 +457,43 @@ final class Ui {
         return g;
     }
 
-    /** A line that opens and closes a body below it (closed to begin with). Returns the body; add its views there. */
+    /**
+     * v0.3.5: a flat accordion row under a 1 dp divider: the title on the left, "자세히 보기 ▾" on the right. It opens
+     * and closes the body below it (closed to begin with). Returns the body; add its views there.
+     */
     static LinearLayout fold(Context a, LinearLayout into, String title) {
-        final Button head = button(a, into, "\u25B8  " + title, false);
-        head.setBackground(press(a, GLASS, GLASS, Glass.PILL_RADIUS));
+        divider(a, into, Glass.GAP_OUT);
+        final Button head = new Button(a);
+        head.setAllCaps(false);
+        size(head, 16, 1.2f);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         head.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        head.setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 8));
-        if (into.getOrientation() == LinearLayout.VERTICAL) gap(head, Glass.GAP_OUT);
+        head.setPadding(dp(a, 0), dp(a, 8), dp(a, 0), dp(a, 8));
+        head.setMinHeight(dp(a, Glass.ROW_MIN_DP));
+        head.setMinimumHeight(dp(a, Glass.ROW_MIN_DP));
+        head.setMinWidth(0);
+        head.setMinimumWidth(0);
+        head.setSingleLine(false);
+        head.setStateListAnimator(null);
+        head.setElevation(0);
+        head.setTextColor(TEXT);
+        head.setBackground(press(a, 0, 0, Glass.PILL_RADIUS));
+        head.setText(two(title, Lang.s("s_fold_more")));
         head.setContentDescription(title);
-        head.setStateDescription(t("접힘", "closed"));
+        head.setStateDescription(Lang.s("s_fold_closed"));
+        into.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final LinearLayout body = column(a);
         body.setVisibility(View.GONE);
         head.setOnClickListener(v -> {
             final boolean open = body.getVisibility() != View.VISIBLE;
             body.setVisibility(open ? View.VISIBLE : View.GONE);
-            head.setText((open ? "\u25BE  " : "\u25B8  ") + title);
-            head.setStateDescription(open ? t("펼쳐짐", "open") : t("접힘", "closed"));
+            head.setText(two(title, Lang.s(open ? "s_fold_less" : "s_fold_more")));
+            head.setStateDescription(open ? Lang.s("s_fold_open") : Lang.s("s_fold_closed"));
         });
-        into.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bl.topMargin = dp(a, Glass.GAP_IN);
+        into.addView(body, bl);
         return body;
     }
 

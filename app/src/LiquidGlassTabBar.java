@@ -2,11 +2,14 @@ package dev.warage.smoothos;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.Choreographer;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
@@ -15,12 +18,17 @@ import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 
 /**
- * v0.3.4: the floating liquid-glass capsule menu (bottom bar on a phone, vertical menu bar in the tablet rail).
+ * v0.3.5: the floating <b>clear crystal glass</b> capsule menu (bottom bar on a phone, vertical menu bar in the
+ * tablet rail), same formula as PayCal v0.4.2 and PadGuard v0.2.3.
  *
- * Pure Android: no third-party library, no new permission, no gradient. On the app's pure #FFFFFF / #000000
- * background it draws one low-alpha translucent capsule with a 1 dp glass hairline and a single selection pill whose
- * radius follows the concentric corner formula (outer 28 dp - padding 4 dp = inner 24 dp). The pill follows a drag
- * across the tabs, grows to 1.05x the moment it is grabbed, and settles on a tab with a velocity-aware spring.
+ * Pure Android: no third-party library, no new permission, no frosted blur (RenderEffect is never used), and no
+ * opaque white/black inverted pill. On the app's pure #FFFFFF / #000000 background the outer capsule is white glass
+ * (light alpha 0.22..0.35, dark 0.08..0.14) with a 1 dp hairline, a 1.5 dp specular rim and a top lens highlight;
+ * the selection pill is translucent glass too (light ink 0.09..0.14, dark white 0.18..0.26) with a 1.25 dp rim and
+ * its own lens highlight, radius following the concentric corner formula (outer 28 dp - padding 4 dp = inner 24 dp).
+ * The alpha LinearGradients are confined to the rim/lens paints of this bar. The pill follows a drag across the
+ * tabs, grows to 1.07x the moment it is grabbed with a haptic tick, and settles on a tab with a velocity-aware
+ * damped spring snap. Selected ink is light #111111 / dark #FFFFFF, unselected 55 % alpha.
  * Each tab is still a real focusable, clickable child with a content description for TalkBack and a gamepad.
  * The idea of the draggable droplet pill comes from Kashifstar151/rn-liquid-glass-bottom-tabs (MIT); this is an
  * independent Java implementation, no code copied.
@@ -34,8 +42,16 @@ final class LiquidGlassTabBar extends FrameLayout {
 
     private final boolean vertical;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pillRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pillLensPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    private final Path glassPath = new Path();
+    private final Path pillPath = new Path();
     private final int pad, radius, pillRadius, hairline, focusStroke;
+    private final float rimWidth, pillRimWidth;
+    private int lastW, lastH;
     private final String[] labels = new String[ICON_COUNT];
     private final Tab[] tabs = new Tab[ICON_COUNT];
 
@@ -93,8 +109,16 @@ final class LiquidGlassTabBar extends FrameLayout {
         pillRadius = Ui.dp(ctx, Glass.innerRadius(Glass.BAR_RADIUS, Glass.BAR_PAD));
         hairline = Math.max(1, Ui.dp(ctx, 1));
         focusStroke = Math.max(1, Ui.dp(ctx, Glass.ICON_STROKE_DP));
+        rimWidth = Math.max(1f, Ui.dp(ctx, Glass.SPECULAR_RIM_DP));
+        pillRimWidth = Math.max(1f, Ui.dp(ctx, Glass.PILL_RIM_DP));
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
+        rimPaint.setStyle(Paint.Style.STROKE);
+        rimPaint.setStrokeWidth(rimWidth);
+        lensPaint.setStyle(Paint.Style.FILL);
+        pillRimPaint.setStyle(Paint.Style.STROKE);
+        pillRimPaint.setStrokeWidth(pillRimWidth);
+        pillLensPaint.setStyle(Paint.Style.FILL);
         slop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
         setWillNotDraw(false);
         setClipChildren(false);
@@ -106,6 +130,7 @@ final class LiquidGlassTabBar extends FrameLayout {
                 o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
             }
         });
+        setHapticFeedbackEnabled(true);
         setElevation(Ui.dp(ctx, Glass.ELEVATION_2_DP));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);  // each tab child is its own TalkBack node
         for (int i = 0; i < ICON_COUNT; ++i) {
@@ -174,6 +199,7 @@ final class LiquidGlassTabBar extends FrameLayout {
             postFrame();
         }
         invalidate();
+        if (changed) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         if (changed && tell && listener != null) listener.onTabSelected(index);
     }
 
@@ -192,6 +218,7 @@ final class LiquidGlassTabBar extends FrameLayout {
 
     private void grab(boolean on) {
         if (grabbed == on && !scaleAnimating) return;
+        if (on) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         grabbed = on;
         scaleAnimating = true;
         postFrame();
@@ -244,21 +271,64 @@ final class LiquidGlassTabBar extends FrameLayout {
         }
     }
 
+    /** Rebuilds the rim/lens alpha gradients for the current size (only this bar uses shaders). */
+    private void buildHighlights(int w, int h) {
+        if (w == lastW && h == lastH) return;
+        lastW = w;
+        lastH = h;
+        final boolean dark = !Ui.light;
+        final boolean crystal = Glass.crystal(isHardwareAccelerated());
+        if (!crystal) {
+            rimPaint.setShader(null);
+            lensPaint.setShader(null);
+            pillRimPaint.setShader(null);
+            pillLensPaint.setShader(null);
+            return;
+        }
+        rimPaint.setShader(new LinearGradient(0f, 0f, w, h,
+                new int[]{dark ? Glass.RIM_DARK_TOP : Glass.RIM_LIGHT_TOP, dark ? Glass.RIM_DARK_MID : Glass.RIM_LIGHT_MID,
+                        dark ? Glass.RIM_DARK_BOTTOM : Glass.RIM_LIGHT_BOTTOM},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        lensPaint.setShader(new LinearGradient(0f, 0f, 0f, h * 0.45f,
+                new int[]{dark ? Glass.LENS_DARK_TOP : Glass.LENS_LIGHT_TOP, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        pillRimPaint.setShader(new LinearGradient(0f, pad, w, h - pad,
+                new int[]{dark ? Glass.PILL_RIM_DARK_TOP : Glass.PILL_RIM_LIGHT_TOP, dark ? Glass.PILL_RIM_DARK_MID : Glass.PILL_RIM_LIGHT_MID,
+                        dark ? Glass.PILL_RIM_DARK_BOTTOM : Glass.PILL_RIM_LIGHT_BOTTOM},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        pillLensPaint.setShader(new LinearGradient(0f, pad, 0f, pad + (h - 2f * pad) * 0.48f,
+                new int[]{dark ? Glass.PILL_LENS_DARK_TOP : Glass.PILL_LENS_LIGHT_TOP, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+    }
+
     @Override
     protected void dispatchDraw(Canvas c) {
         final int w = getWidth(), h = getHeight();
         if (w > 0 && h > 0) {
-            // 1) one translucent capsule with a 1 dp glass hairline (no gradient)
+            buildHighlights(w, h);
+            final boolean dark = !Ui.light;
+            final boolean crystal = Glass.crystal(c.isHardwareAccelerated());
+
+            // 1) outer capsule: clear translucent crystal glass (never opaque, no blur), 1 dp hairline, 1.5 dp rim + top lens
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Ui.GLASS_SURFACE);
+            paint.setColor(Glass.crystalCapsuleColor(dark, Glass.CRYSTAL_PERCENT));
             c.drawRoundRect(0f, 0f, w, h, radius, radius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(hairline);
-            paint.setColor(Ui.GLASS_LINE);
+            paint.setColor(dark ? Glass.CAPSULE_BORDER_DARK : Glass.CAPSULE_BORDER_LIGHT);
             final float half = hairline / 2f;
             c.drawRoundRect(half, half, w - half, h - half, radius - half, radius - half, paint);
+            if (crystal) {
+                final float rh = rimWidth / 2f;
+                c.drawRoundRect(rh, rh, w - rh, h - rh, Math.max(0f, radius - rh), Math.max(0f, radius - rh), rimPaint);
+                glassPath.reset();
+                glassPath.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW);
+                c.save();
+                c.clipPath(glassPath);
+                c.drawRoundRect(0f, 0f, w, h, radius, radius, lensPaint);
+                c.restore();
+            }
 
-            // 2) the selection pill, growing on grab and sliding with the drag
+            // 2) the selection pill: translucent glass (never the opaque inverted pill), 1.25 dp rim + its own lens,
+            //    growing on grab and sliding with the drag
             final int slotPx = vertical ? Glass.tabSlotWidth(h, Math.max(1, count), pad) : Glass.tabSlotWidth(w, Math.max(1, count), pad);
             final float left = vertical ? pad : Glass.tabPillLeft(w, Math.max(1, count), pad, position);
             final float top = vertical ? Glass.tabPillLeft(h, Math.max(1, count), pad, position) : pad;
@@ -268,12 +338,23 @@ final class LiquidGlassTabBar extends FrameLayout {
             c.save();
             c.scale(grabScale, grabScale, cx, cy);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Ui.GLASS_PILL);
+            paint.setColor(Glass.crystalPillColor(dark, Glass.CRYSTAL_PERCENT));
             c.drawRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(hairline);
-            paint.setColor(Ui.GLASS_LINE);
+            paint.setColor(dark ? Glass.PILL_BORDER_DARK : Glass.PILL_BORDER_LIGHT);
             c.drawRoundRect(left + half, top + half, left + pw - half, top + ph - half, pillRadius - half, pillRadius - half, paint);
+            if (crystal) {
+                final float prh = pillRimWidth / 2f;
+                c.drawRoundRect(left + prh, top + prh, left + pw - prh, top + ph - prh,
+                        Math.max(0f, pillRadius - prh), Math.max(0f, pillRadius - prh), pillRimPaint);
+                pillPath.reset();
+                pillPath.addRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, Path.Direction.CW);
+                c.save();
+                c.clipPath(pillPath);
+                c.drawRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, pillLensPaint);
+                c.restore();
+            }
             c.restore();
 
             // 3) a focus ring for a gamepad or keyboard on any tab
@@ -428,7 +509,8 @@ final class LiquidGlassTabBar extends FrameLayout {
         protected void onDraw(Canvas c) {
             final Context ctx = getContext();
             final boolean on = index == selected || index == preview;
-            final int color = on ? Ui.TEXT : Ui.DIM;
+            final boolean dark = !Ui.light;
+            final int color = on ? Glass.selectedInk(dark) : Glass.unselectedInk(dark);
             if (vertical) {
                 final float icon = Ui.dp(ctx, 20);
                 final float left = Ui.dp(ctx, 16);
