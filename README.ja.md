@@ -7,8 +7,8 @@
 **SmoothOS** は Android 画面のフレーム間へ新しいフレームを挿入するアプリです。オープンソースの [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（エンジン 2）** をベースに、OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）** 向けに修正しました。ColorOS 17 の **TouchIdle (OTI)** ポリシーが最後のタッチから 2.5〜3.5 秒後にパネルは 120Hz のまま描画 (SW) だけ 60Hz へ落とす問題を、**非 root（純正）と一時 root（su）の 2 モード**でできる限り抑えます。
 
 - アプリ: **SmoothOS** · パッケージ: **`dev.warage.smoothos`** · リポジトリ: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 現在のバージョン **0.1.1**（versionCode 11）、エンジン **2** 同梱。
-- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.1.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
+- 現在のバージョン **0.1.2**（versionCode 12）、エンジン **2** 同梱。
+- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.2.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **実機では未検証です。** OPD2515 の純正・一時 root のどちらも実機確認はなく、コードと JVM 単体テストのみ通過しています。TouchIdle 解除、120Hz 投票、リフレッシュレート設定、自動再投票、ゲームアシスタント回避はすべて端末で確認してください。アプリ内にも同じ制限を表示します。
@@ -69,6 +69,9 @@
 - **120Hz Doctor 行ごとのワンタップ詳細・対処ダイアログ（v0.1.1）：** Doctor 7 行のそれぞれをタップすると純 `#FFFFFF`/`#000000` の不透明な `Ui.dialog` が開き、① 現在の判定（`確認済み`/`注意・要対処`/`未確認`）② 実際に読んだ根拠 ③ 用語説明（Glossary）と連携したやさしい説明・注意点 ④ その行のコピー専用コマンド（非 root と一時 root (su) の区分を分離、allowlist 検証）を表示し、**[このコマンドをコピー]** ボタンでコピーできます。対処不要な行は読み取り専用の確認コマンドを表示します。各行はリップル・フォーカス表示のあるタップ可能な行で、360dp・タブレット横向きで折り返します。用語説明に **補間ヘルパー/一時 root (su)** と **有効ディスプレイモード** を追加し、7 行すべてに用語が付きました。
 - **統合 120Hz 状態レポートの共有（v0.1.1）：** [120Hz 状態レポートをコピー] の隣に **[レポートを共有]** ボタンを追加しました。同じレポートを常に `Vrr.mask` でマスクしてから `Intent.ACTION_SEND`（`text/plain`）で Android の共有シートに渡し、**新しい権限・provider は不要**です。共有先が無いときはクリップボードにコピーします。`Ui.actions` でタブレット横向きでは並べて、360dp のスマホでは上下に置きます。
 - **独自発掘（v0.1.1、`web_search` 1 回 — 原理のみ参考、コード未コピー）＋ v0.1.1 監査：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) の CHANGELOG 0.23.3 は、YouTube のように最前面のアプリが自分でリフレッシュレートを要求すると、画面を 120Hz に合わせていても Android がその要求に従って 60Hz や 30Hz に下げると記録しています（0.25 が最新）。反映：有効モードが最大より低いとき、Doctor 4 行目とレポートに「最前面の動画アプリが自分で低いリフレッシュレート（30fps 動画の 60Hz など）を要求している可能性があります — そのアプリを閉じるかアプリ別リフレッシュレートに指定して再確認してください」という注意を 6 言語で表示します。監査では `RevoteBackoff` が異常な時計（`Long.MAX_VALUE`）でオーバーフローして負の待ち時間になる問題、`Vrr.docDetailText` の範囲外の行が FPS の文を返す問題、`docKeysSummary(null)`・`exportBackup` の null フィールド NPE、`diffBackup` の制御文字、`stateReport` の null バージョンを修正し、マスクに Discord webhook URL・韓国の事業者登録番号・長い URL userinfo（1,024 字）を追加しました。**権限 9 個のまま、`.github/workflows` 追加なし。**
+- **アプリ別プリセットのフィルターチップ・未インストール表示（v0.1.2）：** 検索欄の下にコンパクトなフィルターチップ **`すべて N` / `指定済み N` / `未指定 N`** を追加し、保存済みプリセットだけを集めて確認・修正・解除できます。保存済みプリセットのパッケージがこの端末に無い場合は **`（未インストール）`** と表示し、自動削除しません。0 件のときは理由と **[フィルター・検索をリセット]** ボタンを表示します。
+- **120Hz Doctor 要約バッジ（v0.1.2）：** カード上部に **`確認済み N` / `注意 N` / `未確認 N`** バッジを表示し、**[すべて N / 要対処 N]** フィルターチップと連動します。注意バッジをタップすると要対処だけ、確認済み・未確認バッジをタップすると全体を表示します。
+- **独自発掘（v0.1.2、`web_search` 1 回 — 原理のみ参考、コード未コピー）＋ v0.1.2 監査：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) の CHANGELOG 0.24（2026-12-26）は端末が熱くシステムが 60Hz に固定しても 120Hz に押し戻すと、0.22.2 は発熱で下がったときはシステムに従うと記録しています（最新 0.25）。反映：バッテリーが 40°C 以上のとき Doctor 4 行目に発熱保護でレートが下がった可能性の注意点（`s_doc_r4_heat_hint`、6 言語；`ACTION_BATTERY_CHANGED` スティッキー読み取り、新権限なし）を表示します。監査では初回ビルドの Doctor フィルタークラッシュ、`shouldRevote` の NaN、履歴公開の競合、60Hz パネルの最大値誤認、更新チェックサム省略、単調時計の再試行、マスク（Notion/OAuth リフレッシュ/点区切り電話番号/`::` IPv6）を修正しました。**権限 9 個のまま、`.github/workflows` 追加なし。**
 - **状態変化の検出・最近の点検変化履歴（v0.0.9）：** `120Hz Doctor`・診断が終わるたびに主なスナップショット（`boot_id`/起動時刻、`TouchIdle mEnable`、`mount --bind`、`force_pad_floor_fps`、`peak_refresh_rate`、`min_refresh_rate`、実際の有効モード）をこの端末に **最大 16 件**（`SharedPreferences`、権限追加なし）保存します。前回の記録と比べて緩み・変化（`mEnable false → true`、mount 解除、`floor 60 → 0`、`peak 120 → 60`、有効レートの低下、再起動の検出）があれば **120Hz ページの最上部に変化の警告バッジ** を表示し、折りたたみ **最近の点検変化履歴** カードで新しい順に記録と **`[履歴を空にする (N 件)]`**（不透明 `Ui.dialog` が消す件数を表示）を提供します。同じ状態の繰り返しは行を増やさず時刻だけ更新し、壊れた JSON・異常なフィールド・8KB 境界の切れ目は完全な項目だけを救って安全に復旧します（失敗してもアプリは止まりません）。
 - **非 root（純正）実践チェック 3 つ（v0.0.9）：** Doctor カードの下の折りたたみに ① システム表示設定（画面リフレッシュレート「高」/「自動」—「標準/60Hz」では投票も無視）② ゲームアシスタントへのゲーム登録 ③ 全体 120Hz 投票とアプリ別指定の排他性（Doctor 6 行目の競合）を 6 言語で整理。海外端末・アプリの報告に基づき、OPD2515 ですべて確認したわけではないとアプリに明記します。
 - **独自発掘（v0.0.9、`web_search` 1 回 — 原理のみ参考、コード未コピー）：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) の CHANGELOG 0.23.5・0.24 によると、OPD2515（Android 17）は低いリフレッシュレート要求を防ぐ設定を入れると 120Hz に戻り、30 秒に 6 回落ちたら 1・2・4・8 分休むのは「頻繁な上がり下がりは 60Hz に留まるより見苦しい」という観察からでした。反映：自動再投票の折りたたみに 6 言語の注意文（`s_autorevote_caution`：頻繁な戻しは上がり下がりが目立つことがあり 10 分 8 回・クールダウンで制限、下がり続けるならクールダウンを長く）を追加しました。出典は `docs/COLOROS.md`・`THIRD_PARTY.md`・リリースノートに記録しました。
@@ -104,7 +107,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.1.1.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.1.2.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
 2. 補間を使うには、アプリの**接続**ページでこの端末に登録（Wi-Fi + ワイヤレスデバッグ）するか、同じ端末の adb で接続します（元 v0.25 と同じ）。
 3. **120Hz** ページで:
    - モードバッジ（一時 root/非 root）、TouchIdle、マウント状態、現在のレートを確認。
@@ -144,6 +147,7 @@ bash tools/test.sh
 - **v0.0.8 未検証:** バックアップ復元 Diff プレビュー画面の 360dp・タブレット横向きの折り返し、前回点検時刻の表示と 24 時間判定、What's New バッジの配置と TalkBack で閉じた後のフォーカス移動、最高未満の peak/min 注意表示は OPD2515 で未確認です。最高未満固定の限界と 165Hz アイドル 33Hz は海外端末・アプリの報告です。
 - **v0.1.0 未検証:** 自動再投票バックオフ（1→2→4→8 分・安定 60 秒で解除・時計巻き戻り処理）の実機効果、ワンタップ 120Hz 状態レポート、バックオフ状態行とリセットボタンの 360dp・タブレット横向きの折り返しと TalkBack、`lastRevoteHz` 表示は OPD2515 実機で未確認です。バックオフは補間ヘルパー（Broker）が動いている間だけ適用され、アプリを開き直すか補間を止めると状態は初期化されます。
 - **v0.1.1 未検証:** Doctor 行タップのダイアログ（判定・根拠・用語・コピーコマンド）の 360dp・タブレット横向きのレイアウトと TalkBack、[レポートを共有] の Android 共有シートの動作・共有先アプリ、有効モードの注意表示、追加した用語 2 件は OPD2515 実機では未確認です。
+- **v0.1.2 未検証:** アプリ一覧のフィルターチップ 3 つ（すべて/指定済み/未指定・件数）、`（未インストール）` 表示、0 件時の理由とリセットボタン、Doctor 要約バッジとタップでのフィルター切替の 360dp・タブレット横向きレイアウトと TalkBack、バッテリー温度（`ACTION_BATTERY_CHANGED` スティッキー放送）の読み取りと 40°C 発熱保護の注意表示は OPD2515 実機では未確認です。温度を読めないときは注意を表示せず、発熱の注意はバッテリー温度だけを見る保守的な案内です（熱ポリシー API 不使用・新権限なし）。`（未インストール）` は名前が見つからない場合のみで、プリセットは自動削除しません。
 - **v0.0.9 未検証:** 変化の警告バッジ・最近の点検変化履歴カード・履歴クリア確認画面の 360dp・タブレット横向きの折り返しと TalkBack、非 root チェック 3 つ・自動再投票の注意表示、8KB 境界の復旧は OPD2515 実機で未確認です。スナップショットはアプリが診断を完了したときだけ記録され、非 root や dumpsys 失敗時は `mount`・`TouchIdle` が不明のまま比較から外れます。
 - **非 root:** TouchIdle JSON 自体は切れません。`force_pad_floor_fps` はアイドル下限を最大 60Hz までしか上げられません。ColorOS 17 は `peak_refresh_rate` / `min_refresh_rate` を上書きする場合があります。
 - **一時 root:** 完全再起動で bind-mount が外れ純正に戻ります。ソフトリブート中は画面が 10〜20 秒消えることがあります。キーが 1 つでも欠ければ適用を拒否します。
@@ -156,7 +160,7 @@ bash tools/test.sh
 
 - **元版:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（エンジン 2）。
 - **ライセンス:** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **出典表示例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）。同梱ソフトウェアは [THIRD_PARTY.md](THIRD_PARTY.md)。保証はありません。
-- **SmoothOS の改変:** パッケージ名 `local.fg.control` → `dev.warage.smoothos`、アプリ名 SmoothOS、0.1.1（versionCode 11）、新アイコン、ColorOS 17 TouchIdle 解除（キー確認・非破壊コピーパッチ・`nsenter -t 1 -m mount --bind`・ソフトリブート・ワンタップ `umount` 復元・診断）、非 root リフレッシュレート防御（120Hz 投票・クールダウン/電池/回数付き自動再投票・5 設定の読取/適用/復元・ゲームアシスタント案内）、6 言語 UI、純白/黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、診断マスク、設定バックアップ/復元 JSON、CMD/PowerShell/Shell コマンドヘルパー。
+- **SmoothOS の改変:** パッケージ名 `local.fg.control` → `dev.warage.smoothos`、アプリ名 SmoothOS、0.1.2（versionCode 12）、新アイコン、ColorOS 17 TouchIdle 解除（キー確認・非破壊コピーパッチ・`nsenter -t 1 -m mount --bind`・ソフトリブート・ワンタップ `umount` 復元・診断）、非 root リフレッシュレート防御（120Hz 投票・クールダウン/電池/回数付き自動再投票・5 設定の読取/適用/復元・ゲームアシスタント案内）、6 言語 UI、純白/黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、診断マスク、設定バックアップ/復元 JSON、CMD/PowerShell/Shell コマンドヘルパー。
   - v0.0.2: 非 root アプリ別リフレッシュレート（`oplusscreenmode` 12）、実際の有効モード検証（`cmd display get-active-mode 0`）、`service call` 戻り値の解釈、最高レート特殊値 1 戦略、360dp のボタン縦並び、マスク/バックアップ JSON/更新タグ監査修正。
   - v0.0.3: クイック設定 120Hz 投票タイル（`SmoothOsTileService`）、対応リフレッシュレート自動検出と非対応チップの無効表示、`dumpsys display` 診断、文字サイズ上限・純色ダイアログ監査、マスク／パーサー強化。
   - v0.0.4: アプリ別リフレッシュレートのプリセット永続保存と 120Hz ページ上部のワンタップ再適用（アプリ別成功/拒否要約、全体投票警告）、バックアップ JSON の任意 `appRates` フィールド（最大 128 件検証）、SurfaceFlinger timestats 表示レート診断とコマンド 3 タブ補強、更新確認 5 秒再試行・失敗理由診断・リダイレクト allowlist・一時ファイル整理、ReDoS 線形化（引用符付き秘密値の正規表現・serviceResult）と回帰テスト、純白/黒パレット整理。
@@ -166,6 +170,7 @@ bash tools/test.sh
   - v0.0.8: バックアップ復元 Diff プレビュー・前回点検時刻・24 時間の再確認推奨・1 回限りの What's New バッジ、最高未満の設定キー注意、1MiB・versionCode 検証とマスク・broker・記録の監査修正。
   - v0.1.0: 自動再投票の指数バックオフ（1→2→4→8 分・安定 60 秒/手動投票/リセットで解除・時計巻き戻り安全）、ワンタップ 120Hz 状態レポート、再投票直後のレートを診断に記録（独自発掘）、マスク・テストトークン・UI 監査修正。
   - v0.1.1: Doctor 行ごとのワンタップ詳細・対処ダイアログ（判定・根拠・用語・コピー専用コマンド）、レポート共有（ACTION_SEND・マスク維持・新権限なし）、用語 2 件追加（補間ヘルパー/一時 root・有効モード）、有効モードの注意点（自主発掘）、監査修正。
+  - v0.1.2: アプリ別プリセットのフィルターチップ（すべて/指定済み/未指定・件数・未インストール表示）、0 件時の理由とリセット、Doctor 要約バッジとフィルター件数の連動、バッテリー 40°C 発熱保護の注意（自主発掘）、監査修正（初回ビルドの Doctor フィルタークラッシュ・NaN・履歴競合・60Hz 最大値・チェックサム・単調時計・マスク）。
   - v0.0.9: Doctor の状態変化検出・最近の点検変化履歴（最大 16 件・8KB 安全復旧・履歴クリア）、非 root 実践チェック 3 つ、自動再投票の注意（独自発掘）、JSON パーサー・マスク・更新・broker 監査修正。
 - **外部の参考:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。これらのコードはシェーダーやエンジンに含まれていません。
 - **追加の参考資料 (v0.0.2):** [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)（ビルド別 `IOplusScreenMode` トランザクション表・`requestRefreshRateWithToken`・`setAppOverrideRefreshRate` 権限）、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)（`peak_refresh_rate`/`min_refresh_rate=1` 最高レート特殊値とアプリ別指定）。いずれのコードも含まれていません。 · [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)

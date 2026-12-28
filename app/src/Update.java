@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.1.1";
+    static final String VERSION = "0.1.2";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -99,8 +99,8 @@ public class Update extends JobService {
         try {
             final String v = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
             return v == null || v.isEmpty() ? VERSION : v;
-        } catch (PackageManager.NameNotFoundException e) {
-            // v0.0.7 audit: never throw from the once-a-second UI refresh.
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            // v0.0.7 audit: never throw from the once-a-second UI refresh; v0.1.2: a restricted package can throw SecurityException too.
             return VERSION;
         }
     }
@@ -173,14 +173,14 @@ public class Update extends JobService {
                         } else {
                             checked = newest(app) != null ? "newer" : "same";
                         }
-                        done.run();
+                        if (done != null) done.run();  // v0.1.2 audit: a null callback used to crash the main thread
                     });
                 } catch (Throwable e) {
                     // v0.0.9 audit: checking must never stay true forever (the buttons would be dead until a restart).
                     checking = false;
                     why = String.valueOf(e);
                     try {
-                        app.getMainExecutor().execute(done);
+                        if (done != null) app.getMainExecutor().execute(done);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -322,7 +322,7 @@ public class Update extends JobService {
         }
         problem = "";
         final Context app = c.getApplicationContext();
-        new Thread(() -> {
+        final Thread worker = new Thread(() -> {
             final File dir = new File(app.getCacheDir(), "updates");
             final File apk = new File(dir, "SmoothOS-" + v + ".apk");
             final File prev = new File(dir, "SmoothOS-" + v + ".apk.prev");
@@ -338,6 +338,10 @@ public class Update extends JobService {
                 final String shaUrl = downloadUrl(prefs(app).getString("latestShaUrl", ""));
                 if (url == null) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
                 final String wantSha = fetchSha(shaUrl);
+                // v0.1.2 audit: when the release publishes a .sha256 asset but fetching it failed, the download used to
+                // proceed without any checksum check. Refuse and retry instead of silently skipping verification.
+                if (shaUrl != null && !shaUrl.isEmpty() && wantSha.isEmpty())
+                    throw new IOException(t("체크섬을 받지 못했습니다.", "Could not fetch the checksum."));
                 if (apk.exists() && (wantSha.isEmpty() || wantSha.equals(sha256(apk)))) {
                     // A complete earlier download is kept and reused.
                     progress = 100;
@@ -369,7 +373,14 @@ public class Update extends JobService {
                 busy = false;
                 progress = -1;
             }
-        }, "smoothos-download").start();
+        }, "smoothos-download");
+        try {
+            worker.start();
+        } catch (RuntimeException | Error e) {  // v0.1.2 audit: busy must never stay true (dead update button)
+            problem = t("받지 못했습니다. 다시 시도해 주세요. (", "Could not download. Try again. (") + e + ")";
+            busy = false;
+            progress = -1;
+        }
     }
 
     /** v0.0.4: removes stale .part/.dl temp files and leftovers of other versions; keeps only this version's apk and .prev. */

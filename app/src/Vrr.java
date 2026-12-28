@@ -45,6 +45,10 @@ final class Vrr {
     static final int PACKAGE_MAX = 128;
     /** v0.0.4: how many per-app refresh-rate presets a backup or the local setting may hold. */
     static final int APP_PRESET_MAX = 128;
+    /** v0.1.2: app-list filter chips — 전체 / 지정됨 / 미지정. */
+    static final int APP_FILTER_ALL = 0, APP_FILTER_ASSIGNED = 1, APP_FILTER_UNASSIGNED = 2;
+    /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C) at or above which the system may thermal-throttle. */
+    static final float HOT_BATTERY_C = 40f;
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -74,7 +78,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 11;
+    static final int VERSION_CODE = 12;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -167,6 +171,33 @@ final class Vrr {
             if (t != null && foldSpaces(t).toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
         }
         return false;
+    }
+
+    /** v0.1.2: whether one app row passes the filter chip (전체 / 지정됨 / 미지정) and the search box together. */
+    static boolean appFilterMatch(int filter, boolean assigned, String query, String pkg, String label) {
+        if (filter == APP_FILTER_ASSIGNED && !assigned) return false;
+        if (filter == APP_FILTER_UNASSIGNED && assigned) return false;
+        return appMatches(query, pkg, label);
+    }
+
+    /** v0.1.2: the Lang key that explains a 0-result app list, or "" when there is nothing to explain. */
+    static String appEmptyKey(boolean hasQuery, int filter) {
+        if (hasQuery && filter != APP_FILTER_ALL) return "s_app_empty_both";
+        if (hasQuery) return "s_app_empty_search";
+        if (filter == APP_FILTER_ASSIGNED) return "s_app_empty_assigned";
+        if (filter == APP_FILTER_UNASSIGNED) return "s_app_empty_unassigned";
+        return "";
+    }
+
+    /**
+     * v0.1.2: the second line of one app row — the package name, an honest (not installed) note when the package is
+     * gone from this device, and the saved preset if there is one. Presets of missing packages are never deleted here.
+     */
+    static String appRowAbout(String pkg, int rateId, boolean installed) {
+        final StringBuilder b = new StringBuilder(pkg == null ? "" : clean(pkg));
+        if (!installed) b.append(' ').append(Lang.s("s_app_uninstalled"));
+        if (rateId != RATE_OFF && validRateId(rateId)) b.append('\n').append(Lang.f("s_app_assigned", rateHz(rateId) + "Hz"));
+        return b.toString();
     }
 
     // ------------------------------------------------------------------ JSON
@@ -1782,6 +1813,31 @@ final class Vrr {
         return Lang.s(state == DOC_OK ? "s_doc_state_ok" : state == DOC_WARN ? "s_doc_state_warn" : "s_doc_state_unknown");
     }
 
+    /** v0.1.2: [ok, warn, unknown] row counts shared by the summary badges, the filter chips and the report. */
+    static int[] docCounts(Doctor d) {
+        final int[] n = new int[3];
+        if (d == null) return n;
+        for (int i = 0; i < DOC_ROWS; ++i) {
+            if (d.state[i] == DOC_OK) ++n[0];
+            else if (d.state[i] == DOC_WARN) ++n[1];
+            else ++n[2];
+        }
+        return n;
+    }
+
+    /** v0.1.2: whether a Doctor row is visible under filter 0 (전체) or 1 (조치 필요 only). */
+    static boolean docRowMatches(int filter, int state) {
+        return filter == 0 || state == DOC_WARN;
+    }
+
+    /**
+     * v0.1.2 (self discovery, qoqoqi 0.24): true when a sane battery reading is 40 °C or hotter. The system may then
+     * lower the refresh rate for thermal protection, so a low active mode is not necessarily TouchIdle or an app.
+     */
+    static boolean thermalCaution(float tempC) {
+        return !Float.isNaN(tempC) && tempC >= HOT_BATTERY_C && tempC <= 100f;
+    }
+
     static String docUnset(String v) {
         return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
     }
@@ -1826,7 +1882,12 @@ final class Vrr {
                 if (!d.activeParsed) return Lang.s("s_doc_r4_unknown");
                 final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
                 final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
-                if (d.state[DOC_ACTIVE] == DOC_WARN) return Lang.f("s_doc_r4_low", act, max) + " · " + Lang.s("s_doc_r4_low_hint");
+                if (d.state[DOC_ACTIVE] == DOC_WARN) {
+                    String s = Lang.f("s_doc_r4_low", act, max) + " · " + Lang.s("s_doc_r4_low_hint");
+                    // v0.1.2: when the battery is hot (>= 40 °C) add the thermal-protection possibility (qoqoqi 0.24).
+                    if (d.thermalHot) s += " · " + Lang.f("s_doc_r4_heat_hint", String.format(java.util.Locale.ROOT, "%.0f°C", d.batteryTempC));
+                    return s;
+                }
                 if (d.state[DOC_ACTIVE] == DOC_UNKNOWN) return Lang.f("s_doc_r4_nomax", act);
                 return Lang.f("s_doc_r4_ok", act, max);
             }
@@ -1893,13 +1954,8 @@ final class Vrr {
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
         final Doctor d = in.doctor;
         if (d != null) {
-            int ok = 0, warn = 0, unk = 0;
-            for (int i = 0; i < DOC_ROWS; ++i) {
-                if (d.state[i] == DOC_OK) ++ok;
-                else if (d.state[i] == DOC_WARN) ++warn;
-                else ++unk;
-            }
-            b.append('\n').append(Lang.s("s_doc_title")).append(" — ").append(Lang.f("s_doc_counts", ok, warn, unk)).append('\n');
+            final int[] n = docCounts(d);
+            b.append('\n').append(Lang.s("s_doc_title")).append(" — ").append(Lang.f("s_doc_counts", n[0], n[1], n[2])).append('\n');
             b.append(Lang.f("s_doc_first", docFirstText(d))).append('\n');
             for (int i = 0; i < DOC_ROWS; ++i)
                 b.append('[').append(docStateText(d.state[i])).append("] ").append(Lang.s("s_doc_r" + (i + 1)))
@@ -1960,7 +2016,8 @@ final class Vrr {
                                 float currentHz, float maxHz, int batteryPct, boolean charging,
                                 long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec) {
         if (!autoRevote || !running || !screenOn) return false;
-        if (maxHz < 90f || currentHz <= 0f) return false;
+        // v0.1.2 audit: NaN compares false against every bound and used to pass straight through to a vote.
+        if (Float.isNaN(maxHz) || Float.isNaN(currentHz) || maxHz < 90f || currentHz <= 0f) return false;
         if (currentHz >= maxHz * 0.75f) return false;
         if (batteryPct >= 0 && batteryPct < BATTERY_FLOOR && !charging) return false;
         final int cool = Math.max(5, Math.min(600, cooldownSec));
@@ -2174,6 +2231,8 @@ final class Vrr {
         int presets;
         boolean timestatsParsed;
         float fps = -1f;
+        /** v0.1.2: battery temperature (°C), NaN when it could not be read. */
+        float batteryTempC = Float.NaN;
     }
 
     /** The Doctor card's verdict: a state per row, the evidence behind it, and the first thing to do. */
@@ -2192,6 +2251,9 @@ final class Vrr {
         final List<String> settingsNotes = new ArrayList<>();
         boolean voteOn; int presets;
         boolean timestatsParsed; float fps; int fpsVerdict = FPS_UNKNOWN;
+        float batteryTempC = Float.NaN;
+        /** v0.1.2: battery is hot enough (>= 40 °C) that the low active mode may be thermal protection. */
+        boolean thermalHot;
 
         /** v0.0.6: an unevaluated Doctor says UNKNOWN everywhere, never the int default 0 (which is DOC_OK). */
         Doctor() {
@@ -2248,18 +2310,23 @@ final class Vrr {
         else if (!in.mounted || !allFalse) d.state[DOC_CONFIG] = DOC_WARN;
         else d.state[DOC_CONFIG] = DOC_OK;
 
-        // 4) actual active display mode
-        d.activeParsed = in.active != null && in.active.parsed;
+        // 4) actual active display mode (v0.1.2 audit: a parsed flag with a NaN or absurd rate is unreadable, not a warning)
+        d.activeParsed = in.active != null && in.active.parsed
+                && !Float.isNaN(in.active.hz) && in.active.hz > 0f && in.active.hz <= 1000f;
         d.activeHz = d.activeParsed ? in.active.hz : -1f;
         d.maxHz = in.maxHz;
+        d.batteryTempC = in.batteryTempC;
+        d.thermalHot = thermalCaution(in.batteryTempC);
         if (!d.activeParsed) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else if (Float.isNaN(in.maxHz) || in.maxHz < 90f || in.maxHz > 1000f) d.state[DOC_ACTIVE] = DOC_UNKNOWN;
         else d.state[DOC_ACTIVE] = d.activeHz >= in.maxHz * 0.9f ? DOC_OK : DOC_WARN;
 
         // 5) system settings: force_pad_floor_fps / peak_refresh_rate / min_refresh_rate
-        d.pad = clip(in.pad == null ? "?" : in.pad, 24);
-        d.peak = clip(in.peak == null ? "?" : in.peak, 24);
-        d.min = clip(in.min == null ? "?" : in.min, 24);
+        // v0.1.2 audit: clean the raw settings before clipping so control characters/newlines cannot break the card,
+        // the row dialog or the line-based status report when another app wrote junk into a settings key.
+        d.pad = clip(clean(in.pad == null ? "?" : in.pad), 24);
+        d.peak = clip(clean(in.peak == null ? "?" : in.peak), 24);
+        d.min = clip(clean(in.min == null ? "?" : in.min), 24);
         final boolean readable = !"?".equals(d.pad) && !"?".equals(d.peak) && !"?".equals(d.min);
         d.specialOne = "1".equals(d.peak) && "1".equals(d.min);
         boolean bad = false;
@@ -2356,9 +2423,12 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
         t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
         t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
-        t = t.replaceAll("(?<!\\d)01[016789]-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
+        // v0.1.2 audit: an IPv6 address that ends in `::` (fe80::) had no trailing hextet for the patterns above.
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
+        // v0.1.2 audit: phone numbers written with dots (010.1234.5678 / 02.1234.5678) were missed.
+        t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
         // v0.0.9 audit: landline numbers, mobile numbers without dashes, grouped card-like numbers and Korean RRNs.
-        t = t.replaceAll("(?<!\\d)0[2-9]\\d?-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
+        t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
         t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
         // v0.1.0 audit: dashless Korean landlines (02-1234-5678 written as 0212345678) and Amex 4-6-5 cards.
         t = t.replaceAll("(?<!\\d)0[2-9]\\d?\\d{7,8}(?!\\d)", "[phone]");
@@ -2386,6 +2456,10 @@ final class Vrr {
         // v0.0.8 audit: npm tokens and Google OAuth access tokens were not covered.
         t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
         t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        // v0.1.2 audit: Notion integration tokens (current ntn_ and legacy secret_) and Google OAuth refresh tokens.
+        t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
+        t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
+        t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");

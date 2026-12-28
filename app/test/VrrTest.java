@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 11"), "export writes versionCode 11: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 12"), "export writes versionCode 12: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 11,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 11", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 12,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 12", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 11", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 12", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 11", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 12", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1634,8 +1634,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 11);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 11"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 12);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 12"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1648,7 +1648,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1970,8 +1970,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 11);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 11"), "versionCode 11 in export");
+        is(Vrr.VERSION_CODE, 12);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 12"), "versionCode 12 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1982,7 +1982,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names 0.1.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names 0.1.2 in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2193,12 +2193,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title is v0.1.1");
-        yes(Lang.s("s_credit_text").contains("v0.1.1"), "credit text names v0.1.1");
+        yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title is v0.1.2");
+        yes(Lang.s("s_credit_text").contains("v0.1.2"), "credit text names v0.1.2");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.1"), "credit text names v0.1.1 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.1"), "what's new title names v0.1.1 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.2"), "credit text names v0.1.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names v0.1.2 in " + code);
         }
         Lang.set("system");
 
@@ -2534,6 +2534,154 @@ public class VrrTest {
         is(Vrr.mask(keep), keep);
     }
 
+    private static void v012() {
+        // --- v0.1.2: Doctor summary counts and the filter rule (shared by badges, chips and report)
+        final Vrr.Doctor ok = Vrr.evaluateDoctor(goodDoctor());
+        int[] c = Vrr.docCounts(ok);
+        is(c[0], 7);
+        is(c[1], 0);
+        is(c[2], 0);
+        is(Vrr.docCounts(null).length, 3);
+        is(Vrr.docCounts(null)[2], 0);
+        final Vrr.Doctor warn = warnDoctor();
+        c = Vrr.docCounts(warn);
+        is(c[0] + c[1] + c[2], Vrr.DOC_ROWS);
+        yes(c[1] >= 5, "warn Doctor counts warnings: " + c[1]);
+        is(c[1], warn.warnings);
+        is(c[2], warn.unknowns);
+        for (int r = 0; r < Vrr.DOC_ROWS; ++r) {
+            yes(Vrr.docRowMatches(0, warn.state[r]), "filter 전체 shows every row");
+            is(Vrr.docRowMatches(1, warn.state[r]), warn.state[r] == Vrr.DOC_WARN);
+        }
+        // six languages: new v0.1.2 keys exist, formats carry their argument and the wording is right
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_doc_badge_ok", "s_doc_badge_warn", "s_doc_badge_unk", "s_doc_all_n", "s_doc_action_n",
+                    "s_doc_badge_hint_all", "s_doc_badge_hint_warn", "s_app_filter_all", "s_app_filter_assigned", "s_app_filter_unassigned",
+                    "s_app_uninstalled", "s_app_empty_search", "s_app_empty_assigned", "s_app_empty_unassigned", "s_app_empty_both",
+                    "s_app_search_clear", "s_doc_r4_heat_hint"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.2 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_doc_badge_ok", 4).contains("4"), "badge count format in " + code);
+            yes(Lang.f("s_app_filter_assigned", 3).contains("3"), "app filter count format in " + code);
+            yes(Lang.f("s_doc_r4_heat_hint", "41°C").contains("41°C"), "heat hint includes the temperature in " + code);
+            yes(Lang.f("s_doc_all_n", 7).contains("7") && Lang.f("s_doc_action_n", 2).contains("2"), "Doctor filter counts in " + code);
+        }
+        Lang.set("ko");
+        is(Lang.f("s_doc_badge_warn", 1), "주의 1");
+        is(Lang.s("s_app_uninstalled"), "(미설치)");
+        yes(Lang.s("s_app_search_clear").contains("초기화"), "reset label mentions reset");
+        yes(Lang.f("s_doc_r4_heat_hint", "42°C").contains("42°C"), "Korean heat hint formats the battery temperature");
+
+        // --- v0.1.2: app filter + search combination, empty-cause keys, row text with (미설치) and saved preset
+        yes(Vrr.appFilterMatch(Vrr.APP_FILTER_ALL, false, "", "com.a.b", "A"), "all + empty query");
+        no(Vrr.appFilterMatch(Vrr.APP_FILTER_ALL, false, "zzz", "com.a.b", "A"), "query excludes");
+        no(Vrr.appFilterMatch(Vrr.APP_FILTER_ASSIGNED, false, "", "com.a.b", "A"), "assigned hides unassigned");
+        yes(Vrr.appFilterMatch(Vrr.APP_FILTER_ASSIGNED, true, "", "com.a.b", "A"), "assigned shows assigned");
+        yes(Vrr.appFilterMatch(Vrr.APP_FILTER_UNASSIGNED, false, "com.a", "com.a.b", "A"), "unassigned + query");
+        no(Vrr.appFilterMatch(Vrr.APP_FILTER_UNASSIGNED, true, "com.a", "com.a.b", "A"), "unassigned hides assigned");
+        yes(Vrr.appFilterMatch(Vrr.APP_FILTER_ALL, true, "이름", "com.a.b", "게임 이름"), "label search works");
+        yes(Vrr.appFilterMatch(Vrr.APP_FILTER_UNASSIGNED, false, "  COM.A  ", "com.a.b", "abc"), "query trimmed and case-insensitive");
+        is(Vrr.appEmptyKey(false, Vrr.APP_FILTER_ALL), "");
+        is(Vrr.appEmptyKey(true, Vrr.APP_FILTER_ALL), "s_app_empty_search");
+        is(Vrr.appEmptyKey(false, Vrr.APP_FILTER_ASSIGNED), "s_app_empty_assigned");
+        is(Vrr.appEmptyKey(false, Vrr.APP_FILTER_UNASSIGNED), "s_app_empty_unassigned");
+        is(Vrr.appEmptyKey(true, Vrr.APP_FILTER_ASSIGNED), "s_app_empty_both");
+        is(Vrr.appEmptyKey(true, Vrr.APP_FILTER_UNASSIGNED), "s_app_empty_both");
+        is(Vrr.appRowAbout("com.example.game", Vrr.RATE_120, true), "com.example.game\n" + Lang.f("s_app_assigned", "120Hz"));
+        final String missing = Vrr.appRowAbout("com.gone.app", Vrr.RATE_90, false);
+        yes(missing.startsWith("com.gone.app (미설치)") && missing.contains("90Hz"), "missing preset is labelled and kept: " + missing);
+        is(Vrr.appRowAbout(null, Vrr.RATE_OFF, true), "");
+        is(Vrr.appRowAbout("com.example.game", Vrr.RATE_120, true), "com.example.game\n" + Lang.f("s_app_assigned", "120Hz"));
+        no(Vrr.appRowAbout("com.evil\u0001pkg", Vrr.RATE_120, true).contains("\u0001"), "control chars cleaned in row");
+
+        // --- v0.1.2 self discovery (qoqoqi 0.24): battery heat caution in Doctor row 4
+        no(Vrr.thermalCaution(Float.NaN), "NaN temp is not hot");
+        no(Vrr.thermalCaution(-5f), "negative temp is not hot");
+        no(Vrr.thermalCaution(39.9f), "39.9 C is below the threshold");
+        yes(Vrr.thermalCaution(40f), "40 C is hot enough for the caution");
+        yes(Vrr.thermalCaution(45f), "45 C is hot");
+        no(Vrr.thermalCaution(100.1f), "absurd reading is refused");
+        final Vrr.DoctorIn heat = goodDoctor();
+        heat.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz");
+        heat.batteryTempC = 42.3f;
+        final Vrr.Doctor hotLow = Vrr.evaluateDoctor(heat);
+        yes(hotLow.thermalHot, "Doctor keeps the battery heat flag");
+        is(hotLow.batteryTempC, 42.3f);
+        final String heatDetail = Vrr.docDetailText(hotLow, Vrr.DOC_ACTIVE, "");
+        yes(heatDetail.contains("42°C") && heatDetail.contains(Lang.f("s_doc_r4_heat_hint", "42°C")), "low mode on a hot battery carries the thermal hint: " + heatDetail);
+        yes(heatDetail.contains(Lang.s("s_doc_r4_low_hint")), "foreground-app hint stays next to the thermal hint");
+        heat.batteryTempC = 33f;
+        final Vrr.Doctor coolLow = Vrr.evaluateDoctor(heat);
+        no(coolLow.thermalHot, "cool battery has no heat flag");
+        no(Vrr.docDetailText(coolLow, Vrr.DOC_ACTIVE, "").contains("33°C"), "no thermal hint when cool");
+        heat.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 120.00 Hz");
+        heat.batteryTempC = 45f;
+        no(Vrr.docDetailText(Vrr.evaluateDoctor(heat), Vrr.DOC_ACTIVE, "").contains("45°C"), "row 4 OK has no thermal hint");
+        final Vrr.StatusIn rep = new Vrr.StatusIn();
+        rep.doctor = hotLow;
+        rep.now = 1000L;
+        rep.version = "0.1.2";
+        yes(Vrr.stateReport(rep).contains("42°C"), "unified report includes the thermal hint");
+        yes(Vrr.docRowDialogText(hotLow, Vrr.DOC_ACTIVE, "", Vrr.SCRIPT_SH, null).contains("42°C"), "row dialog includes the thermal hint");
+
+        // --- v0.1.2 audit: shouldRevote NaN rates no longer pass through to a vote
+        final long t0 = 5_000_000_000L;
+        no(Vrr.shouldRevote(true, true, true, Float.NaN, 120f, 80, false, t0, 0, 0, 0, 20), "NaN currentHz never revotes");
+        no(Vrr.shouldRevote(true, true, true, 60f, Float.NaN, 80, false, t0, 0, 0, 0, 20), "NaN maxHz never revotes");
+        no(Vrr.shouldRevote(true, true, true, Float.NaN, Float.NaN, 80, false, t0, 0, 0, 0, 20), "both NaN never revote");
+        yes(Vrr.shouldRevote(true, true, true, 60f, 120f, 80, false, t0, 0, 0, 0, 20), "normal 60/120 still revotes");
+
+        // --- v0.1.2 audit: parsed-but-NaN active rate is unconfirmed; settings junk is cleaned and clipped
+        final Vrr.DoctorIn nan = goodDoctor();
+        nan.active = new Vrr.ActiveMode();
+        nan.active.parsed = true;
+        nan.active.hz = Float.NaN;
+        final Vrr.Doctor nd = Vrr.evaluateDoctor(nan);
+        is(nd.state[Vrr.DOC_ACTIVE], Vrr.DOC_UNKNOWN);
+        no(nd.activeParsed, "NaN parsed mode is not parsed");
+        final Vrr.DoctorIn junk = goodDoctor();
+        junk.pad = "60\nsettings\nput";
+        junk.peak = "120\r\n100";
+        final Vrr.Doctor jd = Vrr.evaluateDoctor(junk);
+        is(jd.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+        final String jdText = Vrr.docDetailText(jd, Vrr.DOC_SETTINGS, "");
+        no(jdText.contains("\n") || jdText.contains("\r"), "settings junk cannot add report lines: " + jdText);
+        junk.pad = "1".repeat(500);
+        final Vrr.Doctor big = Vrr.evaluateDoctor(junk);
+        yes(big.pad.length() <= 25, "long settings value is clipped: " + big.pad.length());
+        is(big.state[Vrr.DOC_SETTINGS], Vrr.DOC_WARN);
+
+        // --- v0.1.2 audit: mask additions (Notion ntn_/secret_, Google OAuth refresh token, dotted phone numbers,
+        // IPv6 ending in ::). Token look-alikes are assembled at runtime, never written as literals.
+        final String ntn = cat("ntn_", "abcdefghijklmnopqrstuvwx123456");
+        final String nsecret = cat("secret_", "abcdefghijklmnopqrstuvwxyz0123456789");
+        final String grefresh = cat("1//0", "abcdefghijklmnopqrstu_12345");
+        final String tokAll = Vrr.mask("notion " + ntn + " old " + nsecret + " google " + grefresh + " end");
+        no(tokAll.contains(ntn) || tokAll.contains(nsecret) || tokAll.contains(grefresh), "v0.1.2 tokens masked: " + tokAll);
+        yes(tokAll.endsWith(" end") && tokAll.startsWith("notion [token]"), "v0.1.2 token text around kept: " + tokAll);
+        final String dots = Vrr.mask("tel 010.1234.5678 / 02.1234.5678 / 2026-12-28 / 120.00 / 0.1.2");
+        no(dots.contains("010.1234.5678") || dots.contains("02.1234.5678"), "dotted phone numbers masked: " + dots);
+        yes(dots.contains("2026-12-28") && dots.contains("120.00") && dots.contains("0.1.2"), "dates and versions kept: " + dots);
+        final String v6end = Vrr.mask("addr fe80:: and 2001:db8:: tail ::1 time 13:40:22");
+        no(v6end.contains("fe80::") || v6end.contains("2001:db8::") || v6end.contains("::1"), "IPv6 ending in :: masked: " + v6end);
+        yes(v6end.contains("13:40:22"), "a clock time is not an IPv6 address: " + v6end);
+        final String keepNormal = "date 2026-12-28 ver 0.1.2 ratio 16:9 range 120.00 Hz mTimeOut=3500";
+        is(Vrr.mask(keepNormal), keepNormal);
+
+        // --- v0.1.2: 16-entry history cap still holds after alternating states
+        final Vrr.History h = new Vrr.History();
+        for (int i = 0; i < 20; ++i) {
+            final Vrr.Snapshot s = new Vrr.Snapshot();
+            s.at = 1000 + i;
+            s.bootStamp = 50;
+            s.active = i % 2 == 0 ? "60.00" : "120.00";
+            Vrr.appendHistory(h, s);
+        }
+        is(h.entries.size(), Vrr.HISTORY_MAX);
+    }
+
     private static java.util.Map<String, Integer> hostilePresets(int n) {
         final java.util.HashMap<String, Integer> m = new java.util.HashMap<>();
         for (int i = 0; i < n; ++i) {
@@ -2556,7 +2704,8 @@ public class VrrTest {
                 "mask SendGrid long", "mask xapp long", "mask RRN long", "mask bcrypt long",
                 "mask json key long", "mask json pairs repeated", "mask ipv6 zone long", "mask whsec long",
                 "mask pypi long", "mask url query long", "mask landline long", "mask amex long",
-                "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge"};
+                "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge",
+                "mask ntn long", "mask secret legacy long", "mask google refresh long", "mask dotted phone long", "mask ipv6 trailing colons"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -2653,7 +2802,12 @@ public class VrrTest {
                     hi.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz"); hi.maxHz = 120f;
                     hi.timestatsParsed = true; hi.fps = 60f; hi.voteOn = true; hi.presets = 2;
                     Vrr.docRowDialogText(Vrr.evaluateDoctor(hi), 5, "", Vrr.SCRIPT_SH, hostilePresets(500));
-                }};
+                },
+                () -> Vrr.mask("ntn_" + a200),
+                () -> Vrr.mask("secret_" + a200),
+                () -> Vrr.mask("1//0" + a200),
+                () -> Vrr.mask("010.1234.5678 ".repeat(20000)),
+                () -> Vrr.mask("fe80::".repeat(40000))};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -2700,6 +2854,7 @@ public class VrrTest {
         v009();
         v010();
         v011();
+        v012();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

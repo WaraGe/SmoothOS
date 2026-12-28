@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -113,15 +113,19 @@ public class MainActivity extends Activity {
     private LinearLayout smoothRebootBanner;
     private Switch smoothRebootNotice;
     // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
-    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty, smoothDocLast, smoothSubTopNote, smoothDocTapHint;
+    private TextView smoothDocFirst, smoothDocEmpty, smoothDocLast, smoothSubTopNote, smoothDocTapHint;
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
-    private RadioGroup smoothDocFilter;
+    private RadioGroup smoothDocFilter, smoothAppFilter;
+    // v0.1.2: Doctor summary badges (확인됨 / 주의 / 미확인) and the app-list filter chips (전체 / 지정됨 / 미지정)
+    private final TextView[] docBadge = new TextView[3];
     private final LinearLayout[] docRow = new LinearLayout[Vrr.DOC_ROWS];
     private final TextView[] docTitle = new TextView[Vrr.DOC_ROWS];
     private final TextView[] docDetail = new TextView[Vrr.DOC_ROWS];
     private int docFilterSel = 0;
+    private int appFilterSel = 0;
+    private final Map<String, Boolean> appInstalled = new HashMap<>();
     private String appQuery = "";
     // v0.0.9: honest change warning badge, recent check history card and no-root checklist
     private LinearLayout smoothHistBadge;
@@ -472,21 +476,40 @@ public class MainActivity extends Activity {
         final TextView docHead = Ui.bold(this, Lang.s("s_doc_title"), 17, Ui.TEXT);
         docHead.setAccessibilityHeading(true);
         doc.addView(docHead);
+        // v0.1.2: compact monochrome summary badges at the top of the card (확인됨 / 주의 / 미확인 counts). Tapping
+        // 주의 selects [조치 필요], tapping 확인됨 or 미확인 returns to [전체], so the badges and the filter agree.
+        final LinearLayout badges = new LinearLayout(this);
+        badges.setOrientation(LinearLayout.HORIZONTAL);
+        badges.setBaselineAligned(false);
+        doc.addView(badges, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Ui.gap(badges, 10);
+        for (int i = 0; i < docBadge.length; ++i) {
+            final int which = i;
+            final TextView b = Ui.badge(this, "", i == 1);
+            final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) bl.leftMargin = Ui.dp(this, 6);
+            badges.addView(b, bl);
+            b.setOnClickListener(v -> {
+                final int want = which == 1 ? 1 : 0;
+                if (docFilterSel != want) smoothDocFilter.check(DOC_FILTER + want);
+            });
+            docBadge[i] = b;
+        }
         smoothDocFirst = Ui.text(this, "", 15, Ui.TEXT);
         doc.addView(smoothDocFirst);
         Ui.gap(smoothDocFirst, 8);
-        smoothDocCounts = Ui.note(this, doc, "", 2);
         // v0.1.1: each Doctor row opens its own detail/action dialog when tapped.
         smoothDocTapHint = Ui.note(this, doc, Lang.s("s_doc_tap_hint"), 4);
         // v0.0.8: last Doctor/diagnostics check time, with a recheck hint after 24 hours or when never checked.
         smoothDocLast = Ui.note(this, doc, "", 2);
-        smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 14f, Lang.s("s_doc_all"), Lang.s("s_doc_action"));
+        smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 13f, Lang.f("s_doc_all_n", 0), Lang.f("s_doc_action_n", 0));
         smoothDocFilter.setOnCheckedChangeListener((g, id) -> {
             if (id < DOC_FILTER || id > DOC_FILTER + 1) return;
             docFilterSel = id - DOC_FILTER;
             renderDoctor();
         });
-        smoothDocFilter.check(DOC_FILTER + docFilterSel);
+        // v0.1.2 audit: check() fires the listener synchronously; it is called after the seven rows and the empty
+        // note exist (further below), because renderDoctor() used to touch null docRow[] on the very first build.
         // v0.1.0: one-tap unified 120Hz status report (Doctor 7 rows, last check, up to 5 recent changes,
         // vote / active mode / timestats FPS / re-vote back-off, device environment); always masked before copy.
         // v0.1.1: [Share report] beside it (ACTION_SEND text/plain, masked, no new permission); Ui.actions puts
@@ -519,6 +542,7 @@ public class MainActivity extends Activity {
         }
         smoothDocEmpty = Ui.note(this, doc, Lang.s("s_doc_empty"), 8);
         smoothDocEmpty.setVisibility(View.GONE);
+        smoothDocFilter.check(DOC_FILTER + docFilterSel);  // v0.1.2: after the rows exist (see above)
         // v0.0.9: no-root (stock) practical checklist — the three places no-root users most often get stuck.
         final LinearLayout nrFold = Ui.fold(this, in, Lang.s("s_noroot_fold"));
         Ui.gap(nrFold, 10);
@@ -728,10 +752,26 @@ public class MainActivity extends Activity {
             }
         });
         f2b.addView(smoothAppSearch); Ui.gap(smoothAppSearch, 4);
-        smoothAppSearchNone = Ui.note(this, f2b, Lang.s("s_app_search_none"), 0);
+        // v0.1.2: compact pill filter chips below the search box (전체 / 지정됨 / 미지정 with counts).
+        appFilterSel = 0;  // the screen is rebuilt and the search box above is cleared, so start from 전체
+        smoothAppFilter = Ui.choice(this, f2b, APP_FILTER, 13f,
+                Lang.f("s_app_filter_all", 0), Lang.f("s_app_filter_assigned", 0), Lang.f("s_app_filter_unassigned", 0));
+        smoothAppFilter.setOnCheckedChangeListener((g, id) -> {
+            if (id < APP_FILTER || id > APP_FILTER + 2) return;
+            appFilterSel = id - APP_FILTER;
+            applyAppFilter();
+        });
+        smoothAppFilter.check(APP_FILTER + appFilterSel);
+        smoothAppSearchNone = Ui.note(this, f2b, "", 6);
         smoothAppSearchNone.setVisibility(View.GONE);
         smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
-        smoothAppSearchClear.setOnClickListener(v -> smoothAppSearch.setText(""));
+        smoothAppSearchClear.setOnClickListener(v -> {
+            appQuery = "";
+            appFilterSel = 0;
+            if (smoothAppSearch != null) smoothAppSearch.setText("");
+            if (smoothAppFilter != null) smoothAppFilter.check(APP_FILTER);
+            applyAppFilter();
+        });
         smoothAppSearchClear.setVisibility(View.GONE);
         smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 8);
         smoothAppList = Ui.column(this);
@@ -1059,12 +1099,13 @@ public class MainActivity extends Activity {
         if (smoothAppList == null) return;
         final Map<String, Integer> rates = ColorOs.appRates(this);
         final Set<String> now = new TreeSet<>();
-        for (String p : chosen) if (p != null) now.add(p);  // v0.0.7 audit: never let a null package break the TreeSet
+        if (chosen != null) for (String p : chosen) if (p != null) now.add(p);  // v0.0.7 audit: never let a null package break the TreeSet
         now.addAll(rates.keySet());
         if (!now.equals(appListShown)) {
             appListShown = now;
             appChecks.clear();
             appLabels.clear();
+            appInstalled.clear();
             smoothAppList.removeAllViews();
             for (String pkg : now) {
                 final CheckBox c = new CheckBox(this);
@@ -1075,14 +1116,17 @@ public class MainActivity extends Activity {
                 c.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
                 appChecks.put(pkg, c);
                 appLabels.put(pkg, appLabel(pkg));
+                appInstalled.put(pkg, appIsInstalled(pkg));
                 smoothAppList.addView(c);
             }
         }
         for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) {
             final String pkg = e.getKey();
             final Integer id = rates.get(pkg);
-            final String about = pkg + (id == null ? "" : "\n" + Lang.f("s_app_assigned", Vrr.rateHz(id) + "Hz"));
-            final String label = appLabels.containsKey(pkg) ? appLabels.get(pkg) : appLabel(pkg);
+            if (!appLabels.containsKey(pkg)) appLabels.put(pkg, appLabel(pkg));
+            final String label = appLabels.get(pkg);
+            // v0.1.2: a saved preset whose package is not installed on this device says (미설치); never auto-deleted.
+            final String about = Vrr.appRowAbout(pkg, id == null ? Vrr.RATE_OFF : id, isInstalledCached(pkg));
             final CharSequence want = Ui.two(label, about);
             if (!want.toString().contentEquals(e.getValue().getText())) e.getValue().setText(want);
         }
@@ -1090,20 +1134,57 @@ public class MainActivity extends Activity {
         applyAppFilter();
     }
 
-    /** Shows only the app rows that match the search text; a query with no hits offers [검색 초기화]. */
+    /** v0.1.2: whether a package is installed on this device. NameNotFoundException = missing; other errors stay cautious. */
+    private boolean appIsInstalled(String pkg) {
+        try {
+            getPackageManager().getApplicationInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        } catch (RuntimeException e) {
+            return true;  // restricted or unreadable is not proof of removal
+        }
+    }
+
+    private boolean isInstalledCached(String pkg) {
+        Boolean known = appInstalled.get(pkg);
+        if (known == null) {
+            known = appIsInstalled(pkg);
+            appInstalled.put(pkg, known);
+        }
+        return known;
+    }
+
+    /**
+     * v0.1.2: shows only the app rows that pass the filter chip (전체 / 지정됨 / 미지정) and the search box, updates the
+     * counts on the chips, and explains a 0-result list with the cause plus [필터·검색 초기화].
+     */
     private void applyAppFilter() {
         if (smoothAppList == null) return;
+        final Map<String, Integer> rates = ColorOs.appRates(this);
         final String q = appQuery == null ? "" : appQuery;
-        int visible = 0;
+        int total = 0, assigned = 0, visible = 0;
         for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) {
             final String pkg = e.getKey();
-            final boolean on = Vrr.appMatches(q, pkg, appLabels.get(pkg));
+            final boolean onRate = rates.containsKey(pkg);
+            ++total;
+            if (onRate) ++assigned;
+            final boolean on = Vrr.appFilterMatch(appFilterSel, onRate, q, pkg, appLabels.get(pkg));
             Ui.show(e.getValue(), on);
             if (on) ++visible;
         }
+        if (smoothAppFilter != null && smoothAppFilter.getChildCount() >= 3) {
+            Ui.say((TextView) smoothAppFilter.getChildAt(0), Lang.f("s_app_filter_all", total));
+            Ui.say((TextView) smoothAppFilter.getChildAt(1), Lang.f("s_app_filter_assigned", assigned));
+            Ui.say((TextView) smoothAppFilter.getChildAt(2), Lang.f("s_app_filter_unassigned", total - assigned));
+        }
         final boolean hasQuery = !Vrr.foldSpaces(q).isEmpty();
-        final boolean none = hasQuery && visible == 0;
-        if (smoothAppSearchNone != null) Ui.show(smoothAppSearchNone, none);
+        final boolean none = visible == 0 && !appChecks.isEmpty() && (hasQuery || appFilterSel != Vrr.APP_FILTER_ALL);
+        final String key = none ? Vrr.appEmptyKey(hasQuery, appFilterSel) : "";
+        if (smoothAppSearchNone != null) {
+            Ui.show(smoothAppSearchNone, none);
+            if (none && !key.isEmpty()) Ui.say(smoothAppSearchNone, Lang.s(key));
+        }
         if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, none);
     }
 
@@ -1205,7 +1286,7 @@ public class MainActivity extends Activity {
 
     /** Draws the Doctor card from ColorOs.doctor (main thread). */
     private void renderDoctor() {
-        if (smoothDocFirst == null) return;
+        if (smoothDocFirst == null || smoothDocEmpty == null || docRow[0] == null) return;  // v0.1.2: not built yet
         final Vrr.Doctor d = ColorOs.doctor;
         if (d == null) return;
         final long lastCheck = ColorOs.lastCheckAt(this);
@@ -1213,16 +1294,24 @@ public class MainActivity extends Activity {
         Ui.say(smoothDocLast, (lastCheck <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", ColorOs.time(lastCheck)))
                 + (stale ? " · " + Lang.s("s_doc_recheck") : ""));
         Ui.say(smoothDocFirst, Lang.f("s_doc_first", docFirstText(d)));
-        int ok = 0, warn = 0, unk = 0;
-        for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
-            if (d.state[i] == Vrr.DOC_OK) ++ok;
-            else if (d.state[i] == Vrr.DOC_WARN) ++warn;
-            else ++unk;
+        // v0.1.2: one shared count for the summary badges, the filter chip labels and the report.
+        final int[] n = Vrr.docCounts(d);
+        final String[] badgeText = {Lang.f("s_doc_badge_ok", n[0]), Lang.f("s_doc_badge_warn", n[1]), Lang.f("s_doc_badge_unk", n[2])};
+        for (int i = 0; i < docBadge.length; ++i) {
+            final TextView b = docBadge[i];
+            if (b == null) continue;
+            Ui.say(b, badgeText[i]);
+            Ui.badgeStyle(b, i == 1 && n[1] > 0);  // the warning badge turns solid only while something needs action
+            final String cd = badgeText[i] + ". " + Lang.s(i == 1 ? "s_doc_badge_hint_warn" : "s_doc_badge_hint_all");
+            if (!cd.contentEquals(String.valueOf(b.getContentDescription()))) b.setContentDescription(cd);
         }
-        Ui.say(smoothDocCounts, Lang.f("s_doc_counts", ok, warn, unk));
+        if (smoothDocFilter != null && smoothDocFilter.getChildCount() >= 2) {
+            Ui.say((TextView) smoothDocFilter.getChildAt(0), Lang.f("s_doc_all_n", n[0] + n[1] + n[2]));
+            Ui.say((TextView) smoothDocFilter.getChildAt(1), Lang.f("s_doc_action_n", n[1]));
+        }
         int visible = 0;
         for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
-            final boolean show = docFilterSel == 0 || d.state[i] == Vrr.DOC_WARN;
+            final boolean show = Vrr.docRowMatches(docFilterSel, d.state[i]);
             Ui.show(docRow[i], show);
             if (!show) continue;
             ++visible;
@@ -1230,8 +1319,10 @@ public class MainActivity extends Activity {
             Ui.say(docTitle[i], mark + "  " + Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]));
             Ui.say(docDetail[i], docDetailText(i, d));
             // v0.1.1: the whole row is one tappable item; say what tapping opens and what was read.
-            docRow[i].setContentDescription(Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]) + ". "
-                    + docDetailText(i, d) + ". " + Lang.s("s_doc_tap_hint"));
+            // v0.1.2: only when it changed, so the once-a-second refresh does not make TalkBack start over.
+            final String rowCd = Lang.s("s_doc_r" + (i + 1)) + " · " + docStateText(d.state[i]) + ". "
+                    + docDetailText(i, d) + ". " + Lang.s("s_doc_tap_hint");
+            if (!rowCd.contentEquals(String.valueOf(docRow[i].getContentDescription()))) docRow[i].setContentDescription(rowCd);
         }
         Ui.show(smoothDocEmpty, docFilterSel == 1 && visible == 0);
     }
@@ -2132,6 +2223,9 @@ public class MainActivity extends Activity {
                 main.post(this::refresh);
             }, "smoothos-init").start();
         }
+        // v0.1.2: re-check which saved packages are still installed once per resume (app list labels refresh on the next tick)
+        appInstalled.clear();
+        appLabels.clear();
         maybeUpdatePopup();
         poll.run();
     }
@@ -2355,6 +2449,8 @@ public class MainActivity extends Activity {
             try {
                 v.setImageDrawable(getPackageManager().getApplicationIcon(p));
             } catch (PackageManager.NameNotFoundException e) {  // uninstalled since
+                continue;
+            } catch (RuntimeException e) {  // v0.1.2 audit: a restricted package must not crash the home screen
                 continue;
             }
             final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));

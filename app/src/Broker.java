@@ -698,15 +698,22 @@ public class Broker extends Binder {
                 final float r = ((Number) mode.getClass().getMethod("getRefreshRate").invoke(mode)).floatValue();
                 if (r > 0 && !Float.isNaN(r) && r <= 1000f) curHz = r;  // v0.0.7 audit: never poison curHz with NaN/absurd rates
                 float mx = 0;
+                boolean modesRead = false;
                 try {
                     final Object all = i.getClass().getField("supportedModes").get(i);
                     if (all instanceof Object[]) for (Object m : (Object[]) all) {
                         final float mr = ((Number) m.getClass().getMethod("getRefreshRate").invoke(m)).floatValue();
-                        if (mr > mx && mr <= 1000f) mx = mr;
+                        // v0.1.2 audit: a 60 Hz panel (or a list whose highest mode is 60) was read as max 120 Hz,
+                        // which made the auto re-vote threshold and the stability timer judge against the wrong panel.
+                        if (mr > 0f && !Float.isNaN(mr) && mr <= 1000f) {
+                            modesRead = true;
+                            if (mr > mx) mx = mr;
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
-                maxHz = mx > 60f ? mx : 120f;
+                if (modesRead) maxHz = mx;
+                else if (Float.isNaN(maxHz) || maxHz < 30f || maxHz > 1000f) maxHz = 120f;  // unknown modes: keep the previous sane value
             } catch (Throwable ignored) {
             }
         } catch (Throwable e) {

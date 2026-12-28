@@ -1,6 +1,7 @@
 package dev.warage.smoothos;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -63,6 +64,9 @@ final class ColorOs {
     static volatile String lastProblem = "";
     /** v0.1.0: device environment line (manufacturer/model/Android/oplusrom/ota) kept from the last diagnostics; no serial. */
     static volatile String romEnv = "";
+    /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C), NaN until read; cached for 20 s. */
+    static volatile float batteryTempC = Float.NaN;
+    private static volatile long batteryTempAt;
 
     // v0.0.9: Doctor check history (at most 16 snapshots, local SharedPreferences only, no new permission).
     private static final Object HIST_LOCK = new Object();
@@ -179,12 +183,18 @@ final class ColorOs {
         return r;
     }
 
+    /** v0.1.2 audit: one su check at a time (its own lock, not the class monitor, so noteVote/status never wait on su). */
+    private static final Object ROOT_LOCK = new Object();
+
     static boolean checkRoot(boolean fresh) {
         if (!fresh && rootChecked) return rootOk;
-        final R r = su("id -u", null, 10);
-        rootOk = r.ok() && r.out.trim().matches("(?s).*\\b0\\b.*");
-        rootChecked = true;
-        return rootOk;
+        synchronized (ROOT_LOCK) {
+            if (!fresh && rootChecked) return rootOk;
+            final R r = su("id -u", null, 10);
+            rootOk = r.ok() && r.out.trim().matches("(?s).*\\b0\\b.*");
+            rootChecked = true;
+            return rootOk;
+        }
     }
 
     // ------------------------------------------------------------------ state
@@ -395,6 +405,34 @@ final class ColorOs {
 
     static String verdictText(int verdict, float activeHz, float maxHz) {
         return Vrr.verdictText(verdict, activeHz, maxHz);
+    }
+
+    /**
+     * v0.1.2: battery temperature in °C from the sticky battery broadcast (no permission, no receiver kept). Cached for
+     * 20 s so the once-a-second Doctor refresh does not keep calling the system. NaN when it cannot be read.
+     */
+    static float readBatteryTempC(Context c) {
+        try {
+            final long now = android.os.SystemClock.elapsedRealtime();
+            // v0.1.2: cache the failure (NaN) too, so an unavailable sensor is not re-queried every second. No lock held
+            // around the IPC: a benign duplicate read is better than blocking the main thread behind another thread.
+            if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L)
+                return batteryTempC;
+            final Intent i = c.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            float v = Float.NaN;
+            if (i != null) {
+                final int t = i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+                if (t != Integer.MIN_VALUE) {
+                    final float cdeg = t / 10f;
+                    if (!Float.isNaN(cdeg) && cdeg >= -40f && cdeg <= 100f) v = cdeg;
+                }
+            }
+            batteryTempC = v;
+            batteryTempAt = now;
+            return v;
+        } catch (RuntimeException e) {
+            return Float.NaN;
+        }
     }
 
     /** v0.1.0: the device environment for the one-tap report (never a serial or address). */
@@ -834,7 +872,7 @@ final class ColorOs {
 
     /** Applies one rate to several packages, then reports the actual active mode once. Holds the busy lock once. */
     static Result appRates(Context c, java.util.Collection<String> pkgs, int rateId) {
-        if (pkgs.isEmpty()) return new Result(false, Lang.s("s_app_no_target"), false);
+        if (pkgs == null || pkgs.isEmpty()) return new Result(false, Lang.s("s_app_no_target"), false);  // v0.1.2 audit: null collection
         if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         try {
             int ok = 0;
@@ -906,6 +944,7 @@ final class ColorOs {
     }
 
     private static Result applySettingsLocked(Context c, Map<String, String> values) {
+        if (values == null) return new Result(false, Lang.s("s_invalid_value"), false);  // v0.1.2 audit: null map
         final SharedPreferences p = prefs(c);
         final SharedPreferences.Editor save = p.edit();
         for (Map.Entry<String, String> e : values.entrySet()) {
@@ -1055,6 +1094,7 @@ final class ColorOs {
         final Vrr.Timestats t = timestats;
         in.timestatsParsed = t != null && t.parsed;
         in.fps = t != null ? t.displayRate : -1f;
+        in.batteryTempC = readBatteryTempC(c);  // v0.1.2: thermal-protection caution in Doctor row 4
         final Vrr.Doctor d = Vrr.evaluateDoctor(in);
         doctor = d;
         return d;
@@ -1285,8 +1325,10 @@ final class ColorOs {
     private static void loadHistoryLocked(Context c) {
         if (histLoaded) return;
         hist = Vrr.parseHistory(prefs(c).getString(PREF_HISTORY, ""));
-        histLoaded = true;
+        // v0.1.2 audit: publish the list before the volatile flag, so another thread that sees histLoaded==true can
+        // never read the stale empty list published before this load.
         publishHistory();
+        histLoaded = true;
     }
 
     /** The saved Doctor snapshots, oldest first. Main thread ok: reads an immutable list loaded once. */

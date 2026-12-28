@@ -330,6 +330,37 @@ final class Ui {
         return g;
     }
 
+    /**
+     * v0.1.2: a compact monochrome summary badge (Doctor 확인/주의/미확인 counts). Strong badges are filled with the
+     * theme's text colour (pure white on black, pure black on white); the others are outlined pills. Clickable with a
+     * 48 dp touch height and a ripple/focus ring, and it wraps on a 360 dp phone instead of clipping.
+     */
+    static TextView badge(Context a, String text, boolean strong) {
+        final TextView t = new TextView(a);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(false);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        size(t, 13, 1.2f);
+        badgeStyle(t, strong);
+        final int px = dp(a, 8), py = dp(a, 6);
+        t.setPadding(px, py, px, py);
+        t.setMinHeight(dp(a, 48));
+        t.setMinimumHeight(dp(a, 48));
+        t.setClickable(true);
+        t.setFocusable(true);
+        return t;
+    }
+
+    /** Restyles a summary badge in place (e.g. the warning badge turns solid only while there is a warning). */
+    static void badgeStyle(TextView t, boolean strong) {
+        final Boolean was = (Boolean) t.getTag();
+        if (was != null && was == strong) return;  // the screen refreshes every second: do not rebuild the ripple needlessly
+        t.setTag(strong);
+        t.setTextColor(strong ? ON_ACCENT : TEXT);
+        t.setBackground(press(t.getContext(), strong ? TEXT : FIELD, strong ? TEXT : FIELD, 18));
+    }
+
     /** A vertical list of radios, one per line, for theme/language/floor/cooldown. Same look as choice(), stacked. */
     static RadioGroup radioList(Context a, LinearLayout into, int first, String... names) {
         final RadioGroup g = new RadioGroup(a);

@@ -26,7 +26,8 @@ final class Shortcuts {
     /** v0.0.6: the launcher accepts only short labels within its limit; anything longer is clipped, never thrown on. */
     static final int SHORT_MAX = 10, LONG_MAX = 100;
     private static volatile String shown = "";
-    private static volatile long retryAt;
+    // v0.1.2 audit: a wall-clock backoff breaks when the user sets the clock back; elapsedRealtime is monotonic.
+    private static volatile long retryAtElapsed;
 
     private Shortcuts() {
     }
@@ -37,15 +38,16 @@ final class Shortcuts {
             final Context app = c.getApplicationContext();
             final int n = Math.max(0, Math.min(presetCount, Vrr.APP_PRESET_MAX));
             final String key = Lang.resolved() + "/" + n;
-            if (key.equals(shown) || System.currentTimeMillis() < retryAt) return;
+            final long now = android.os.SystemClock.elapsedRealtime();
+            if (key.equals(shown) || now < retryAtElapsed) return;
             final ShortcutManager sm = app.getSystemService(ShortcutManager.class);
             if (sm == null) {
-                retryAt = System.currentTimeMillis() + 60_000L;  // v0.0.7 audit: back off instead of retrying every second
+                retryAtElapsed = now + 60_000L;  // v0.0.7 audit: back off instead of retrying every second
                 return;
             }
             final int max = Math.min(3, sm.getMaxShortcutCountPerActivity());
             if (max <= 0) {
-                retryAt = System.currentTimeMillis() + 60_000L;
+                retryAtElapsed = now + 60_000L;
                 return;
             }
             final List<ShortcutInfo> list = new ArrayList<>();
@@ -54,11 +56,11 @@ final class Shortcuts {
             if (list.size() < max) add(app, list, "diag", Lang.s("s_sc_diag_short"), Lang.s("s_sc_diag"), Vrr.SC_DIAG);
             sm.setDynamicShortcuts(list);
             shown = key;
-            retryAt = 0;
+            retryAtElapsed = 0;
         } catch (RuntimeException e) {
             // a launcher without shortcut support (or a refused label) must never break the 120Hz page; try again
             // no more than once a minute instead of every second.
-            retryAt = System.currentTimeMillis() + 60_000L;
+            retryAtElapsed = android.os.SystemClock.elapsedRealtime() + 60_000L;
         }
     }
 
