@@ -1544,6 +1544,8 @@ public class MainActivity extends Activity {
         in.engineState = Packs.state();
         in.engineDetail = Packs.stateDetail();
         in.engineProblem = Packs.problem;
+        // v0.3.3: the last automatic engine recovery (Packs.recovered) goes into the unified report too.
+        in.engineRecovered = Packs.recovered;
         in.doctor = ColorOs.doctor;
         in.lastCheckAt = ColorOs.lastCheckAt(this);
         in.history = ColorOs.historyEntries(this);
@@ -2365,13 +2367,18 @@ public class MainActivity extends Activity {
     /** Which engine it is, and which one there is. */
     private void engine(String used) {
         final Pack p = Packs.pack;
+        // v0.3.3 audit: one snapshot of the volatile engine state for the whole card, so the text and the warning
+        // colour cannot come from two different moments (recovered text with a DIM colour and the like).
+        final String recovered = Packs.recovered, problem = Packs.problem;
+        final int state = Packs.state();
+        final boolean foreign = p != null && !p.maker.isEmpty();
         final String about = p == null ? "" : t(p.korean, p.english);
-        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
-                + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
-                + (Packs.recovered.isEmpty() ? "" : "\n" + Packs.recovered)
-                + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
-        engineNow.setTextColor(Packs.problem.isEmpty() && Packs.recovered.isEmpty() && Packs.state() == Vrr.ENGINE_OK ? Ui.DIM : Ui.WARN);
-        Ui.show(tryNow, p != null || !Packs.problem.isEmpty() || !Packs.recovered.isEmpty() || Packs.state() != Vrr.ENGINE_OK);
+        Ui.say(engineNow, (foreign ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + (p == null ? Packs.builtinNumber() : p.number)) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
+                + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (foreign ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
+                + (recovered.isEmpty() ? "" : "\n" + recovered)
+                + (problem.isEmpty() ? "" : "\n" + problem));
+        engineNow.setTextColor(problem.isEmpty() && recovered.isEmpty() && state == Vrr.ENGINE_OK ? Ui.DIM : Ui.WARN);
+        Ui.show(tryNow, p != null || !problem.isEmpty() || !recovered.isEmpty() || state != Vrr.ENGINE_OK);
         Ui.say(tryNow, engineNow.getText());
         tryNow.setTextColor(engineNow.getCurrentTextColor());
         pick.setEnabled(!Packs.busy);

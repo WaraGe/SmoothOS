@@ -241,6 +241,20 @@ final class Pack {
         }
     }
 
+    /**
+     * v0.3.3: whether the given DLL is an engine of this app's own maker. `dll` is the whole file as Packs stores
+     * engine.dll / engine-before.dll (MZ header, the signed engine inside, its length and the FGED tail); the engine
+     * is unwrapped with {@link #inside} first, exactly as Packs.open does. Anything unreadable, unwrapped wrong or
+     * signed by another maker is false. Pure Java, so PackTest checks it.
+     */
+    static boolean officialDll(byte[] dll, PublicKey key) {
+        try {
+            return any(inside(dll), key).maker.isEmpty();
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     /** The key of another maker. */
     static PublicKey key(byte[] encoded) throws IOException {
         try {

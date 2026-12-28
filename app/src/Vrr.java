@@ -97,6 +97,31 @@ final class Vrr {
         return inUse ? ENGINE_FIX_VANISHED : ENGINE_FIX_NONE;
     }
 
+    /**
+     * v0.3.3: whether Packs.custom(false) keeps the leftover engine-before.dll backup. `known`: the backup is a Pack
+     * already read into memory (`custom`: it is from another maker); otherwise `official` is whether its bytes
+     * verified as an engine of the maker of this app. A known official backup, or an existing unknown file that
+     * verifies as official, stays for the automatic recovery (Packs.recover); a custom or unreadable one goes.
+     */
+    static boolean engineBackupKeep(boolean known, boolean custom, boolean exists, boolean official) {
+        if (!exists) return false;
+        return known ? !custom : official;
+    }
+
+    /** v0.3.3: one part of an engine upload from the app to the broker (Link.engine), and how many parts `total` bytes take. */
+    static final int ENGINE_CHUNK = 200000;
+
+    static int engineChunks(int total) {
+        return total <= 0 ? 1 : (total - 1) / ENGINE_CHUNK + 1;
+    }
+
+    /** v0.3.3: the end offset of the part that starts at `from`, without int overflow for a hostile `from`. */
+    static int engineChunkEnd(int total, int from) {
+        if (from < 0 || from >= total) return total;
+        final long end = (long) from + ENGINE_CHUNK;
+        return end >= total ? total : (int) end;
+    }
+
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
     static final String K_MIN = "min_refresh_rate";
@@ -125,7 +150,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 32;
+    static final int VERSION_CODE = 33;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2704,6 +2729,8 @@ final class Vrr {
         /** v0.3.1: honest engine-file state (ENGINE_*), its short detail and the last engine problem message. */
         int engineState;
         String engineDetail = "", engineProblem = "";
+        /** v0.3.3: the last automatic engine recovery (Packs.recovered), shown in the unified report when set. */
+        String engineRecovered = "";
         /** v0.2.4: the device's Build.VERSION.SDK_INT (0 = not given, the protected-window line is omitted). */
         int sdk;
         /** v0.2.5: the GPU / SoC text (empty = nothing could be read, shown as unconfirmed) and 1/0/-1 for the upstream family check. */
@@ -2806,6 +2833,9 @@ final class Vrr {
             final String es = engineStateText(in.engineState, in.engineDetail);
             if (!es.isEmpty()) b.append(Lang.f("s_report_engine_state", es)).append('\n');
         }
+        // v0.3.3: an automatic engine recovery (Packs.recovered) is stated in the unified report too.
+        if (in.engineRecovered != null && !in.engineRecovered.isEmpty())
+            b.append(Lang.f("s_report_engine_recovered", clip(clean(in.engineRecovered), 200))).append('\n');
         if (in.engineProblem != null && !in.engineProblem.isEmpty())
             b.append(Lang.f("s_report_engine_problem", clip(clean(in.engineProblem), 200))).append('\n');
         if (in.device != null && !in.device.isEmpty())

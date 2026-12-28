@@ -375,7 +375,7 @@ public class Live {
                 builder.getMethod("setFrameScale", float.class).invoke(b, 32f / screenW);
                 final Object ask = builder.getMethod("build").invoke(b);
                 final Method take = capture.getMethod("captureLayers", args);
-                int fails = 0, errors = 0;
+                int fails = 0;
                 while (!stopping) {
                     try {
                         final Object shot = take.invoke(null, ask);
@@ -385,12 +385,13 @@ public class Live {
                                 break;
                             }
                         } else {
-                            fails = 0;
                             // v0.3.1 audit: take the buffer first and close it in finally, so containsSecureLayers
                             // throwing (or a changed method) can no longer leak the HardwareBuffer.
                             // v0.3.2 audit: one failed capture no longer ends the guard thread for the rest of the
                             // session; a run of failures still does, as before. A buffer whose close is refused
                             // neither masks a read error nor stops protection.
+                            // v0.3.3 audit: null answers and exceptions share one counter; both reset only on a
+                            // check that went through, so five consecutive failures of either or mixed kind end it.
                             final android.hardware.HardwareBuffer shotBuffer = (android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
                             final boolean now;
                             try {
@@ -398,7 +399,7 @@ public class Live {
                             } finally {
                                 closeBuffer(shotBuffer);
                             }
-                            errors = 0;
+                            fails = 0;
                             if (now != guarded) {
                                 synchronized (Live.class) {
                                     guarded = now;
@@ -411,7 +412,7 @@ public class Live {
                         if (stopping) break;
                         final Throwable cause = e.getCause() != null ? e.getCause() : e;
                         System.out.println("protected window check: " + cause);
-                        if (++errors >= 5) {
+                        if (++fails >= 5) {
                             why = "protected windows are not noticed (" + cause + ")";
                             break;
                         }

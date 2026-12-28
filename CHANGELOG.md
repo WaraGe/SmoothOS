@@ -1,6 +1,39 @@
 # 변경 내역
 
-## 0.3.2 (2026-12-28)
+## 0.3.3 (2026-12-28)
+
+`v0.3.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 33). 이번 버전은 **v0.3.2의 엔진 자동 복구(Packs.recover)·복구 표시(Packs.recovered)·Packs.official 서명 확인·브로커 재동기화(Link.engine)·Live.guard 5회 실패 카운트를 끝까지 감사해 실제 버그를 수정**하고(`Pack.officialDll`·`Vrr.engineBackupKeep`·`Vrr.ENGINE_CHUNK`·`engineChunks`·`engineChunkEnd`·`Vrr.stateReport`의 엔진 복구 줄), 자체 발굴로 **상류 PR #68(2026-12-27 열린 연구, 2026-12-28 갱신)의 저해상도 에뮬레이터 미러·NPU 업스케일 주의**를 Glossary SmoothEngine 3 주의문에 6개 언어로 반영했으며, `VrrTest` v033 회귀를 추가했습니다. 권한 9개 유지, `.github/workflows` 추가 없음.
+
+### 엔진 복구·가드 심층 감사 — 버그 수정 6건 (v0.3.3)
+
+- **① `Packs.official()`이 DLL을 풀지 않고 서명을 확인하던 버그:** `engine-before.dll`은 `MZ` 헤더와 그 안에 든 서명 엔진을 담은 **통째 DLL**인데 v0.3.2는 이를 `Pack.inside` 없이 `Pack.open`에 넘겨 항상 “엔진 파일이 아님”이 나왔고, 그래서 `Packs.custom(false)`(직접 만든 엔진 허용 끄기)가 **공식 백업까지 삭제**했습니다. 이제 `Pack.officialDll(byte[] dll, PublicKey key)`가 `Pack.inside`로 서명 엔진을 꺼내 확인하고(`PackTest`로 공식 DLL·다른 서명 DLL·손상 DLL·헤더 없는 엔진 파일·null·빈 배열 검사), `Packs.custom(false)`의 유지/삭제 결정은 순수 함수 `Vrr.engineBackupKeep(known, custom, exists, official)`로 빼 `VrrTest`로 고정했습니다. 공식 백업은 자동 복구가 쓰도록 남고, 직접 만든·읽을 수 없는 백업만 지우며 그때 `ENGINE_ABSENT` 상태를 정리합니다.
+- **② `Link.engine()`이 업로드 조각마다 `broker`를 다시 읽던 경합:** 엔진을 200,000바이트씩 나눠 보내면서 조각마다 `final IBinder b = broker`를 새로 읽어, 업로드 도중 브로커가 바뀌면(죽고 새로 연결) 남은 조각(`from > 0`)이 새 브로커에 `order`로 거부되고 앱에는 엔진 문제 `"order"`가 표시됐습니다. 이제 업로드 전체를 **한 브로커에 고정**하고, 조각 경계는 `Vrr.ENGINE_CHUNK`(200,000)·`Vrr.engineChunks(total)`·`Vrr.engineChunkEnd(total, from)`(긴 정수로 오버플로 방지)로 계산하며, 브로커가 바뀌면 다음 연결(`connected()`의 `engine()`)이 처음부터 다시 보냅니다.
+- **③ `Live.guard` 5회 실패 카운터가 두 개:** 빈 캡처(`fails`)와 예외(`errors`)가 서로 다른 카운터라 번갈아 생기면 “5회 연속 실패”에서 끝나지 않았습니다. 이제 하나의 `fails`가 두 경우를 모두 세고 검사가 온전히 성공했을 때만 0으로 초기화합니다. `Live.closeBuffer`·`hideBar` 스트림 정리는 그대로입니다.
+- **④ `Packs.recovered` 표시·초기화 정리:** ㉠ 실행 중 `engine.dll`이 사라진 `ENGINE_FIX_VANISHED` 분기에서 이전 복구 안내를 지우지 않던 것 → 지움. ㉡ `ENGINE_FIX_RECOVER`에서 직접 만든 엔진이 사라져 공식 백업으로 복구된 경우 손상 경로처럼 “직접 만든 엔진을 뺐습니다.”를 앞에 붙임. ㉢ 백업 복구가 실패하면 이전 복구 안내를 지움. ㉣ `Packs.take`가 실패해 엔진이 그대로일 때(다운로드 실패·번호 불일치 등)도 복구 안내를 지우던 것을 성공·롤백 실패 때만 지우게 함.
+- **⑤ 통합 120Hz 상태 보고서에 엔진 복구 줄 추가:** `Vrr.StatusIn.engineRecovered`·6개 언어 `s_report_engine_recovered`(“엔진 복구: %1$s”)를 추가해 `Vrr.stateReport`가 엔진·엔진 상태 줄 바로 뒤에 표시합니다(200자 절단·한 줄 정리). `MainActivity.reportInputs`가 `Packs.recovered`를 넘기고, `MainActivity.engine()` 카드는 `recovered`·`problem`·`state`를 한 번에 스냅샷해 문구와 경고색이 서로 다른 시점의 값이 되지 않게 했습니다.
+- **⑥ `Packs.custom(false)` 백업 유지 결정의 순수 함수화:** `Vrr.engineBackupKeep`으로 결정을 뽑아 `VrrTest`에서 8조합(존재 여부·알려진 공식/직접 만든·알 수 없는 백업의 공식 검증 결과)을 검사합니다.
+
+### 자체 발굴 (`web_search` 1회 + 공개 PR 확인 — 원리만 참고, 코드 미복사)
+
+- **출처:** 상류 [qoqoqi/android-frame-interpolation PR #68](https://github.com/qoqoqi/android-frame-interpolation/pull/68) “[연구] 540p·720p 게임 영상 복원 비교와 Duo 저해상도 미러 입력 실측”(2026-12-27 열림, 2026-12-28 갱신, 열린 연구 제안, +11620 -0 in 82 files).
+- **내용:** ① 에뮬레이터가 제출하는 원본 Surface 해상도가 낮으면(SKULL 3DS 1.0.170 426×240) 같은 해상도로 미러링할 때 원본 패턴이 살아남고, 앱이 내부에서 1080p로 먼저 확대해 제출하면(SKULL DS·melonDS 기본 1080p — 실행 전 논리 해상도를 낮추면 1280×720·960×540) 축소 미러만으로는 손실된 대비를 되찾지 못합니다. ② SKULL DS는 실행 중 화면 크기를 바꿨을 때 홈으로 돌아간 사례가 있고 Azahar는 두 타이틀에서 네이티브 오류로 종료됐습니다. ③ NPU를 쓰는 초해상도(SuperScale SPAN·RealPLKSR Small)·고스팅 보정 실험은 Duo에서 계산 비용이 크거나 누락·가짜 윤곽이 늘어 **현재 경로에서 실시간 적용을 권하지 않으며** 앱 동작은 바뀌지 않았습니다(어느 릴리스에도 없음, OPD2515 미확인).
+- **반영:** 이 주의(낮은 해상도 Surface는 같은 해상도 미러가 원본 패턴을 살림·1080p 선확대는 축소 미러로 대비를 못 되찾음·SKULL DS 실행 중 해상도 변경 시 홈 귀환·NPU 업스케일 실시간 적용 미권장, PR #68은 열린 연구)를 Glossary SmoothEngine 3 주의문 `g_smoothengine_caveat`(6개 언어)에 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다. 상류 고지·라이선스(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`) 유지, 코드 복사 없음.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 33`, `Update.VERSION = "0.3.3"`(`USER_AGENT = SmoothOS/0.3.3`), `AndroidManifest.xml` versionCode 33 / versionName 0.3.3, `tools/test.sh` 기대값 33.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`·`s_report_engine_recovered`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.3.3 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` v033 회귀 추가, `api check ok (minSdk 31)`, `api_check_test.py`·`devices_test.py`·다국어 문장 쌍·`FeedbackTest`·frame probe·`PackTest` OK.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** `Packs.official`·`Packs.custom(false)` 공식 백업 보존, `Link.engine()` 브로커 고정 업로드, `Live.guard` 연속 실패 카운터, `Packs.recovered` 정리, 통합 보고서 엔진 복구 줄은 JVM 테스트·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다.
+- 상류 PR #68은 아직 열린 연구 제안이고 어느 릴리스에도 들어 있지 않으며, 에뮬레이터 해상도 관찰은 Retroid Pocket Duo(Android 16) 기록이라 OPD2515에서 확인하지 않았습니다.
+
+## 0.3.2 (2026-12-28)## 0.3.2 (2026-12-28)
 
 `v0.3.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 32). 이번 버전은 **남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌리는 엔진 자동 복구**를 넣고(`Packs.recover`·`Vrr.engineFix`, 복구 사실을 엔진 카드·진단 요약·피드백 진단에 표시, 실패 시 백업을 남겨 다음 시작에 재시도), 자체 발굴로 **상류 PR #66(2026-12-25, 열린 제안)의 30fps 컷신 주의**를 Glossary SmoothEngine 3 주의문에 6개 언어로 반영했으며, v0.3.1 엔진 상태·복구 코드와 `Live.guard` 경계를 중심으로 심층 감사한 버전입니다.
 

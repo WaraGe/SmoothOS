@@ -263,11 +263,15 @@ final class Link {
             Packs.load(app);
             final Pack p = Packs.pack;
             final byte[] all = p == null ? new byte[0] : p.file;
+            // v0.3.3 audit: one broker for the whole upload. Reading `broker` again for every part could send the
+            // remaining parts (from > 0) to a broker that replaced the first one mid-upload; it would refuse them with
+            // "order" (and the app showed that as an engine problem). A new broker gets its own upload from the start
+            // when it connects (connected() calls engine()).
+            final IBinder b = broker;
+            if (b == null) return;  // the next one gets it when it connects
             int from = 0;
             do {
-                final IBinder b = broker;
-                if (b == null) return;  // the next one gets it when it connects
-                final byte[] part = java.util.Arrays.copyOfRange(all, from, Math.min(all.length, from + 200000));
+                final byte[] part = java.util.Arrays.copyOfRange(all, from, Vrr.engineChunkEnd(all.length, from));
                 final Parcel d = Parcel.obtain(), r = Parcel.obtain();
                 try {
                     d.writeInt(all.length);
@@ -287,7 +291,8 @@ final class Link {
                     d.recycle();
                     r.recycle();
                 }
-                from += part.length;
+                if (broker != b) return;  // it went away mid-upload: the next connection sends the whole engine again
+                from = Vrr.engineChunkEnd(all.length, from);
             } while (from < all.length);
         });
     }

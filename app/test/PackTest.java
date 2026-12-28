@@ -143,6 +143,13 @@ public class PackTest {
         final byte[] forged = dll.clone();
         forged[shell.length + file.length / 2] ^= 1;
         noInside(forged, k, "a changed engine in a library");
+        // v0.3.3 audit: a backup DLL (engine-before.dll shape: MZ + signed engine + length + FGED) is recognised after
+        // unwrapping with Pack.inside; another maker's DLL, a damaged one, a bare engine file (no MZ header), null and
+        // empty are not. (Packs.official passed the DLL straight to Pack.open before, which always said no.)
+        final byte[] theirsDll = java.nio.ByteBuffer.allocate(shell.length + theirs.length + 8).put(shell).put(theirs).putInt(theirs.length).put(Pack.TAIL).array();
+        if (!Pack.officialDll(dll, k.getPublic()) || Pack.officialDll(theirsDll, k.getPublic()) || Pack.officialDll(file, k.getPublic())
+                || Pack.officialDll(forged, k.getPublic()) || Pack.officialDll(null, k.getPublic()) || Pack.officialDll(new byte[0], k.getPublic()))
+            throw new AssertionError("officialDll");
         // v0.2.1 audit: engine.txt number line parsed strictly (one plain `number N` line, comments ignored)
         if (Pack.engineNumber("\n# comment number 9\nnumber 3\nname x\n") != 3 || Pack.engineNumber("number 123456\r\n") != 123456)
             throw new AssertionError("engineNumber valid");
