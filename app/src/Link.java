@@ -40,6 +40,7 @@ final class Link {
     private static volatile IBinder hung;  // the broker whose silence was written down as a drop; its end is the same drop
     private static volatile boolean revokeSent;
     private static volatile long lastRevokeAt;
+    private static final java.util.concurrent.atomic.AtomicBoolean backoffReset = new java.util.concurrent.atomic.AtomicBoolean();
 
     static void init(Context c) {
         app = c.getApplicationContext();
@@ -247,6 +248,7 @@ final class Link {
         b.putStringArrayList("games", new ArrayList<>(games()));
         b.putBoolean("autoRevote", prefs.getBoolean("autoRevote", true));
         b.putInt("revoteCooldownSec", prefs.getInt("revoteCooldownSec", 20));
+        b.putBoolean("backoffReset", backoffReset.getAndSet(false));  // v0.1.0: one-shot manual back-off reset
         SEND.execute(() -> {
             Packs.load(app);
             b.putString("chosen", Packs.choices().words(Link::kept));
@@ -333,6 +335,12 @@ final class Link {
     /** Null without a broker. Blocks; for background threads. */
     static Bundle status() {
         return call(Broker.STATUS, null);
+    }
+
+    /** v0.1.0: asks the broker to clear the automatic re-vote back-off (manual 120 Hz vote or [Reset back-off]). */
+    static void resetBackoff() {
+        backoffReset.set(true);
+        send();
     }
 
     /** SmoothOS: a fixed shell operation through the broker (adb shell rights). Null without a broker. Blocks. */

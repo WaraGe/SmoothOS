@@ -59,6 +59,10 @@ public class Broker extends Binder {
     long lastRevoteAt, revoteWindowStart;
     int revotesInWindow, revotesTotal;
     float curHz, maxHz = 120f;
+    /** v0.1.0: automatic re-vote exponential back-off (1→2→4→8 min) and the rate right after the last re-vote. */
+    final Vrr.RevoteBackoff backoff = new Vrr.RevoteBackoff();
+    volatile float lastRevoteHz = -1f;
+    boolean captureAfterRevote;
     /** v0.0.8: the last display wake state update() read; auto re-vote only while the screen is really on. */
     volatile boolean screenAwake;
 
@@ -311,6 +315,11 @@ public class Broker extends Binder {
             b.putLong("lastRevoteAt", lastRevoteAt);
             b.putFloat("curHz", curHz);
             b.putFloat("maxHz", maxHz);
+            final Vrr.RevoteBackoff.State bo = backoff.snapshot(System.currentTimeMillis());
+            b.putInt("backoffStage", bo.stage);
+            b.putLong("backoffUntil", bo.until);
+            b.putInt("backoffEscalations", bo.escalations);
+            b.putFloat("lastRevoteHz", lastRevoteHz);
             reply.writeBundle(b);
         }
         return true;
@@ -555,6 +564,7 @@ public class Broker extends Binder {
         fpsSmall = b.getBoolean("fpsSmall");
         autoRevote = b.getBoolean("autoRevote", autoRevote);
         revoteCooldownSec = Math.max(5, Math.min(600, b.getInt("revoteCooldownSec", revoteCooldownSec)));
+        if (b.getBoolean("backoffReset", false)) backoff.reset();  // v0.1.0: manual 120 Hz vote or [Reset back-off]
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -704,6 +714,11 @@ public class Broker extends Binder {
             screenAwake = false;
         }
         screenAwake = awake;
+        // v0.1.0 (qoqoqi 0.23.5 self discovery): the refresh rate right after the last automatic re-vote, read once.
+        if (captureAfterRevote && lastRevoteAt > 0 && System.currentTimeMillis() >= lastRevoteAt) {
+            lastRevoteHz = curHz > 0f && curHz <= 1000f ? curHz : -1f;
+            captureAfterRevote = false;
+        }
         final String pkg = awake && mode != OFF ? front() : "";
         final boolean want = awake && (mode == ON || mode == GAMES && games.contains(pkg));
         if (want && !pkg.isEmpty() && !pkg.equals(foreground)) {
@@ -757,8 +772,15 @@ public class Broker extends Binder {
         }
         if (cap < 0 || cap > 100) cap = -1;  // v0.0.8: a junk capacity file counts as unknown, never as a low battery
         final long now = System.currentTimeMillis();
-        if (!Vrr.shouldRevote(autoRevote, slot.active != null, screenAwake, curHz, maxHz, cap, charging, now,
+        final boolean running = slot.active != null;
+        // v0.1.0: 120 Hz holding for 60 s clears the back-off stage; a dip restarts the stability timer.
+        backoff.observe(running, screenAwake, curHz, maxHz, now);
+        if (!Vrr.shouldRevote(autoRevote, running, screenAwake, curHz, maxHz, cap, charging, now,
                 lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec)) return;
+        if (backoff.waiting(now)) {
+            backoff.noteBlocked(now);  // an eligible retry was held: the next real vote counts as a relapse
+            return;
+        }
         if (revoteWindowStart == 0 || now - revoteWindowStart > Vrr.VOTE_WINDOW_MS) {
             revoteWindowStart = now;
             revotesInWindow = 0;
@@ -766,6 +788,9 @@ public class Broker extends Binder {
         lastRevoteAt = now;
         ++revotesInWindow;
         ++revotesTotal;
+        backoff.onRevote(now);
+        lastRevoteHz = -1f;
+        captureAfterRevote = true;
         asks.execute(() -> ask(Vrr.voteArgv(true)));
     }
 

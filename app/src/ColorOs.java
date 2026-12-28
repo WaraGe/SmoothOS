@@ -14,9 +14,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -64,6 +61,8 @@ final class ColorOs {
     static volatile int rebootPresetCount;
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
+    /** v0.1.0: device environment line (manufacturer/model/Android/oplusrom/ota) kept from the last diagnostics; no serial. */
+    static volatile String romEnv = "";
 
     // v0.0.9: Doctor check history (at most 16 snapshots, local SharedPreferences only, no new permission).
     private static final Object HIST_LOCK = new Object();
@@ -395,14 +394,14 @@ final class ColorOs {
     }
 
     static String verdictText(int verdict, float activeHz, float maxHz) {
-        switch (verdict) {
-            case Vrr.FPS_MATCH: return Lang.s("s_fps_match");
-            case Vrr.FPS_LOWER: return Lang.f("s_fps_lower", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
-            case Vrr.FPS_DIFF: return Lang.f("s_fps_diff", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
-            case Vrr.FPS_TOP: return Lang.s("s_fps_top");
-            case Vrr.FPS_LOW: return Lang.f("s_fps_low", String.format(java.util.Locale.ROOT, "%.0f Hz", maxHz));
-            default: return Lang.s("s_fps_unknown_v");
-        }
+        return Vrr.verdictText(verdict, activeHz, maxHz);
+    }
+
+    /** v0.1.0: the device environment for the one-tap report (never a serial or address). */
+    static String deviceEnv() {
+        final String e = romEnv;
+        if (!e.isEmpty()) return e;
+        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")";
     }
 
     /**
@@ -615,7 +614,10 @@ final class ColorOs {
                     final int exit = b.getInt("exit", -1);
                     if (exit == 0) {
                         final Result r = recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
-                        if (r.ok) noteVote();
+                        if (r.ok) {
+                            noteVote();
+                            if (on) Link.resetBackoff();  // v0.1.0: a manual 120 Hz vote clears the re-vote back-off
+                        }
                         return r;
                     }
                     why = b.getString("out", "") + " " + b.getString("err", "");
@@ -625,7 +627,10 @@ final class ColorOs {
                 final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
                 if (r.ok()) {
                     final Result done = recordVote(c, on, Vrr.serviceResult(r.out));
-                    if (done.ok) noteVote();
+                    if (done.ok) {
+                        noteVote();
+                        if (on) Link.resetBackoff();  // v0.1.0: a manual 120 Hz vote clears the re-vote back-off
+                    }
                     return done;
                 }
                 why = r.text();
@@ -1114,6 +1119,9 @@ final class ColorOs {
         }
         final String oplus = prop("ro.build.version.oplusrom");
         final String ota = prop("ro.build.version.ota");
+        final String env = Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")"
+                + (oplus.isEmpty() ? "" : ", oplusrom " + oplus) + (ota.isEmpty() ? "" : ", ota " + ota);
+        romEnv = Vrr.clip(Vrr.clean(env), 200);
         final SharedPreferences p = prefs(c);
         final StringBuilder b = new StringBuilder();
         b.append(Lang.ko("SmoothOS 진단 요약")).append(" v").append(version).append("\n");
@@ -1211,10 +1219,36 @@ final class ColorOs {
             if (s.containsKey("revotes")) {
                 b.append(Lang.ko("- 보간 프로그램 자동 재투표: ")).append(s.getInt("revotes", 0)).append(Lang.ko("회"));
                 if (s.getLong("lastRevoteAt", 0) > 0) b.append(Lang.ko(", 마지막 ")).append(time(s.getLong("lastRevoteAt", 0)));
+                // v0.1.0 (self discovery, qoqoqi 0.23.5): record the rate right after the last automatic re-vote.
+                final float after = s.getFloat("lastRevoteHz", -1f);
+                if (after > 0f && after <= 1000f) b.append(Lang.ko(", 직후 주사율 ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz", after));
                 b.append("\n");
             }
+            // v0.1.0: honest automatic re-vote back-off stage and next retry time (unknown when not connected).
+            final boolean boKnown = s.containsKey("backoffStage");
+            final int boStage = boKnown ? s.getInt("backoffStage", 0) : 0;
+            final long boUntil = boKnown ? s.getLong("backoffUntil", 0) : 0;
+            final long nowMs = System.currentTimeMillis();
+            b.append(Lang.ko("- 자동 재투표 백오프: "));
+            if (!boKnown) {
+                b.append(Lang.ko("확인 불가(보간 프로그램 연결 안 됨)"));
+            } else if (boStage <= 0) {
+                b.append(Lang.ko("없음, 다음 자동 재투표 가능: 지금"));
+            } else {
+                final long step = Vrr.RevoteBackoff.stepFor(boStage);
+                b.append(boStage).append(Lang.ko("단계 (")).append(step / 60000L).append(Lang.ko("분)"));
+                if (boUntil > nowMs && boUntil - nowMs <= step + Vrr.RevoteBackoff.CLOCK_SLOP_MS) {
+                    final long sec = Math.max(1L, (Math.min(boUntil - nowMs, step) + 999L) / 1000L);
+                    b.append(Lang.ko(", 다음 자동 재투표 가능: ")).append(time(boUntil)).append(Lang.ko(" (남은 ")).append(sec).append(Lang.ko("초)"));
+                } else {
+                    b.append(Lang.ko(", 다음 자동 재투표 가능: 지금"));
+                }
+            }
+            b.append("\n");
         } else {
             b.append(Lang.ko("- 보간: 연결 안 됨\n"));
+            // v0.1.0: the back-off state lives in the broker; without it say so honestly instead of staying silent.
+            b.append(Lang.ko("- 자동 재투표 백오프: 확인 불가(보간 프로그램 연결 안 됨)\n"));
         }
         b.append(Lang.ko("- 연결: ")).append(Link.alive() ? Lang.ko("보간 프로그램 연결됨") : Lang.ko("연결 안 됨"))
                 .append(Lang.ko(", 등록: ")).append(Starter.enrolled() ? Lang.ko("함") : Lang.ko("안 함")).append("\n");
@@ -1322,13 +1356,7 @@ final class ColorOs {
     }
 
     static String time(long ms) {
-        // v0.0.9 audit: Instant.ofEpochMilli throws DateTimeException for absurd values (overflow); never crash a refresh.
-        if (ms <= 0 || ms > 253_402_300_799_000L) return Lang.s("s_unknown");  // beyond year 9999
-        try {
-            return DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms));
-        } catch (RuntimeException e) {
-            return Lang.s("s_unknown");
-        }
+        return Vrr.time(ms);  // v0.1.0: shared with the one-tap report; range-checked, never throws
     }
 
     // ------------------------------------------------------------------ settings backup

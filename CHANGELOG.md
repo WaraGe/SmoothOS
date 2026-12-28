@@ -1,5 +1,48 @@
 # 변경 내역
 
+## 0.1.0 (2026-12-28)
+
+`v0.0.9` 바로 위에 업데이트할 수 있는 마이너 버전 도약입니다(versionCode 10). **자동 재투표 진동 방지 지수 백오프(`RevoteBackoff`)**, **원탭 `120Hz 상태 보고서 복사` 통합**, **자체 발굴 1건(되돌린 직후 주사율 진단 기록 — qoqoqi 0.23.5)**, **보안·파서·UI/UX 마이너 마감 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **자동 재투표 진동 방지 백오프 (`RevoteBackoff`, v0.1.0):**
+  - 기존 "10분에 8회" 한도·쿨다운·배터리 15% 하한 위에, **`Vrr.RevoteBackoff`**를 추가했습니다. **30초 안에 자동 재투표가 2번 몰리면** 다음 자동 재투표를 **1분 → 2분 → 4분 → 8분**(최대 8분, `STEP_MS`)으로 늦춥니다. 잦은 60↔120Hz 오르내림이 60Hz 고정보다 체감이 나쁘다는 원리(qoqoqi 0.23.5)를 반영했습니다.
+  - **해제 조건:** 120Hz가 **60초 이상 안정 유지**되거나(패널 최대의 75% 이상, `STABLE_MS`), 사용자가 **[120Hz 투표]**를 성공적으로 보내거나 **[재투표 백오프 초기화]** 버튼을 누르면 단계·대기·군집 기록이 모두 0으로 돌아갑니다. 한 번의 딥(75% 미만)은 안정 타이머만 다시 시작합니다.
+  - **재발(relapse) 단계 상승:** 백오프 대기 중 자동 재투표 기회가 막히면(`noteBlocked`) 다음 실제 재투표에서 단계가 1 오릅니다(최대 4단계=8분). 군집 없이 한 번 늦게 투표하면 단계는 유지되고, 다시 30초 안에 2번 몰리면 한 단계 오릅니다. 대기 중에는 `shouldRevote`가 참이어도 보내지 않습니다.
+  - **시계 역행 안전:** NTP·수동 변경으로 시계가 **1분 넘게 뒤로** 가면 단계·대기·최근 기록을 지우고 새 타임라인으로 봅니다. 1분 이내 지터는 허용하되, `until`이 단계 최대 대기보다 더 앞서면 해제합니다. `now<=0`·범위 초과 시각도 예외 없이 0단계로 처리합니다. 남은 초는 단계 최대치로 잘라 표시합니다. `RevoteBackoff` 메서드는 `synchronized`라 브로커 메인 스레드와 `status()` 바인더 스레드가 안전하게 공유합니다.
+  - **표시(6개 언어):** 120Hz 페이지 맨 위 **상태 줄(`재투표 백오프: …`)**, 주사율 방어 접기의 자동 재투표 아래 **설명·현재 상태 줄·`[재투표 백오프 초기화]` 버튼**, 그리고 **진단 요약**에 정직한 단계(예: `2단계 (2분)`)와 **다음 자동 재투표 가능 시각(남은 초)**을 표시합니다. 브로커가 연결되지 않았으면 `모름`/`확인 불가`로 정직하게 표시합니다.
+  - **연결:** `Broker`가 `backoff`를 유지하고 `status` 번들에 `backoffStage`·`backoffUntil`·`backoffEscalations`·`lastRevoteHz`를 싣습니다. `Link.resetBackoff()`가 `backoffReset` 일회성 플래그를 실어 보내고, `ColorOs.vote(…, true)`가 성공하면 자동으로 초기화합니다.
+- **원탭 `120Hz 상태 보고서 복사` 통합 (v0.1.0):**
+  - Doctor 카드의 복사 버튼을 **`[120Hz 상태 보고서 복사 (민감정보 마스킹)]`**로 바꿨습니다. **`Vrr.stateReport(StatusIn)`**이 ① **120Hz Doctor 7행(확인/주의/미확인·먼저 할 일·행별 근거)** ② **마지막 점검 시각(24시간 경과·시계 역행 시 다시 확인 권장 포함)** ③ **최근 상태 변화(최대 5건, 최신순, `Vrr.recentChanges`)** ④ **투표 / 활성 모드 / timestats FPS / 재투표 백오프 상태** ⑤ **기기 환경(제조사·모델·Android·SDK·oplusrom·ota, 시리얼 등 민감정보 없음)**을 깔끔한 평문으로 합칩니다.
+  - 복사는 항상 **`Vrr.mask(...)`를 거칩니다.** Doctor 문구·변화 문구·FPS 판정(`Vrr.verdictText`)·시각(`Vrr.time`)을 `Vrr`로 옮겨 카드·보고서·테스트가 같은 문구를 씁니다. `stateReport(null)`과 빈 입력도 예외 없이 모든 구역을 갖춘 보고서를 냅니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 되돌린 직후 주사율을 진단 기록에 (v0.1.0):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.23.5·0.24**는 “**되돌린 횟수와 그 직후의 주사율을 진단 기록에 남깁니다**”라고 기록합니다. 0.24에서 실험 기능이던 ColorOS 120Hz 요청은 시험할 기기가 없어 제외됐고, **0.25(2026-12-27)**가 최신입니다.
+  - 반영: `Broker.maybeRevote()`가 자동 재투표를 보낸 뒤 다음 틱에서 읽은 주사율을 **`lastRevoteHz`**로 기록하고(`captureAfterRevote`), 브로커 상태 번들·120Hz 페이지 재투표 통계 줄(`직후 N Hz`)·통합 보고서·진단 요약(`직후 주사율 X.X Hz`)에 표시합니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - `Vrr.mask` 누락 보강: **큰따옴표로 감싼 JSON 키**(`"password": "..."`, `'token': '...'`), **IPv6 zone ID**(`fe80::1%wlan0` — 주소와 함께 마스킹), **Amex 4-6-5 카드 번호**, **하이픈 없는 한국 유선전화**(`0212345678`), **Stripe webhook `whsec_`·PyPI `pypi-`·DigitalOcean `dop_v1_` 토큰**, **URL 쿼리 토큰**(`?access_token=…`·`&sig=…`)을 추가했습니다. 기존 시각·날짜·비율·패키지명·버전 보존 회귀 테스트를 유지합니다.
+  - 새 공유 순수 함수: `RevoteBackoff`(1→2→4→8분·안정 60초·시계 역행·`stepFor`/`remainingSec`/`noteBlocked`/`observe`/`onRevote`/`reset`), `backoffText`, `recentChanges`, `changeText`, `docFirstText`/`docStateText`/`docDetailText`/`docKeysSummary`/`docUnset`, `time`, `verdictText`, `StatusIn`, `stateReport`. `VERSION_CODE=10`.
+- **ColorOs.java / Broker.java / Link.java**
+  - `ColorOs`: `romEnv`(기기 환경, 민감정보 없음) 캐시·`deviceEnv()`, 진단에 **자동 재투표 백오프 단계/다음 가능 시각**과 **직후 주사율** 줄 추가, 수동 120Hz 투표 성공 시 `Link.resetBackoff()`, `time()`/`verdictText()`를 `Vrr`로 위임.
+  - `Broker`: `Vrr.RevoteBackoff backoff`(동기화), `status` 번들에 백오프·직후 주사율 필드 추가, `set(Bundle)`의 `backoffReset` 처리, `maybeRevote()`에서 `observe → shouldRevote → waiting/noteBlocked → onRevote` 순서, `update()`에서 재투표 다음 틱 주사율 캡처.
+  - `Link`: `backoffReset` 원자적 일회성 플래그와 `resetBackoff()`.
+- **Update.java / MainActivity.java / Glossary.java / Shortcuts.java / SmoothOsTileService.java**
+  - `Update.VERSION = "0.1.0"`, `AndroidManifest.xml` versionCode **10** / versionName **0.1.0**, `tools/test.sh` 기대 versionCode 10.
+  - `MainActivity`: 상태 줄 `smoothBackoffStatus`, 자동 재투표 접기의 설명·`smoothBackoffNote`·`smoothBackoffReset`(브로커 연결 시에만 활성), Doctor 복사 버튼 → 통합 보고서(`Vrr.mask`), Doctor 문구 헬퍼를 `Vrr` 위임, 변화 배지 문구를 `Vrr.changeText`로 통일, 재투표 통계에 `직후 N Hz` 표시. 모두 `Ui.text`/`Ui.note`/`Ui.button`/`Ui.actions`로 360dp·태블릿 가로 줄바꿈 구조이며 순수 `#FFFFFF`/`#000000`만 씁니다.
+  - `Glossary`(용어 8개·Doctor 행 매핑)·`Shortcuts`(100자/10코드포인트 절단·60초 백오프)·`SmoothOsTileService`(초기화·작업 중 상태·API 34+ PendingIntent) 재점검에서 추가 결함 없음. **새 권한 없음(권한 9개 그대로), 글꼴 배율 상한(1.25×/1.2×) 유지, 접이식 설정 유지, `.github/workflows` 추가 없음.**
+  - **테스트 코드 시크릿 스캐너 대응:** `VrrTest`의 가짜 토큰 리터럴(`ghp_…`, `github_pat_…`, `glpat-…`, `AIza…`, `xoxb/xoxc/xoxd/xoxe/xapp-…`, `npm_…`, `ya29.…`, `SG.…`, `hf_…`, `AKIA…/ASIA…`)을 전부 **런타임 조합(`cat(...)`)으로 바꿔** 저장소에 완전한 가짜 토큰 문자열이 남지 않게 했습니다.
+- **테스트:** `VrrTest.v010()` 추가 — 백오프 기본 상승·1/2/4/8분 경계·8분 상한·30초 경계(30.000 vs 30.001초)·재발 없는 늦은 투표·안정 60초 경계(90Hz=75%)·화면 꺼짐/NaN/60Hz 패널·수동 리셋·시계 61초 역행/30초 NTP 지터/전진 점프/0·음수·Long.MAX_VALUE·6개 언어 문구·`recentChanges` 최신순/최대 5건/전체 6건·`changeText` 전 유형 6개 언어·Doctor 문구 6개 언어·`stateReport` 전 구역/마스킹/빈 입력/null/6개 언어·마스킹 신규 8종과 보존 문자열. ReDoS 적대 입력 65종(최대 165ms, "mask json key long"). **`VrrTest` 6,698검사.**
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 백오프 실제 효과(1→2→4→8분이 체감을 개선하는지), 120Hz 페이지 상태 줄·접기 안내·초기화 버튼·통합 보고서의 360dp·태블릿 가로 줄바꿈과 TalkBack, `lastRevoteHz` 표시는 기기 확인이 필요합니다.
+- 백오프는 보간 프로그램(Broker)이 도는 동안에만 유지됩니다. 앱을 다시 열거나 보간을 끄면 상태가 초기화되고, 브로커가 연결되지 않았으면 진단·페이지에 `모름`/`확인 불가`로 표시됩니다.
+- “되돌린 횟수와 직후 주사율을 진단에 남긴다”는 점과 0.24의 ColorOS 120Hz 요청 제외는 상류 qoqoqi의 기록이며, SmoothOS의 자동 재투표 자체 효과는 OPD2515에서 확인하지 않았습니다.
+- 통합 보고서의 `직후 N Hz`는 재투표 **다음 틱(약 1초 뒤)**에 읽은 `Display.getRefreshRate()` 값이며, 그 사이 화면이 더 바뀌었을 수 있습니다.
+
 ## 0.0.9 (2026-12-28)
 
 `v0.0.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 9). **상태 변화 감지·최근 점검 변화 이력(최대 16건·8KB 안전 복구)**, **비루팅(순정) 실전 체크 3가지**, **자체 발굴 1건(자동 재투표 오르내림 주의 — qoqoqi 0.23.5)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**

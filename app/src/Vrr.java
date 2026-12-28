@@ -74,7 +74,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 9;
+    static final int VERSION_CODE = 10;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1673,6 +1673,254 @@ final class Vrr {
         normalizeHistory(h);
     }
 
+
+    // ------------------------------------------------------------------ v0.1.0: backoff wording, unified status report, shared Doctor text
+
+    /** Formatted wall-clock time (MM-dd HH:mm:ss) or the unknown word for absurd values; never throws. */
+    static String time(long ms) {
+        if (ms <= 0 || ms > RevoteBackoff.MAX_TIME_MS) return Lang.s("s_unknown");
+        try {
+            return java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
+                    .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(ms));
+        } catch (RuntimeException e) {
+            return Lang.s("s_unknown");
+        }
+    }
+
+    /** The six-language sentence of a displayed-FPS verdict (shared by the FPS fold, Doctor row 7 and the report). */
+    static String verdictText(int verdict, float activeHz, float maxHz) {
+        switch (verdict) {
+            case FPS_MATCH: return Lang.s("s_fps_match");
+            case FPS_LOWER: return Lang.f("s_fps_lower", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
+            case FPS_DIFF: return Lang.f("s_fps_diff", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
+            case FPS_TOP: return Lang.s("s_fps_top");
+            case FPS_LOW: return Lang.f("s_fps_low", String.format(java.util.Locale.ROOT, "%.0f Hz", maxHz));
+            default: return Lang.s("s_fps_unknown_v");
+        }
+    }
+
+    /** The honest back-off line: stage (1→2→4→8 min) and the next allowed automatic re-vote time. */
+    static String backoffText(boolean known, int stage, long until, long now) {
+        if (!known) return Lang.s("s_unknown");
+        final int st = Math.max(0, Math.min(RevoteBackoff.MAX_STAGE, stage));
+        final String stageTxt = st <= 0 ? Lang.s("s_backoff_none")
+                : Lang.f("s_backoff_stage", st, RevoteBackoff.stepFor(st) / 60_000L);
+        final long step = RevoteBackoff.stepFor(st);
+        final long left = until - now;
+        // a hold longer than this stage can set is a broken clock, not a real wait: say "now" honestly
+        final boolean holding = st > 0 && now > 0 && until > 0 && left > 0 && left <= step + RevoteBackoff.CLOCK_SLOP_MS;
+        final String next;
+        if (holding) {
+            final long sec = Math.max(1L, (Math.min(left, step) + 999L) / 1000L);
+            next = Lang.f("s_backoff_in", time(until), sec);
+        } else {
+            next = Lang.s("s_backoff_now");
+        }
+        return Lang.f("s_backoff_summary", stageTxt, next);
+    }
+
+    private static String histValueText(int code, String v) {
+        if (v == null || v.isEmpty() || "?".equals(v)) return Lang.s("s_unknown");
+        if (code == Change.MOUNT) return "on".equals(v) ? Lang.s("s_hist_mount_on") : "off".equals(v) ? Lang.s("s_hist_mount_off") : v;
+        if ("null".equals(v)) return Lang.s("s_doc_r5_unset");
+        return v;
+    }
+
+    /** One localized line for a history change (shared by the change badge and the report). */
+    static String changeText(Change c) {
+        if (c == null) return "";
+        final String from = histValueText(c.code, c.from), to = histValueText(c.code, c.to);
+        switch (c.code) {
+            case Change.REBOOT: return Lang.s("s_hist_ch_reboot");
+            case Change.TOUCH: return Lang.f("s_hist_ch_touch", from, to);
+            case Change.MOUNT: return Lang.f("s_hist_ch_mount", from, to);
+            case Change.FLOOR: return Lang.f("s_hist_ch_floor", from, to);
+            case Change.PEAK: return Lang.f("s_hist_ch_peak", from, to);
+            case Change.MIN: return Lang.f("s_hist_ch_min", from, to);
+            case Change.ACTIVE: return Lang.f("s_hist_ch_active", from, to);
+            default: return "";
+        }
+    }
+
+    /** How many recent state changes the one-tap 120Hz report lists. */
+    static final int REPORT_CHANGES_MAX = 5;
+
+    /** The newest `max` changes across the saved snapshots, newest first (at most one pair's worth per check). */
+    static List<Change> recentChanges(List<Snapshot> entries, int max) {
+        final List<Change> out = new ArrayList<>();
+        if (entries == null || max <= 0) return out;
+        for (int i = entries.size() - 1; i >= 1 && out.size() < max; --i) {
+            for (Change c : historyChanges(entries.get(i - 1), entries.get(i))) {
+                if (out.size() >= max) break;
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    /** The first thing to do, in the six languages (Doctor card and report). */
+    static String docFirstText(Doctor d) {
+        if (d == null) return Lang.s("s_doc_f_unknown");
+        final String f = d.first;
+        if (FIRST_CONNECT.equals(f)) return Lang.s("s_doc_f_connect");
+        if (FIRST_TOUCHIDLE.equals(f)) return Lang.s("s_doc_f_touchidle");
+        if (FIRST_KEYS.equals(f)) return Lang.s("s_doc_f_keys");
+        if (FIRST_MOUNT.equals(f)) return Lang.s("s_doc_f_mount");
+        if (FIRST_VOTE.equals(f)) return Lang.s("s_doc_f_vote");
+        if (FIRST_SETTINGS.equals(f)) return Lang.s("s_doc_f_settings");
+        if (FIRST_ACTIVE.equals(f)) return Lang.s("s_doc_f_active");
+        if (FIRST_FPS.equals(f)) return Lang.s("s_doc_f_fps");
+        if (FIRST_MEASURE.equals(f)) return Lang.s("s_doc_f_measure");
+        if (FIRST_OK.equals(f)) return Lang.s("s_doc_f_ok");
+        return Lang.s("s_doc_f_unknown");
+    }
+
+    static String docStateText(int state) {
+        return Lang.s(state == DOC_OK ? "s_doc_state_ok" : state == DOC_WARN ? "s_doc_state_warn" : "s_doc_state_unknown");
+    }
+
+    static String docUnset(String v) {
+        return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
+    }
+
+    /** "touch_idle=false hw_enable=false ..." from the Doctor's four values. */
+    static String docKeysSummary(Doctor d) {
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < PATCH_KEYS.length; ++i) {
+            if (b.length() > 0) b.append(' ');
+            b.append(PATCH_KEYS[i]).append('=').append(d.patchValues[i]);
+        }
+        return b.toString();
+    }
+
+    /** The evidence text under one Doctor row (shared by the card and the report). */
+    static String docDetailText(Doctor d, int row, String timestatsNote) {
+        if (d == null) return "";
+        switch (row) {
+            case DOC_HELPER:
+                if (d.helperAlive && d.rooted) return Lang.s("s_doc_r1_both");
+                if (d.helperAlive) return Lang.s("s_doc_r1_helper");
+                if (d.rooted) return Lang.s("s_doc_r1_root");
+                if (d.state[DOC_HELPER] == DOC_UNKNOWN) return Lang.s("s_doc_r1_unknown");
+                return Lang.s("s_doc_r1_none");
+            case DOC_TOUCH: {
+                if (d.beanEnable == null) return Lang.s("s_doc_r2_unknown");
+                String s = d.beanEnable
+                        ? (d.timeout > 0 && d.lowestRate > 0 ? Lang.f("s_doc_r2_on", d.timeout, d.lowestRate) : Lang.s("s_doc_r2_on_nv"))
+                        : Lang.s("s_doc_r2_off");
+                if (Boolean.TRUE.equals(d.adfr)) s += " · " + Lang.s("s_doc_r2_adfr");
+                return s;
+            }
+            case DOC_CONFIG:
+                if (d.state[DOC_CONFIG] == DOC_UNKNOWN) return Lang.s("s_doc_r3_unknown");
+                if (!d.keysMissing.isEmpty()) return Lang.f("s_doc_r3_missing", String.join(", ", d.keysMissing));
+                if (!d.keysNonBool.isEmpty()) return Lang.f("s_doc_r3_nonbool", String.join(", ", d.keysNonBool));
+                if (!d.mounted) return Lang.f("s_doc_r3_unmounted", docKeysSummary(d));
+                if (!d.keysAllFalse) return Lang.f("s_doc_r3_true", docKeysSummary(d));
+                return Lang.s("s_doc_r3_ok");
+            case DOC_ACTIVE: {
+                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown");
+                final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
+                final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
+                if (d.state[DOC_ACTIVE] == DOC_WARN) return Lang.f("s_doc_r4_low", act, max);
+                if (d.state[DOC_ACTIVE] == DOC_UNKNOWN) return Lang.f("s_doc_r4_nomax", act);
+                return Lang.f("s_doc_r4_ok", act, max);
+            }
+            case DOC_SETTINGS: {
+                if (d.state[DOC_SETTINGS] == DOC_UNKNOWN) return Lang.s("s_doc_r5_unknown");
+                final String vals = Lang.f("s_doc_r5_values", docUnset(d.pad), docUnset(d.peak), docUnset(d.min));
+                if (d.settingsNotes.isEmpty()) return vals;
+                final StringBuilder b = new StringBuilder(vals).append(" — ");
+                int n = 0;
+                for (String note : d.settingsNotes) {
+                    if (n++ > 0) b.append(" · ");
+                    b.append(Lang.s("s_doc_r5_" + note));
+                }
+                return b.toString();
+            }
+            case DOC_VOTE:
+                if (d.state[DOC_VOTE] == DOC_WARN) return Lang.f("s_doc_r6_conflict", d.presets);
+                if (d.voteOn) return Lang.s("s_doc_r6_ok_nopreset");
+                return Lang.f("s_doc_r6_ok_off", d.presets);
+            default: {
+                if (!d.timestatsParsed) {
+                    final String note = timestatsNote == null || timestatsNote.isEmpty() ? Lang.s("s_fps_off") : timestatsNote;
+                    return Lang.f("s_doc_r7_unknown", note);
+                }
+                final String shown = String.format(java.util.Locale.ROOT, "%.2f fps", d.fps);
+                return shown + " · " + verdictText(d.fpsVerdict, d.activeParsed ? d.activeHz : -1f, d.maxHz);
+            }
+        }
+    }
+
+    /** Everything the one-tap 120Hz status report prints, gathered by the app from its cached reads. */
+    static final class StatusIn {
+        String version = "";
+        Doctor doctor;
+        long lastCheckAt;
+        List<Snapshot> history;
+        long now;
+        boolean voteOn;
+        String activeText = "";
+        float activeHz = -1f, maxHz = -1f;
+        boolean timestatsParsed;
+        float fps = -1f;
+        String fpsNote = "";
+        boolean backoffKnown;
+        int backoffStage;
+        long backoffUntil;
+        String revotesNote = "";  // optional auto re-vote count / rate right after
+        String device = "";
+    }
+
+    /**
+     * One plain-text 120Hz status report: Doctor 7 rows, last check time, up to 5 recent state changes,
+     * the vote / active mode / timestats FPS / re-vote back-off status, and the device environment (no
+     * sensitive identifiers). The caller must pass the result through {@link #mask(String)} before copying.
+     */
+    static String stateReport(StatusIn in) {
+        final StringBuilder b = new StringBuilder();
+        if (in == null) in = new StatusIn();
+        b.append(Lang.f("s_report_title", in.version)).append('\n');
+        if (in.device != null && !in.device.isEmpty())
+            b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
+        final long last = in.lastCheckAt;
+        b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
+                .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
+        final Doctor d = in.doctor;
+        if (d != null) {
+            int ok = 0, warn = 0, unk = 0;
+            for (int i = 0; i < DOC_ROWS; ++i) {
+                if (d.state[i] == DOC_OK) ++ok;
+                else if (d.state[i] == DOC_WARN) ++warn;
+                else ++unk;
+            }
+            b.append('\n').append(Lang.s("s_doc_title")).append(" — ").append(Lang.f("s_doc_counts", ok, warn, unk)).append('\n');
+            b.append(Lang.f("s_doc_first", docFirstText(d))).append('\n');
+            for (int i = 0; i < DOC_ROWS; ++i)
+                b.append('[').append(docStateText(d.state[i])).append("] ").append(Lang.s("s_doc_r" + (i + 1)))
+                        .append(" — ").append(docDetailText(d, i, in.fpsNote)).append('\n');
+        }
+        b.append('\n').append(Lang.f("s_report_changes", REPORT_CHANGES_MAX)).append('\n');
+        final List<Change> changes = recentChanges(in.history, REPORT_CHANGES_MAX);
+        if (changes.isEmpty()) b.append(Lang.s("s_report_changes_none")).append('\n');
+        else for (Change c : changes) b.append("- ").append(changeText(c)).append('\n');
+        b.append('\n').append(Lang.s("s_report_status")).append('\n');
+        b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
+        b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
+        final String fps;
+        if (in.timestatsParsed && !Float.isNaN(in.fps) && in.fps > 0f && in.fps <= 1000f) {
+            fps = String.format(java.util.Locale.ROOT, "%.2f fps", in.fps) + " · "
+                    + verdictText(fpsVerdict(in.fps, in.activeHz, in.maxHz), in.activeHz, in.maxHz);
+        } else {
+            fps = Lang.s("s_unknown") + (in.fpsNote == null || in.fpsNote.trim().isEmpty() ? "" : " (" + clip(clean(in.fpsNote), 120) + ")");
+        }
+        b.append(Lang.f("s_report_fps", fps)).append('\n');
+        b.append(Lang.f("s_report_backoff", backoffText(in.backoffKnown, in.backoffStage, in.backoffUntil, in.now))).append('\n');
+        if (in.revotesNote != null && !in.revotesNote.isEmpty()) b.append(clip(clean(in.revotesNote), 200)).append('\n');
+        return b.toString();
+    }
+
     // ------------------------------------------------------------------ below-top rate hint (v0.0.8 self discovery)
 
     /** A settings Hz string as a whole number 0..165, or -1 when unreadable (e.g. "null", "?", decimals). */
@@ -1701,6 +1949,8 @@ final class Vrr {
      * Whether to send the 120 Hz vote again now. A drop below 75% of the panel's maximum (120 on OPD2515),
      * with the screen on and interpolation running, invites a vote after the cooldown. Battery below 15%
      * (while not charging) and more than VOTES_PER_WINDOW votes in VOTE_WINDOW_MS hold it back.
+     * v0.1.0: the broker first checks {@link RevoteBackoff#waiting(long)} so clustered re-votes back off
+     * 1 → 2 → 4 → 8 minutes instead of flapping.
      */
     static boolean shouldRevote(boolean autoRevote, boolean running, boolean screenOn,
                                 float currentHz, float maxHz, int batteryPct, boolean charging,
@@ -1716,6 +1966,174 @@ final class Vrr {
         if (lastVoteAt > 0 && nowMs >= lastVoteAt && nowMs - lastVoteAt < coolMs) return false;
         if (windowStart <= 0 || nowMs < windowStart || nowMs - windowStart > VOTE_WINDOW_MS) return true; // a fresh window
         return votesInWindow < VOTES_PER_WINDOW;
+    }
+
+    // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)
+
+    /**
+     * Stops the 60↔120 Hz flapping that feels worse than staying at 60 Hz: when automatic re-votes pile up
+     * inside a short window (30 s), the next automatic retry waits 1 → 2 → 4 → 8 minutes (capped at 8).
+     * Continued 120 Hz (≥75% of the panel maximum for 60 s) or a manual vote / reset clears the stage.
+     * Pure wall-clock arithmetic; a clock that moves backwards (NTP, manual change) can never hold a retry
+     * off for good. All methods are synchronized: the broker's main thread updates it while status() reads it.
+     */
+    static final class RevoteBackoff {
+        static final long WINDOW_MS = 30_000L;
+        /** Auto re-votes inside WINDOW_MS that count as a cluster and start the backoff. */
+        static final int REVOTES_TO_BACKOFF = 2;
+        static final long[] STEP_MS = {60_000L, 120_000L, 240_000L, 480_000L};
+        static final int MAX_STAGE = STEP_MS.length;
+        /** How long 120 Hz must hold in a row before the stage resets. */
+        static final long STABLE_MS = 60_000L;
+        static final long CLOCK_SLOP_MS = 60_000L;
+        static final long MAX_TIME_MS = 253_402_300_799_000L;
+        private static final int KEEP = 16;
+
+        private int stage;
+        private long until, setAt, stableSince, lastSeenAt;
+        private final long[] recent = new long[KEEP];
+        private int recentCount;
+        private boolean waited;  // an eligible retry was held by the backoff since the last vote
+        private int escalations, resets;
+
+        /** The wait a stage adds in ms: 0 for stage 0, then 1, 2, 4 and 8 minutes. */
+        static long stepFor(int stage) {
+            return stage <= 0 ? 0L : STEP_MS[Math.min(stage, MAX_STAGE) - 1];
+        }
+
+        private void clearStage() {
+            stage = 0; until = 0; setAt = 0; stableSince = 0; recentCount = 0; waited = false;
+        }
+
+        /** Releases anything a backwards or absurd wall clock could keep. Safe to call on every read. */
+        private void sanitize(long now) {
+            if (now <= 0 || now > MAX_TIME_MS) {
+                clearStage();
+                lastSeenAt = Math.max(0L, now);
+                return;
+            }
+            if (lastSeenAt > 0 && now < lastSeenAt - CLOCK_SLOP_MS) {
+                // the clock went back by more than a minute (NTP / user changed it): new timeline, no old hold
+                clearStage();
+                lastSeenAt = now;
+                return;
+            }
+            if (until > 0) {
+                final long max = stepFor(stage) + CLOCK_SLOP_MS;
+                if (now < setAt - CLOCK_SLOP_MS || until - now > max) {  // a hold further ahead than this stage can ever set
+                    until = 0;
+                    setAt = 0;
+                }
+            }
+            if (stableSince > 0 && now < stableSince) stableSince = now;
+            if (now > lastSeenAt) lastSeenAt = now;
+        }
+
+        /** True while the next automatic re-vote must wait. */
+        synchronized boolean waiting(long now) {
+            sanitize(now);
+            return until > 0 && now < until;
+        }
+
+        /** Seconds left of the hold (0 when not waiting), clamped to the stage's step for an honest display. */
+        synchronized long remainingSec(long now) {
+            sanitize(now);
+            if (until <= 0 || now >= until) return 0L;
+            final long step = stepFor(stage);
+            final long left = Math.min(until - now, step);
+            return Math.max(1L, (left + 999L) / 1000L);
+        }
+
+        synchronized int stage(long now) {
+            sanitize(now);
+            return stage;
+        }
+
+        synchronized long until(long now) {
+            sanitize(now);
+            return until;
+        }
+
+        synchronized int escalations() {
+            return escalations;
+        }
+
+        /** One consistent read of the back-off state for the broker's status bundle (v0.1.0). */
+        synchronized State snapshot(long now) {
+            sanitize(now);
+            final State st = new State();
+            st.stage = stage;
+            st.until = until;
+            st.escalations = escalations;
+            return st;
+        }
+
+        static final class State {
+            int stage;
+            long until;
+            int escalations;
+        }
+
+        synchronized int resets() {
+            return resets;
+        }
+
+        /** Notes that an eligible retry was held back, so the next real vote counts as a relapse. */
+        synchronized void noteBlocked(long now) {
+            sanitize(now);
+            if (until > 0 && now < until) waited = true;
+        }
+
+        /**
+         * Watches the live rate: ≥75% of the panel maximum while running with the screen on counts as stable;
+         * after STABLE_MS in a row the stage and hold clear. Any dip restarts the stability timer.
+         */
+        synchronized void observe(boolean running, boolean screenOn, float curHz, float maxHz, long now) {
+            sanitize(now);
+            final boolean stable = running && screenOn && !Float.isNaN(curHz) && !Float.isNaN(maxHz)
+                    && maxHz >= 90f && maxHz <= 1000f && curHz > 0f && curHz >= maxHz * 0.75f;
+            if (!stable) {
+                stableSince = 0;
+                return;
+            }
+            if (stableSince == 0) stableSince = now;
+            if (now - stableSince >= STABLE_MS && (stage > 0 || until > 0 || recentCount > 0)) {
+                clearStage();
+                ++resets;
+                stableSince = now;
+            }
+        }
+
+        /**
+         * Records an automatic re-vote really sent at now. Two re-votes inside WINDOW_MS start the backoff
+         * (stage 1 → 1 minute); a vote after a served backoff wait (relapse) raises the stage by one up to 4.
+         * Every escalation holds the next automatic retry for the stage's step (1, 2, 4, 8 minutes).
+         */
+        synchronized void onRevote(long now) {
+            sanitize(now);
+            int n = 0;
+            for (int i = 0; i < recentCount; ++i)
+                if (recent[i] <= now && now - recent[i] <= WINDOW_MS) recent[n++] = recent[i];
+            recentCount = n;
+            if (recentCount >= KEEP) {
+                System.arraycopy(recent, recentCount - (KEEP - 1), recent, 0, KEEP - 1);  // keep the newest KEEP-1
+                recentCount = KEEP - 1;
+            }
+            recent[recentCount++] = now;
+            final boolean cluster = recentCount >= REVOTES_TO_BACKOFF;
+            if (!cluster && !waited) return;
+            if (stage < MAX_STAGE) ++stage;
+            until = now + stepFor(stage);
+            setAt = now;
+            waited = false;
+            ++escalations;
+        }
+
+        /** A manual 120 Hz vote or [Reset] clears the stage, the hold and the cluster. */
+        synchronized void reset() {
+            clearStage();
+            ++resets;
+        }
     }
 
     // ------------------------------------------------------------------ 120Hz Doctor (v0.0.6)
@@ -1926,14 +2344,18 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
         // v0.0.8 audit: IPv6 addresses (full and :: compressed) and Korean mobile numbers were left in the clear.
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\\b", "[ip]");
-        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}\\b", "[ip]");
+        // v0.1.0 audit: IPv6 zone ids (fe80::1%wlan0) are part of the address and masked with it.
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}(?:%[0-9A-Za-z_.-]{1,32})?\\b", "[ip]");
         t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
         t = t.replaceAll("(?<!\\d)01[016789]-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
         // v0.0.9 audit: landline numbers, mobile numbers without dashes, grouped card-like numbers and Korean RRNs.
         t = t.replaceAll("(?<!\\d)0[2-9]\\d?-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
         t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
+        // v0.1.0 audit: dashless Korean landlines (02-1234-5678 written as 0212345678) and Amex 4-6-5 cards.
+        t = t.replaceAll("(?<!\\d)0[2-9]\\d?\\d{7,8}(?!\\d)", "[phone]");
         t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?!\\d)", "[number]");
+        t = t.replaceAll("(?<!\\d)\\d{4}[ -]\\d{6}[ -]\\d{5}(?!\\d)", "[number]");
         t = t.replaceAll("(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d)", "[id]");
         // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
         t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,256}@", "$1[masked]@");
@@ -1958,13 +2380,20 @@ final class Vrr {
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
+        // v0.1.0 audit: Stripe webhook secrets, PyPI upload tokens and DigitalOcean tokens.
+        t = t.replaceAll("\\bwhsec_[A-Za-z0-9]{16,}\\b", "[token]");
+        t = t.replaceAll("\\bpypi-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        t = t.replaceAll("\\bdop_v1_[0-9a-f]{64}\\b", "[token]");
         t = t.replaceAll("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "[token]");
         // Whole header lines first, so a credential after a space is not left behind.
         t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
+        // v0.1.0 audit: tokens in URL query strings (?token=..., &access_token=..., &sig=...).
+        t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
         t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
         // key=value / key: value, including lowerCamelCase, snake_case, UPPER_CASE and prefixed names
         // (apiKey, X-API-Key, MY_SECRET_KEY, accessToken, clientSecret, Proxy-Authorization, ...).
-        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2[masked]");
+        // v0.1.0 audit: an optional closing quote after the key covers JSON style "password": "..." too.
+        t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
         t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");

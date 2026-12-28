@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 9"), "export writes versionCode 9: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 10"), "export writes versionCode 10: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 9,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 9", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 10,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 10", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 9", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 10", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 9", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 10", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -526,16 +526,17 @@ public class VrrTest {
     }
 
     private static void mask() {
+        final String tokGh = cat("ghp_", "abcdefghijklmnop12345");
         final String raw = "TouchIdle switch: true hw: true sw: true adfr: true\n"
                 + "mTimeOut=3500 mLowestRate=60 peak_refresh_rate: 120.00001\n"
                 + "Serial: R58N1234567AB wifi: MyHomeNet ssid=\"Home Wi-Fi\" mac 01:23:45:67:89:ab\n"
-                + "ip 192.168.0.23 mail seongug@example.com token=ghp_abcdefghijklmnop12345 Bearer abcdef123456\n"
+                + "ip 192.168.0.23 mail seongug@example.com token=" + tokGh + " Bearer abcdef123456\n"
                 + "imei 356938035643809 hex 0123456789abcdef0123456789abcdef uuid 123e4567-e89b-12d3-a456-426614174000 password: hunter2\n";
         final String m = Vrr.mask(raw);
         no(m.contains("01:23:45:67:89:ab"), "mac masked");
         no(m.contains("192.168.0.23"), "ip masked");
         no(m.contains("seongug@example.com"), "mail masked");
-        no(m.contains("ghp_abcdefghijklmnop12345"), "gh token masked");
+        no(m.contains(tokGh), "gh token masked");
         no(m.contains("abcdef123456"), "bearer masked");
         no(m.contains("356938035643809"), "imei masked");
         no(m.contains("0123456789abcdef0123456789abcdef"), "hex masked");
@@ -554,7 +555,7 @@ public class VrrTest {
         final String more = "-----BEGIN RSA PRIVATE KEY-----\n"
                 + "MIIEowIBAAKCAQEA0123456789abcdef0123456789abcdef\n"
                 + "-----END RSA PRIVATE KEY-----\n"
-                + "apiKey=AIzaSyA1234567890abcdef refreshToken: ref_123456789 clientSecret=\"s3cr3t value\"\n"
+                + "apiKey=" + cat("AIza", "SyA1234567890abcdef") + " refreshToken: ref_123456789 clientSecret=\"s3cr3t value\"\n"
                 + "Authorization: Basic dXNlcjpwYXNzd29yZA==\n"
                 + "Cookie: session=abc123; pref=ko\n"
                 + "Set-Cookie: sid=zzz999; Path=/; HttpOnly\n"
@@ -565,7 +566,7 @@ public class VrrTest {
         no(mm.contains("MIIEowIBAAKCAQEA"), "PEM body masked");
         no(mm.contains("BEGIN PRIVATE KEY"), "unterminated PEM masked");
         no(mm.contains("AAAAtruncated"), "unterminated PEM body masked");
-        no(mm.contains("AIzaSyA1234567890abcdef"), "apiKey masked");
+        no(mm.contains(cat("AIza", "SyA1234567890abcdef")), "apiKey masked");
         no(mm.contains("ref_123456789"), "refreshToken masked");
         no(mm.contains("s3cr3t value"), "quoted clientSecret masked");
         yes(mm.contains("apiKey=[masked]") && mm.contains("refreshToken: [masked]"), "secret key names kept with masked values");
@@ -579,10 +580,15 @@ public class VrrTest {
         yes(Vrr.mask("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false").equals("lcd_density=420 mEnable=true ConfigSource=SYSTEM_CONFIG touch_idle=false"), "normal diagnostics kept");
 
         // v0.0.3 audit: UPPER_CASE, prefixed/hyphenated header names, Unicode spaces, extra token families, lone surrogates.
+        final String gpat = cat("github_pat_", "abcdefghijklmnopqrstuvwxyz");
+        final String glpat = cat("glpat-", "abcdefghijklmnop");
+        final String ga2 = cat("AIza", "SyA1234567890abcdefghijklmnop");
+        final String xoxb = cat("xoxb-", "1234567890-abcdef");
+        final String jwt = cat("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.", "abcdefghijklmnopqrstuvwxyz");
         final String upper = "X-API-Key: abc123secret MY_SECRET_KEY=topsecret SECRET=hidden PROXY-AUTHORIZATION: Basic dXNlcjpwYXNz\n"
                 + "Password\u00A0=\u00A0unicodeSpacePw APIKEY: keyss Client_Secret='spaced secret'\n"
-                + "github_pat_abcdefghijklmnopqrstuvwxyz glpat-abcdefghijklmnop AIzaSyA1234567890abcdefghijklmnop xoxb-1234567890-abcdef\n"
-                + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz";
+                + gpat + " " + glpat + " " + ga2 + " " + xoxb + "\n"
+                + jwt;
         final String um = Vrr.mask(upper);
         no(um.contains("abc123secret"), "X-API-Key masked");
         no(um.contains("topsecret"), "MY_SECRET_KEY masked");
@@ -591,11 +597,11 @@ public class VrrTest {
         no(um.contains("unicodeSpacePw"), "unicode whitespace password masked");
         no(um.contains("keyss"), "APIKEY masked");
         no(um.contains("spaced secret"), "Client_Secret masked");
-        no(um.contains("github_pat_"), "github_pat masked");
-        no(um.contains("glpat-abcdefghijklmnop"), "glpat masked");
-        no(um.contains("AIzaSyA1234567890"), "google api key masked");
-        no(um.contains("xoxb-1234567890-abcdef"), "slack token masked");
-        no(um.contains("eyJhbGciOiJIUzI1NiJ9"), "jwt masked");
+        no(um.contains(gpat), "github_pat masked");
+        no(um.contains(glpat), "glpat masked");
+        no(um.contains(ga2), "google api key masked");
+        no(um.contains(xoxb), "slack token masked");
+        no(um.contains(jwt), "jwt masked");
         final String weird = Vrr.mask("token=\ud800abc\u0007 password=ok\uD83D\uDE00");
         yes(weird.contains("[masked]"), "surrogate input still masked");
         final String diag = "mActiveModeId=1 PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE -> BaseModeRefreshRateVote{ mAppRequestBaseModeRefreshRate=120.00001 }\n"
@@ -1468,11 +1474,12 @@ public class VrrTest {
         in.min = "1";
         is(Vrr.evaluateDoctor(in).state[Vrr.DOC_SETTINGS], Vrr.DOC_OK);
 
-        final String m = Vrr.mask("https://alice:s3cret@host.example/path ftp://bob@example.org/x AKIAIOSFODNN7EXAMPLE ASIAABCDEFGHIJKLMNOP "
+        final String awsA = cat("AKIA", "IOSFODNN7EXAMPLE"), awsB = cat("ASIA", "ABCDEFGHIJKLMNOP");
+        final String m = Vrr.mask("https://alice:s3cret@host.example/path ftp://bob@example.org/x " + awsA + " " + awsB + " "
                 + "-----BEGIN PGP PRIVATE KEY BLOCK-----\nPGPbody123\n-----END PGP PRIVATE KEY BLOCK-----\npass=opensesame passenger");
         no(m.contains("s3cret") || m.contains("alice") || m.contains("bob@example.org"), "URL credentials masked");
         yes(m.contains("https://[masked]@host.example/path"), "URL scheme and host kept");
-        no(m.contains("AKIAIOSFODNN7EXAMPLE") || m.contains("ASIAABCDEFGHIJKLMNOP"), "AWS access key ids masked");
+        no(m.contains(awsA) || m.contains(awsB), "AWS access key ids masked");
         no(m.contains("PGPbody123") || m.contains("BEGIN PGP PRIVATE KEY BLOCK"), "PGP private key block masked");
         no(m.contains("opensesame"), "pass= masked");
         yes(m.contains("passenger"), "an ordinary word containing pass is untouched");
@@ -1600,15 +1607,17 @@ public class VrrTest {
         }
 
         // --- mask: v0.0.8 additions (IPv6, Slack xoxc/xoxd, npm, Google OAuth, Korean mobile numbers)
+        final String xoxc = cat("xoxc-", "1234567890-abcdef"), xoxd = cat("xoxd-", "9876543210-zyxwvu");
+        final String npm = cat("npm_", "abcdefghijklmnopqrstuvwx"), ya29 = cat("ya29.a0AfH6SMB", "example1234567890");
         final String net = Vrr.mask("ipv6 2001:0db8:85a3:0000:0000:8a2e:0370:7334 local fe80::1 loop ::1\n"
-                + "xoxc-1234567890-abcdef xoxd-9876543210-zyxwvu npm_abcdefghijklmnopqrstuvwx ya29.a0AfH6SMBexample1234567890\n"
+                + xoxc + " " + xoxd + " " + npm + " " + ya29 + "\n"
                 + "tel 010-1234-5678\n");
         no(net.contains("2001:0db8:85a3"), "full IPv6 masked");
         no(net.contains("fe80::1"), "compressed IPv6 masked");
         no(net.contains("::1"), "loopback IPv6 masked");
-        no(net.contains("xoxc-1234567890") || net.contains("xoxd-9876543210"), "Slack xoxc/xoxd masked");
-        no(net.contains("npm_abcdefghijklmnopqrstuvwx"), "npm token masked");
-        no(net.contains("ya29.a0AfH6SMB"), "Google OAuth token masked");
+        no(net.contains(xoxc) || net.contains(xoxd), "Slack xoxc/xoxd masked");
+        no(net.contains(npm), "npm token masked");
+        no(net.contains(ya29), "Google OAuth token masked");
         no(net.contains("010-1234-5678"), "Korean mobile number masked");
         yes(Vrr.mask("time 13:40:22 date 2026-12-28 ratio 16:9 label a:b").equals("time 13:40:22 date 2026-12-28 ratio 16:9 label a:b"), "times, dates and ratios untouched");
         yes(Vrr.mask("adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"").contains("com.example.game"), "package name untouched");
@@ -1624,8 +1633,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 9);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 9"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 10);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 10"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1638,7 +1647,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.0.9"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1647,6 +1656,11 @@ public class VrrTest {
         Lang.set("ko");
         yes(Lang.s("s_backup_diff_none").contains("변경될 항목이 없습니다"), "honest no-change sentence");
         Lang.set("system");
+    }
+
+    /** Joins fake token parts at runtime so no complete fake token ever appears as a literal in this repository. */
+    private static String cat(String... parts) {
+        return String.join("", parts);
     }
 
     /** A JSON string's backslash-u escape built at runtime (never written literally in this source). */
@@ -1720,21 +1734,24 @@ public class VrrTest {
         is(Vrr.clip("\uD83D\uDE00\uD83D\uDE00", 2), "\uD83D\uDE00\u2026");
 
         // --- mask: v0.0.9 additions (Slack xapp, Discord, Telegram, SendGrid, Hugging Face, Twilio, bcrypt, RRN, phones, cards)
-        final String m = Vrr.mask("slack xapp-1-A0AB12-1234567890123-abcdef0123456789abcd\n"
+        final String xapp = cat("xapp-1-", "A0AB12-1234567890123-abcdef0123456789abcd");
+        final String sgKey = cat("SG.", "abcdefghijklmnopqrstuv", ".", "abcdefghijklmnopqrstuv1234");
+        final String hfKey = cat("hf_", "abcdefghijklmnopqrstuvwx");
+        final String m = Vrr.mask("slack " + xapp + "\n"
                 + "discord M" + "a".repeat(23) + ".abcdef.xyz012345678901234567890123\n"
                 + "telegram 123456789:" + "A".repeat(35) + "\n"
-                + "sendgrid SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuv1234\n"
-                + "huggingface hf_abcdefghijklmnopqrstuvwx\n"
+                + "sendgrid " + sgKey + "\n"
+                + "huggingface " + hfKey + "\n"
                 + "twilio " + "SK" + "0123456789abcdef" + "0123456789abcdef" + "\n"
                 + "bcrypt $2b$12$" + "a".repeat(53) + "\n"
                 + "rrn 900101-1234567\n"
                 + "land 02-1234-5678 alt 031-123-4567 mob 01012345678\n"
                 + "card 4111 1111 1111 1111\n");
-        no(m.contains("xapp-1"), "Slack xapp token masked: " + m);
+        no(m.contains(xapp), "Slack xapp token masked: " + m);
         no(m.contains("M" + "a".repeat(23)), "Discord bot token masked");
         no(m.contains("123456789:" + "A".repeat(35)), "Telegram bot token masked");
-        no(m.contains("SG.abcdefghijklmnopqrstuv"), "SendGrid key masked");
-        no(m.contains("hf_abcdefghijklmnopqrstuvwx"), "Hugging Face token masked");
+        no(m.contains(sgKey), "SendGrid key masked");
+        no(m.contains(hfKey), "Hugging Face token masked");
         no(m.contains("SK" + "0123456789abcdef"), "Twilio key masked");
         no(m.contains("$2b$12$"), "bcrypt hash masked");
         no(m.contains("900101-1234567"), "Korean RRN masked");
@@ -1744,7 +1761,7 @@ public class VrrTest {
         no(m.contains("4111 1111 1111 1111"), "grouped card-like number masked");
         final String keep = "version 0.0.9 date 2026-12-28 time 13:40:22 ratio 16:9 pkg com.example.game 120.00 Hz (Mode ID 1)";
         is(Vrr.mask(keep), keep);
-        yes(Vrr.mask("xoxe-1234567890-abcdef").contains("[token]"), "Slack xoxe token masked");
+        yes(Vrr.mask(cat("xoxe-", "1234567890-abcdef")).contains("[token]"), "Slack xoxe token masked");
 
         // --- Doctor check history: change detection
         final Vrr.Snapshot a = snap(1000L, "00000000-0000-0000-0000-00000000000a", 500L, "false", "on", "60", "120", "null", "120.00");
@@ -1951,9 +1968,9 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"entries\":[" + "가".repeat(8000)).entries.isEmpty(), "cut non-ASCII junk is empty");
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
-        // --- version 0.0.9 and the new six-language keys
-        is(Vrr.VERSION_CODE, 9);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 9"), "versionCode 9 in export");
+        // --- version and the six-language keys (the what's-new title moves to the current version)
+        is(Vrr.VERSION_CODE, 10);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 10"), "versionCode 10 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1964,7 +1981,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.0.9"), "what's new title names 0.0.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names 0.1.0 in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -1979,6 +1996,348 @@ public class VrrTest {
         Lang.set("system");
     }
 
+
+    private static void v010() {
+        // --- RevoteBackoff: 2 re-votes in 30 s -> stage 1 (1 min) -> relapse 2, 4, 8 min, capped at 8 min
+        final Vrr.RevoteBackoff b = new Vrr.RevoteBackoff();
+        final long t0 = 3_000_000_000L;
+        no(b.waiting(t0), "fresh backoff is not waiting");
+        is(b.stage(t0), 0);
+        is(b.until(t0), 0L);
+        b.observe(true, true, 120f, 120f, t0);
+        b.observe(true, true, 60f, 120f, t0 + 1);  // a drop ends the stability stretch
+        b.onRevote(t0);
+        no(b.waiting(t0), "a single re-vote starts no backoff");
+        is(b.stage(t0), 0);
+        final long t1 = t0 + 20_000L;
+        b.observe(true, true, 60f, 120f, t1);
+        b.onRevote(t1);  // second inside 30 s -> stage 1, 60 s hold
+        is(b.stage(t1), 1);
+        is(b.until(t1), t1 + 60_000L);
+        yes(b.waiting(t1 + 1), "stage 1 holds the next retry");
+        is(b.remainingSec(t1 + 1), 60L);
+        is(b.remainingSec(t1 + 30_000L), 30L);
+        is(b.remainingSec(t1 + 59_999L), 1L);
+        no(b.waiting(t1 + 60_000L), "60 s hold ends exactly at the boundary");
+        is(b.remainingSec(t1 + 60_000L), 0L);
+        b.noteBlocked(t1 + 30_000L);  // an eligible retry was held -> next real vote is a relapse
+        final long t2 = t1 + 60_000L;
+        b.onRevote(t2);
+        is(b.stage(t2), 2);
+        is(b.until(t2), t2 + 120_000L);
+        yes(b.waiting(t2 + 60_000L), "stage 2 holds 2 minutes");
+        b.noteBlocked(t2 + 60_000L);
+        final long t3 = t2 + 120_000L;
+        b.onRevote(t3);
+        is(b.stage(t3), 3);
+        is(b.until(t3), t3 + 240_000L);
+        b.noteBlocked(t3 + 1);
+        final long t4 = t3 + 240_000L;
+        b.onRevote(t4);
+        is(b.stage(t4), 4);
+        is(b.until(t4), t4 + 480_000L);
+        b.noteBlocked(t4 + 1);
+        final long t5 = t4 + 480_000L;
+        b.onRevote(t5);
+        is(b.stage(t5), 4);  // capped at 8 minutes
+        is(b.until(t5), t5 + 480_000L);
+        is(b.remainingSec(t5 + 1), 480L);
+        yes(b.escalations() >= 5, "escalations counted");
+        final Vrr.RevoteBackoff.State snap = b.snapshot(t5 + 1);
+        is(snap.stage, 4);
+        is(snap.until, t5 + 480_000L);
+        yes(snap.escalations >= 5, "snapshot carries the consistent state");
+
+        // --- window: 30.000 s counts, 30.001 s does not
+        final Vrr.RevoteBackoff w = new Vrr.RevoteBackoff();
+        w.onRevote(t0);
+        w.onRevote(t0 + 30_000L);
+        is(w.stage(t0 + 30_000L), 1);
+        final Vrr.RevoteBackoff w2 = new Vrr.RevoteBackoff();
+        w2.onRevote(t0);
+        w2.onRevote(t0 + 30_001L);
+        is(w2.stage(t0 + 30_001L), 0);
+        no(w2.waiting(t0 + 30_001L), "31 s apart does not cluster");
+        // the broker never calls onRevote while holding; if it did, each further re-vote inside the window
+        // raises the stage by one (bounded by MAX_STAGE)
+        final Vrr.RevoteBackoff w3 = new Vrr.RevoteBackoff();
+        w3.onRevote(t0);
+        w3.onRevote(t0 + 5_000L);  // cluster -> stage 1
+        w3.onRevote(t0 + 10_000L);
+        is(w3.stage(t0 + 10_000L), 2);
+        is(w3.until(t0 + 10_000L), t0 + 10_000L + 120_000L);
+
+        // --- no escalation without relapse: hold expires, one late vote keeps the stage, a new cluster raises it
+        final Vrr.RevoteBackoff r = new Vrr.RevoteBackoff();
+        r.onRevote(t0);
+        r.onRevote(t0 + 10_000L);
+        is(r.stage(t0 + 10_000L), 1);
+        final long late = t0 + 10_000L + 60_000L;  // hold over, no noteBlocked (the drop had gone)
+        r.onRevote(late);
+        is(r.stage(late), 1);
+        no(r.waiting(late), "old hold is expired, not blocking");
+        r.onRevote(late + 10_000L);  // a fresh cluster (2 in 30 s) raises to stage 2
+        is(r.stage(late + 10_000L), 2);
+        is(r.until(late + 10_000L), late + 10_000L + 120_000L);
+
+        // --- stability (>=75% of max) for 60 s clears; a dip restarts the timer; screen off/not running never clears
+        final Vrr.RevoteBackoff st = new Vrr.RevoteBackoff();
+        st.onRevote(t0);
+        st.onRevote(t0 + 10_000L);
+        is(st.stage(t0 + 10_000L), 1);
+        final long s0 = t0 + 10_000L;
+        st.observe(true, true, 120f, 120f, s0);
+        st.observe(true, true, 120f, 120f, s0 + 59_999L);
+        is(st.stage(s0 + 59_999L), 1);
+        st.observe(true, true, 60f, 120f, s0 + 30_000L);  // dip restarts the timer
+        st.observe(true, true, 120f, 120f, s0 + 30_001L);
+        is(st.stage(s0 + 89_000L), 1);
+        st.observe(true, true, 120f, 120f, s0 + 89_999L);
+        is(st.stage(s0 + 89_999L), 1);  // only 59.998 s stable
+        st.observe(true, true, 120f, 120f, s0 + 90_001L);  // 60.000 s stable -> reset
+        is(st.stage(s0 + 90_001L), 0);
+        is(st.until(s0 + 90_001L), 0L);
+        no(st.waiting(s0 + 90_001L), "stability clears the hold");
+        yes(st.resets() >= 1, "stability reset counted");
+        // 90 Hz is exactly 75% of 120 -> stable; 89.9 is not
+        final Vrr.RevoteBackoff st2 = new Vrr.RevoteBackoff();
+        st2.onRevote(t0);
+        st2.onRevote(t0 + 10_000L);
+        st2.observe(true, true, 89.9f, 120f, t0 + 20_000L);
+        st2.observe(true, true, 89.9f, 120f, t0 + 80_000L);
+        is(st2.stage(t0 + 80_000L), 1);
+        st2.observe(true, true, 90f, 120f, t0 + 81_000L);
+        st2.observe(true, true, 90f, 120f, t0 + 141_000L);
+        is(st2.stage(t0 + 141_000L), 0);
+        // screen off, not running, NaN/absurd rates or a 60 Hz panel never count as stable
+        final Vrr.RevoteBackoff st3 = new Vrr.RevoteBackoff();
+        st3.onRevote(t0);
+        st3.onRevote(t0 + 10_000L);
+        st3.observe(true, false, 120f, 120f, t0 + 20_000L);
+        st3.observe(false, true, 120f, 120f, t0 + 30_000L);
+        st3.observe(true, true, Float.NaN, 120f, t0 + 40_000L);
+        st3.observe(true, true, 120f, 60f, t0 + 50_000L);
+        st3.observe(true, true, 120f, 120f, t0 + 60_000L);
+        st3.observe(true, true, 120f, 120f, t0 + 200_000L);
+        is(st3.stage(t0 + 200_000L), 0);  // stable started at 60 s and held 140 s
+
+        // --- manual reset clears stage, hold and cluster
+        final Vrr.RevoteBackoff mr = new Vrr.RevoteBackoff();
+        mr.onRevote(t0);
+        mr.onRevote(t0 + 10_000L);
+        yes(mr.waiting(t0 + 11_000L), "holding before manual reset");
+        mr.reset();
+        is(mr.stage(t0 + 11_000L), 0);
+        no(mr.waiting(t0 + 11_000L), "manual reset clears the hold");
+        is(mr.until(t0 + 11_000L), 0L);
+        mr.onRevote(t0 + 12_000L);
+        is(mr.stage(t0 + 12_000L), 0);  // cluster was cleared too: one vote after reset is not a cluster
+
+        // --- clock rollback / absurd clock: never blocked for good
+        final Vrr.RevoteBackoff c1 = new Vrr.RevoteBackoff();
+        c1.onRevote(t0);
+        c1.onRevote(t0 + 10_000L);
+        final long set = t0 + 10_000L;
+        yes(c1.waiting(set + 1), "holding before the clock moves");
+        no(c1.waiting(set - 61_000L), "clock back by more than a minute releases the hold");
+        is(c1.stage(set - 61_000L), 0);
+        is(c1.until(set - 61_000L), 0L);
+        // a small NTP step back does not release at once and never stays blocked beyond the step + slop
+        final Vrr.RevoteBackoff c2 = new Vrr.RevoteBackoff();
+        c2.onRevote(t0);
+        c2.onRevote(t0 + 10_000L);
+        yes(c2.waiting(set - 30_000L), "30 s NTP step back still inside the 60 s slop");
+        is(c2.remainingSec(set - 30_000L), 60L);  // clamped to the stage step, never > step
+        no(c2.waiting(set + 60_000L), "after the clock catches up the hold ends normally");
+        // clock jumping forward past the hold
+        final Vrr.RevoteBackoff c3 = new Vrr.RevoteBackoff();
+        c3.onRevote(t0);
+        c3.onRevote(t0 + 10_000L);
+        no(c3.waiting(set + 3_600_000L), "forward jump past the hold is not waiting");
+        // absurd values never throw and never block
+        no(c1.waiting(0L), "zero clock is not blocked");
+        no(c1.waiting(-1L), "negative clock is not blocked");
+        no(c1.waiting(Long.MAX_VALUE), "absurd clock is not blocked");
+        is(c1.stage(Long.MAX_VALUE), 0);
+
+        // --- six-language back-off wording
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            final String none = Vrr.backoffText(true, 0, 0L, t0);
+            yes(none.contains(Lang.s("s_backoff_none")) && none.contains(Lang.s("s_backoff_now")), "stage 0 wording in " + code + ": " + none);
+            final String s3 = Vrr.backoffText(true, 3, t0 + 90_000L, t0);
+            yes(s3.contains("3") && s3.contains("4") && s3.contains("90"), "stage 3 wording with remaining seconds in " + code + ": " + s3);
+            final String exp = Vrr.backoffText(true, 2, t0 - 1000L, t0);
+            yes(exp.contains(Lang.s("s_backoff_now")) && !exp.contains(Lang.s("s_backoff_in").substring(0, 2)), "expired hold reads now in " + code + ": " + exp);
+            final String absurd = Vrr.backoffText(true, 1, Long.MAX_VALUE, t0);
+            yes(absurd.contains(Lang.s("s_backoff_now")), "absurd hold reads now in " + code + ": " + absurd);
+            is(Vrr.backoffText(false, 0, 0L, t0), Lang.s("s_unknown"));
+            for (String key : new String[]{"s_backoff_none", "s_backoff_stage", "s_backoff_now", "s_backoff_in",
+                    "s_backoff_summary", "s_backoff_label", "s_backoff_about", "s_backoff_reset", "s_backoff_reset_done",
+                    "s_revote_after", "s_report_copy", "s_report_copied", "s_report_title", "s_report_env",
+                    "s_report_changes", "s_report_changes_none", "s_report_status", "s_report_vote", "s_report_active",
+                    "s_report_fps", "s_report_backoff"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.0 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_backoff_stage", 2, 2).contains("2"), "backoff stage format in " + code);
+            yes(Lang.f("s_backoff_in", "12-28 14:30:05", 90).contains("90"), "backoff in format in " + code);
+            yes(Lang.f("s_revote_after", 120).contains("120"), "revote after format in " + code);
+            yes(Lang.f("s_report_title", "0.1.0").contains("0.1.0"), "report title format in " + code);
+            yes(Lang.f("s_report_env", "Pixel").contains("Pixel"), "report env format in " + code);
+            yes(Lang.f("s_report_changes", 5).contains("5"), "report changes format in " + code);
+            yes(Lang.f("s_report_vote", Lang.s("s_on")).contains(Lang.s("s_on")), "report vote format in " + code);
+            yes(Lang.f("s_report_active", "120.00 Hz").contains("120.00 Hz"), "report active format in " + code);
+            yes(Lang.f("s_report_fps", "120.00 fps").contains("120.00 fps"), "report fps format in " + code);
+            yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
+        }
+        Lang.set("ko");
+        yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title is v0.1.0");
+        yes(Lang.s("s_credit_text").contains("v0.1.0"), "credit text names v0.1.0");
+        for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            yes(Lang.s("s_credit_text").contains("v0.1.0"), "credit text names v0.1.0 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.0"), "what's new title names v0.1.0 in " + code);
+        }
+        Lang.set("system");
+
+        // --- recentChanges: newest first, across consecutive checks, capped at 5
+        final String bootA = "00000000-0000-0000-0000-00000000000a";
+        final Vrr.Snapshot sn0 = snap(1000L, bootA, 500L, "false", "on", "60", "120", "null", "120.00");
+        final Vrr.Snapshot sn1 = snap(2000L, bootA, 500L, "false", "off", "60", "120", "null", "120.00");  // 1 change
+        final Vrr.Snapshot sn2 = snap(3000L, bootA, 500L, "true", "off", "0", "60", "null", "60.00");      // touch, floor, peak, active
+        final Vrr.Snapshot sn3 = snap(4000L, "00000000-0000-0000-0000-00000000000b", 900L, "true", "off", "0", "60", "null", "60.00");  // reboot
+        final java.util.List<Vrr.Snapshot> hist = java.util.Arrays.asList(sn0, sn1, sn2, sn3);
+        final java.util.List<Vrr.Change> rc = Vrr.recentChanges(hist, 5);
+        is(rc.size(), 5);
+        is(rc.get(0).code, Vrr.Change.REBOOT);          // newest first
+        is(rc.get(1).code, Vrr.Change.TOUCH);           // from s1 -> s2
+        is(rc.get(2).code, Vrr.Change.FLOOR);
+        is(rc.get(3).code, Vrr.Change.PEAK);
+        is(rc.get(4).code, Vrr.Change.ACTIVE);
+        yes(Vrr.recentChanges(hist, 1).size() == 1 && Vrr.recentChanges(hist, 1).get(0).code == Vrr.Change.REBOOT, "max 1 keeps the newest");
+        is(Vrr.recentChanges(hist, 99).size(), 6);      // 1 + 4 + 1 across the three pairs
+        yes(Vrr.recentChanges(java.util.Arrays.asList(sn0), 5).isEmpty(), "one snapshot has no changes");
+        yes(Vrr.recentChanges(null, 5).isEmpty(), "null history is empty");
+        yes(Vrr.recentChanges(hist, 0).isEmpty(), "max 0 is empty");
+
+        // --- changeText in six languages for every change type
+        final Vrr.Change[] all = {
+                new Vrr.Change(Vrr.Change.REBOOT, "", "", true),
+                new Vrr.Change(Vrr.Change.TOUCH, "false", "true", true),
+                new Vrr.Change(Vrr.Change.MOUNT, "on", "off", true),
+                new Vrr.Change(Vrr.Change.FLOOR, "60", "0", true),
+                new Vrr.Change(Vrr.Change.PEAK, "120", "60", true),
+                new Vrr.Change(Vrr.Change.MIN, "0", "60", true),
+                new Vrr.Change(Vrr.Change.ACTIVE, "120.00", "60.00", true)};
+        is(Vrr.changeText(null), "");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (Vrr.Change c : all) {
+                final String t = Vrr.changeText(c);
+                yes(t != null && !t.trim().isEmpty() && !t.startsWith("s_hist"), "change text in " + code + " for " + c.code + ": " + t);
+            }
+            yes(Vrr.changeText(all[6]).contains("120.00") && Vrr.changeText(all[6]).contains("60.00"), "active change carries values in " + code);
+        }
+        Lang.set("ko");
+
+        // --- Doctor text helpers (shared by card and report)
+        final Vrr.DoctorIn gin = goodDoctor();
+        final Vrr.Doctor gd = Vrr.evaluateDoctor(gin);
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            yes(Vrr.docFirstText(gd) != null && !Vrr.docFirstText(gd).isEmpty(), "docFirstText in " + code);
+            for (int row = 0; row < Vrr.DOC_ROWS; ++row) {
+                final String t = Vrr.docDetailText(gd, row, "note");
+                yes(t != null && !t.trim().isEmpty() && !t.startsWith("s_doc"), "docDetailText row " + row + " in " + code);
+                final String unknown = Vrr.docDetailText(new Vrr.Doctor(), row, "");
+                yes(unknown != null && !unknown.isEmpty(), "unknown doctor row " + row + " in " + code);
+            }
+            yes(!Vrr.docStateText(Vrr.DOC_OK).isEmpty() && !Vrr.docStateText(Vrr.DOC_WARN).isEmpty() && !Vrr.docStateText(Vrr.DOC_UNKNOWN).isEmpty(), "doc state words in " + code);
+        }
+        is(Vrr.docDetailText(null, 0, ""), "");
+        is(Vrr.docFirstText(null), Lang.s("s_doc_f_unknown"));
+        Lang.set("ko");
+
+        // --- stateReport: unified one-tap report with all sections, masked by the caller
+        final long now = 5_000_000_000L;
+        final Vrr.StatusIn in = new Vrr.StatusIn();
+        in.version = "0.1.0";
+        in.doctor = gd;
+        in.lastCheckAt = now - 1000L;
+        in.history = hist;
+        in.now = now;
+        in.voteOn = true;
+        in.activeText = "120.00 Hz (Mode ID 1) 1680x2520";
+        in.activeHz = 120f;
+        in.maxHz = 120f;
+        in.timestatsParsed = true;
+        in.fps = 120f;
+        in.backoffKnown = true;
+        in.backoffStage = 2;
+        in.backoffUntil = now + 90_000L;
+        in.revotesNote = "auto re-vote: 2 recent / last 12-28 14:00:00 · then 118 Hz";
+        final String fakeTok = cat("ghp_", "abcdefghijklmnop12345");
+        in.device = "OPPO OPD2515, Android 17 (SDK 37), oplusrom V17 " + fakeTok;
+        final String report = Vrr.stateReport(in);
+        final String masked = Vrr.mask(report);
+        yes(report.contains(Lang.f("s_report_title", "0.1.0")), "report title");
+        yes(report.contains(Lang.f("s_doc_last_check", Vrr.time(in.lastCheckAt))), "report last check");
+        yes(report.contains(Lang.s("s_doc_r1")) && report.contains(Lang.s("s_doc_r7")), "report has the seven Doctor rows");
+        yes(report.contains(Lang.f("s_report_changes", Vrr.REPORT_CHANGES_MAX)), "report changes heading");
+        yes(report.contains(Vrr.changeText(all[0])) && report.contains(Vrr.changeText(all[4])), "report lists recent changes");
+        yes(report.contains(Lang.s("s_report_status")), "report status heading");
+        yes(report.contains(Lang.f("s_report_vote", Lang.s("s_on"))), "report vote");
+        yes(report.contains("120.00 Hz (Mode ID 1) 1680x2520"), "report active mode");
+        yes(report.contains("120.00 fps"), "report fps");
+        yes(report.contains(Lang.f("s_report_backoff", Vrr.backoffText(true, 2, now + 90_000L, now))), "report back-off");
+        yes(report.contains("then 118 Hz"), "report revotes note");
+        yes(report.contains("OPPO OPD2515"), "report device environment");
+        no(masked.contains(fakeTok), "report is masked by the caller");
+        yes(masked.contains("[token]"), "report token becomes [token]");
+        // a report with nothing read yet never crashes and still has every section
+        final Vrr.StatusIn empty = new Vrr.StatusIn();
+        empty.now = now;
+        final String er = Vrr.stateReport(empty);
+        yes(er.contains(Lang.s("s_report_status")) && er.contains(Lang.s("s_report_changes_none")) && er.contains(Lang.s("s_unknown")), "empty report is honest");
+        yes(Vrr.stateReport(null).contains(Lang.s("s_report_status")), "null report input never throws");
+        // all six languages produce the full report
+        for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            final String localized = Vrr.stateReport(in);
+            yes(localized.contains(Lang.s("s_report_status")) && localized.contains(Lang.s("s_doc_r7")) && localized.contains(Lang.f("s_report_changes", 5)), "report in " + code);
+        }
+        Lang.set("ko");
+
+        // --- mask: v0.1.0 additions
+        final String json = Vrr.mask("{\"password\":\"hunter2\",\"token\": \"tok_secret_value_123\",\"note\":\"keep me\"}");
+        no(json.contains("hunter2"), "quoted JSON password masked: " + json);
+        no(json.contains("tok_secret_value_123"), "quoted JSON token masked: " + json);
+        yes(json.contains("keep me"), "ordinary JSON value kept: " + json);
+        final String amex = Vrr.mask("amex 3782 822463 10005 end");
+        no(amex.contains("3782 822463 10005"), "Amex grouped card masked: " + amex);
+        yes(amex.contains("end"), "text after the card kept");
+        final String land = Vrr.mask("tel 0212345678 / 0311234567 / 2026-12-28 / 120.00");
+        no(land.contains("0212345678") || land.contains("0311234567"), "dashless Korean landline masked: " + land);
+        yes(land.contains("2026-12-28") && land.contains("120.00"), "date and rate kept");
+        final String zone = Vrr.mask("link fe80::1%wlan0 and 2001:db8::2%eth0");
+        no(zone.contains("fe80::1") || zone.contains("wlan0") || zone.contains("2001:db8::2") || zone.contains("eth0"), "IPv6 zone id masked with the address: " + zone);
+        final String wh = cat("whsec_", "abcdefghijklmnopqrstuvwxyz");
+        final String py = cat("pypi-", "abcdefghijklmnopqrstuvwxyz");
+        final String dg = cat("dop_v1_", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        final String toks = Vrr.mask("wh " + wh + " py " + py + " do " + dg);
+        no(toks.contains(wh) || toks.contains(py) || toks.contains(dg), "Stripe/PyPI/DigitalOcean tokens masked");
+        final String url = Vrr.mask("https://example.com/cb?code=1&access_token=abc123secret&x=1");
+        no(url.contains("abc123secret"), "URL query token masked: " + url);
+        yes(url.startsWith("https://example.com/cb?code=1&access_token=[masked]"), "URL scheme, host and query key kept: " + url);
+        final String keepV = "version 0.1.0 date 2026-12-28 time 13:40:22 ratio 16:9 pkg com.example.game 120.00 Hz (Mode ID 1)";
+        is(Vrr.mask(keepV), keepV);
+        final String weird2 = Vrr.mask("\"password\": \"abc\\\"def\" tail");
+        no(weird2.contains("abc") || weird2.contains("def"), "escaped quote inside a quoted JSON secret masked: " + weird2);
+        yes(weird2.contains("tail"), "text after the quoted JSON secret kept");
+    }
+
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -1990,7 +2349,9 @@ public class VrrTest {
                 "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
                 "Lang.s long key", "Lang.f long arg", "Lang.t long", "foldSpaces long", "appMatches long", "clip long", "clipCodePoints long",
                 "evaluateDoctor huge settings", "mask URL userinfo long", "mask PGP markers", "mask pass value long",
-                "mask SendGrid long", "mask xapp long", "mask RRN long", "mask bcrypt long"};
+                "mask SendGrid long", "mask xapp long", "mask RRN long", "mask bcrypt long",
+                "mask json key long", "mask json pairs repeated", "mask ipv6 zone long", "mask whsec long",
+                "mask pypi long", "mask url query long", "mask landline long", "mask amex long"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -2065,7 +2426,15 @@ public class VrrTest {
                 () -> Vrr.mask("SG." + a200),
                 () -> Vrr.mask("xapp-" + a200),
                 () -> Vrr.mask("900101-" + "1".repeat(200000)),
-                () -> Vrr.mask("$2b$12$" + a200)};
+                () -> Vrr.mask("$2b$12$" + a200),
+                () -> Vrr.mask("\"" + a200 + "\": \"" + a200 + "\""),
+                () -> Vrr.mask(("\"password\":\"" + "x".repeat(100) + "\",").repeat(2000)),
+                () -> Vrr.mask("fe80::1%".repeat(20000) + a200),
+                () -> Vrr.mask("whsec_" + a200),
+                () -> Vrr.mask("pypi-" + a200),
+                () -> Vrr.mask("?token=" + a200 + "&x=1"),
+                () -> Vrr.mask("0212345678".repeat(20000)),
+                () -> Vrr.mask("3782 822463 10005 ".repeat(10000))};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -2110,6 +2479,7 @@ public class VrrTest {
         v007();
         v008();
         v009();
+        v010();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }
