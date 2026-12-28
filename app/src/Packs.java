@@ -24,6 +24,8 @@ final class Packs {
     static volatile String problem = "";
     static volatile boolean busy;
     private static final String FAILED = "engineFailed", LEFT = "engineLeft";
+    /** v0.2.2 audit: the temp file an engine change is written to before the atomic rename. */
+    private static final String NEXT = "engine-new.dll";
 
     private static File file(Context c) {
         return new File(c.getFilesDir(), "engine.dll");
@@ -114,11 +116,17 @@ final class Packs {
 
     /** What was put in before this process started. Not on the main thread. */
     static synchronized void load(Context c) {
+        // v0.2.2 audit: a temp file left behind by an interrupted take() (process killed between write and rename) is
+        // removed here instead of staying in the files directory for good.
+        final File leftover = new File(c.getFilesDir(), NEXT);
+        if (leftover.exists()) leftover.delete();
         if (pack != null || !file(c).exists()) return;
         try {
-            final Pack p = open(c, Files.readAllBytes(file(c).toPath()));
+            // v0.2.2 audit: read at most Pack.MAX bytes; Files.readAllBytes read a whole (possibly huge) file first and
+            // checked the size only after it was all in memory.
+            final Pack p = open(c, Pack.read(file(c), Pack.MAX));
             if (old(c).exists()) try {
-                before = open(c, Files.readAllBytes(old(c).toPath()));
+                before = open(c, Pack.read(old(c), Pack.MAX));
             } catch (IOException e) {  // the app has overtaken this one
                 old(c).delete();
             }
@@ -186,7 +194,9 @@ final class Packs {
     static void fetch(Context c) {
         final News.Engine e = offer();
         if (e != null) take(c, e.number, () -> {
-            final HttpURLConnection h = Update.open(Update.RELEASES + "download/" + tag(e.number) + "/frame-interpolation.dll");
+            // v0.2.2 audit: follow GitHub's redirects through Update.follow (allowlisted hosts only). Update.open
+            // never follows one, and a release asset URL answers 302, so every engine download ended in "응답 302".
+            final HttpURLConnection h = Update.follow(Update.RELEASES + "download/" + tag(e.number) + "/frame-interpolation.dll", 15000);
             try {
                 if (h.getResponseCode() != 200) throw new IOException(t("엔진을 받지 못했습니다. 응답 ", "Could not download the engine. Response ") + h.getResponseCode());
                 try (InputStream in = h.getInputStream()) {
@@ -207,10 +217,10 @@ final class Packs {
             busy = true;
         }
         problem = "";
+        final File next = new File(c.getFilesDir(), NEXT);
         try {
             final Pack p = open(c, from.call());
             if (want != 0 && p.number != want) throw new IOException(t("받은 엔진의 번호가 다릅니다: ", "The engine has another number: ") + p.number);
-            final File next = new File(c.getFilesDir(), "engine-new.dll");
             Files.write(next.toPath(), p.dll);
             synchronized (Packs.class) {
                 final Pack was = pack;
@@ -231,6 +241,9 @@ final class Packs {
             problem = e instanceof IOException && e.getMessage() != null ? e.getMessage() : String.valueOf(e);
         } finally {
             busy = false;
+            // v0.2.2 audit: a temp file that was not renamed into place (failed move, wrong number, refused engine) is
+            // removed instead of leaking in the files directory.
+            if (next.exists()) next.delete();
         }
     }
 

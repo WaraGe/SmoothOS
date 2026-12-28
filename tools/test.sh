@@ -29,8 +29,8 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 21:
-    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 21)')
+if beta != 22:
+    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 22)')
 for r in sorted(Path('.').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
         sys.exit(f'README missing version {manifest}: {r.name}')
@@ -163,7 +163,8 @@ echo "== pairing"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Spake2.java app/src/Pairing.java app/test/PairingTest.java
 java -cp out/test/classes dev.warage.smoothos.PairingTest
 echo "== feedback"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/test/FeedbackTest.java
+# v0.2.2: Feedback.address masks the device line with Vrr.mask, so Vrr and its Lang/Glossary/News companions are built here too.
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Feedback.java app/test/FeedbackTest.java
 java -cp out/test/classes dev.warage.smoothos.FeedbackTest
 python3 tools/feedback/devices_test.py
 echo "== SmoothOS ColorOS VRR"

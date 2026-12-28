@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.2.1";
+    static final String VERSION = "0.2.2";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -125,8 +125,9 @@ public class Update extends JobService {
         return h;
     }
 
-    /** Follows at most four redirects, each to a host downloadUrl() allows; returns the final 200/4xx connection. */
-    private static HttpURLConnection follow(String url, int wait) throws IOException {
+    /** Follows at most four redirects, each to a host downloadUrl() allows; returns the final 200/4xx connection.
+     * v0.2.2 audit: package-private so Packs.fetch (release asset download, which answers 302) uses the same allowlist. */
+    static HttpURLConnection follow(String url, int wait) throws IOException {
         String at = url;
         for (int hop = 0; hop <= 4; ++hop) {
             final HttpURLConnection h = open(at);
@@ -224,6 +225,7 @@ public class Update extends JobService {
                 return null;
             }
             String apk = "", sha = "";
+            boolean shaListed = false;
             final String want = "SmoothOS-" + tag + ".apk";
             final Vrr.Node assets = root.obj.get("assets");
             if (assets != null && assets.kind == 'a') for (Vrr.Node a : assets.arr) {
@@ -231,11 +233,20 @@ public class Update extends JobService {
                 final Vrr.Node nm = a.obj.get("name");
                 if (nm == null || nm.kind != 's') continue;
                 final String name = nm.str;
+                final boolean isSha = name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256");
                 final Vrr.Node urlNode = a.obj.get("browser_download_url");
                 final String url = urlNode != null && urlNode.kind == 's' ? downloadUrl(urlNode.str) : null;
-                if (url == null) continue;
+                if (url == null) {
+                    // v0.2.2 audit: a listed checksum asset whose address is not allowed must not quietly turn into
+                    // "no checksum": remember that the release promised one.
+                    if (isSha) shaListed = true;
+                    continue;
+                }
                 if (name.equals(want)) apk = url;
-                if (name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256")) sha = url;
+                if (isSha) {
+                    shaListed = true;
+                    sha = url;
+                }
             }
             if (apk.isEmpty()) {
                 why = "no-apk-asset";
@@ -247,6 +258,7 @@ public class Update extends JobService {
             final Vrr.Node pageNode = root.obj.get("html_url");
             final String page = pageNode != null && pageNode.kind == 's' ? pageNode.str : "";
             prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
+                    .putBoolean("latestShaListed", shaListed)
                     .putString("latestNotes", notes.length() > 4000 ? Vrr.clip(notes, 4000) : notes)
                     .putString("latestPage", page.startsWith("https://github.com/") ? page : RELEASES + "tag/v" + tag).apply();
             return "ok";
@@ -339,14 +351,19 @@ public class Update extends JobService {
                 // but the download path must not trust a stored value blindly).
                 final String url = downloadUrl(prefs(app).getString("latestApkUrl", ""));
                 final String shaUrl = downloadUrl(prefs(app).getString("latestShaUrl", ""));
+                // v0.2.2 audit: the release listed a .sha256 asset (even if its stored address was unusable). The
+                // checksum must then be fetched and checked; it is never silently skipped.
+                final boolean shaListed = prefs(app).getBoolean("latestShaListed", false);
                 if (url == null) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
+                if (shaListed && (shaUrl == null || shaUrl.isEmpty()))
+                    throw new IOException(t("체크섬 주소를 읽지 못했습니다.", "Could not read the checksum address."));
                 final String wantSha = fetchSha(shaUrl);
                 // v0.1.2 audit: when the release publishes a .sha256 asset but fetching it failed, the download used to
                 // proceed without any checksum check. Refuse and retry instead of silently skipping verification.
-                if (shaUrl != null && !shaUrl.isEmpty() && wantSha.isEmpty())
+                if (shaListed && wantSha.isEmpty())
                     throw new IOException(t("체크섬을 받지 못했습니다.", "Could not fetch the checksum."));
-                if (apk.exists() && (wantSha.isEmpty() || wantSha.equals(sha256(apk)))) {
-                    // A complete earlier download is kept and reused.
+                if (apk.exists() && (wantSha.isEmpty() ? !shaListed : wantSha.equals(sha256(apk)))) {
+                    // A complete earlier download is kept and reused (only without a checksum when the release has none).
                     progress = 100;
                     ok = true;
                 } else {
@@ -373,6 +390,12 @@ public class Update extends JobService {
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
                 final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
                 problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
+                // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
+                try {
+                    part.delete();
+                    new File(part.getPath() + ".dl").delete();
+                } catch (RuntimeException ignored) {
+                }
                 busy = false;
                 progress = -1;
             }

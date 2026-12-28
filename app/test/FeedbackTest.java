@@ -33,6 +33,16 @@ public class FeedbackTest {
         check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", null, small, 99999), "entry.34")).equals(small), "offset past the end");
         check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", small, -5), "entry.34")).equals(small), "negative offset");
         check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", null, 10), "entry.34")).isEmpty(), "null report");
+        // v0.2.2 audit: the device line is masked here like the report (it used to go into the form as it was).
+        final String secretDevice = "OPPO OPD2515 user@example.com " + "123-45-67890" + " token=" + "abcdefghijklmnop";
+        final String dev = URLDecoder.decode(field(Feedback.address(FORM, "entry.12", "entry.34", secretDevice, small, head.length()), "entry.12"), "UTF-8");
+        check(!dev.contains("user@example.com") && !dev.contains("123-45-67890") && !dev.contains("abcdefghijklmnop"), "device masked: " + dev);
+        check(dev.contains("[email]") && dev.contains("[number]") && dev.contains("[masked]"), "device placeholders: " + dev);
+        // an ordinary device line is unchanged by masking, and the report arrives already masked (not masked twice)
+        final String plainDevice = "OPPO OPD2515, Android 17, 앱 0.2.2, SmoothEngine 3";
+        check(URLDecoder.decode(field(Feedback.address(FORM, "entry.12", "entry.34", plainDevice, small, head.length()), "entry.12"), "UTF-8").equals(plainDevice), "plain device kept");
+        final String alreadyMarch = head + "password=[masked], next line\n";
+        check(unpack(field(Feedback.address(FORM, "entry.12", "entry.34", "x", alreadyMarch, head.length()), "entry.34")).equals(alreadyMarch), "report not masked again");
         System.out.println("feedback address ok");
     }
 

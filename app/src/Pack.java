@@ -30,6 +30,8 @@ final class Pack {
     /** What the broker and the engine agree on. Raise it when either side could not work with an older other one. */
     static final int API = 2;
     static final int MAX = 16 * 1024 * 1024;
+    /** v0.2.2 audit: a zip bomb can hold millions of empty or tiny entries; an engine has only a handful. */
+    static final int MAX_ENTRIES = 64;
     static final byte[] MAGIC = "FGE1".getBytes(StandardCharsets.US_ASCII);
     static final byte[] TAIL = "FGED".getBytes(StandardCharsets.US_ASCII);
     /** Signed in front of the content, so that nothing else ever signed with the key passes for an engine. */
@@ -60,8 +62,13 @@ final class Pack {
         for (int i = 0; i < 8; ++i) h.append(String.format(java.util.Locale.ROOT, "%02x", digest[i]));  // v0.0.9: locale-independent hex
         id = h.toString();
         long total = 0;
+        int count = 0;
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                // v0.2.2 audit: cap the number of entries (zip bomb: count) before reading any of them. Names cannot
+                // hold a path separator or dot segment, so zip-slip stays impossible, and the total cap below bounds
+                // the unpacked bytes.
+                if (++count > MAX_ENTRIES) throw bad("entries");
                 if (!e.getName().matches("[a-z0-9_]{1,40}\\.(spv|so|dex|txt)") || files.containsKey(e.getName())) throw bad(e.getName());
                 final byte[] b = read(z, MAX);
                 if ((total += b.length) > 2L * MAX) throw bad("size");
@@ -182,9 +189,13 @@ final class Pack {
     /** Whose key it says it is signed with. Read before anything is checked, so it is only good for checking the signature. */
     private static byte[] maker(byte[] file) throws IOException {
         final int from = 6 + ((file[4] & 255) << 8 | file[5] & 255);
+        int count = 0;
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(file, from, file.length - from))) {
-            for (ZipEntry e; (e = z.getNextEntry()) != null; )
+            for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                // v0.2.2 audit: this zip is not verified yet, so walk at most MAX_ENTRIES entries of it.
+                if (++count > MAX_ENTRIES) return null;
                 if (e.getName().equals(MAKER)) return java.util.Base64.getDecoder().decode(new String(read(z, 16384), StandardCharsets.US_ASCII).trim());
+            }
         } catch (IllegalArgumentException e) {  // no base64, or a name that is no text
             throw bad("maker");
         }
@@ -233,5 +244,15 @@ final class Pack {
         final byte[] part = new byte[65536];
         for (int n; (n = in.read(part)) > 0; b.write(part, 0, n)) if (b.size() + n > max) throw new IOException(t("파일이 너무 큽니다", "the file is too large"));
         return b.toByteArray();
+    }
+
+    /** v0.2.2 audit: reads a stored file no larger than `max` without ever holding more than that in memory (Packs.load
+     * used Files.readAllBytes first and checked the size only after the whole file was in memory). */
+    static byte[] read(java.io.File f, int max) throws IOException {
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            final long size = f.length();
+            if (size > max) throw new IOException(t("파일이 너무 큽니다", "the file is too large"));
+            return read(in, max);
+        }
     }
 }

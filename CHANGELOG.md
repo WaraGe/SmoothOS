@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.2.2 (2026-12-28)
+
+`v0.2.1` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 22). 이번 버전은 **`Feedback`·`Pack`·`Packs`·`Update`의 보안·안정성 전수 감사**(마스킹 일관성, ZIP 폭탄 엔트리 상한, 내려받은 엔진의 리다이렉트·체크섬 누락 경로, 임시 파일 정리)와 **상류 동향 자체 발굴 1건**, 그리고 앱 전반의 심층 감사 수정을 담았습니다. 앱·릴리스 노트의 한계 고지를 유지하며, **OPD2515 실기기에서는 여전히 미검증**입니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 보안 감사 — 피드백 경로 마스킹 일관 적용 (v0.2.2)
+
+- **`Feedback.address`의 기기 칸 마스킹 누락 (버그 수정):** 의견 보내기 설문 주소의 기기 칸(`entry.484374718`)에는 `versions()`(제조사·모델·Android·앱 버전·SmoothEngine 표시)가 **마스킹 없이** 들어갔고, GitHub 이슈 링크의 제목(`Build.MODEL` 포함)과 본문 첫 줄(`versions()`)도 마스킹되지 않았습니다. 이제 `Feedback.address`가 `device`에 **`Vrr.mask`를 적용**(`Vrr.mask(device)`)하고, `MainActivity.form()`이 이슈 제목과 `versions()` 첫 줄을 같은 함수로 마스킹합니다. 보고서 본문(`Starter.report`)은 이미 생성 지점(`Starter.report`·`ColorOs.diagnoseLocked`)에서 한 번 마스킹되므로 다시 마스킹하지 않습니다 — `Vrr.mask`는 자기 출력에 대해 멱등이 아니어서(예: `x=[masked],`를 다시 마스킹하면 쉼표가 사라짐) 피드백 경로에서 보고서는 원천 1회만 마스킹합니다. `FeedbackTest`에 기기 칸 마스킹(이메일·사업자번호·`token=`)·일반 기기 줄 유지·보고서 미재마스킹 회귀 4건을 추가했습니다.
+- **에러 메시지 일관성:** 진단 요약에 **엔진 문제 이유(`Packs.problem`)** 줄을 추가해, 엔진 변경이 거부·실패한 이유도 다른 실패 이유(`Update.why`, `Starter.problem`, 연결 로그)처럼 보고·피드백 경로에 남습니다(진단 전체가 아래에서 `Vrr.mask` 적용).
+
+### 엔진 팩 보안·안정성 감사 — `Pack`·`Packs`·`Update` (v0.2.2)
+
+- **ZIP 폭탄 엔트리 수 상한 (`Pack.MAX_ENTRIES = 64`):** 엔진 zip은 이름 정규식(`[a-z0-9_]{1,40}\.(spv|so|dex|txt)`)으로 경로 구분자·`..`를 막아 zip-slip은 이미 불가능했지만, 엔트리 개수 상한이 없어 작은 빈 엔트리 수백만 개로 TreeMap을 부풀릴 수 있었습니다. `Pack` 생성자가 **엔트리 64개를 넘으면 `bad("entries")`로 거부**하고, 서명 검증 전에 읽는 `maker()` 스캔도 같은 상한에서 멈춥니다. 해제 총량 상한(엔트리당 `MAX`=16MiB, 합계 32MiB)은 그대로입니다. `PackTest`에 64개 경계 통과·65개 거부·다른 제작자 엔진의 65+ 엔트리 거부 회귀를 추가했습니다.
+- **저장된 엔진 파일 상한 읽기 (`Pack.read(File, max)`):** `Packs.load`가 `Files.readAllBytes`로 파일 전체(최대 수 GB일 수 있음)를 메모리에 올린 뒤에야 `Pack.open`의 크기 검사를 거치던 경로를 **크기 확인 후 `Pack.MAX`까지만 읽는 방식**으로 바꿨습니다(`engine.dll`·`engine-before.dll`). `PackTest`에 초과 파일 거부·경계 읽기 회귀를 추가했습니다.
+- **엔진 변경 임시 파일 누수 (`Packs.take`·`Packs.load`):** `engine-new.dll`은 실패(번호 불일치·이동 실패·거부) 시 파일 디렉터리에 남았고, 프로세스가 쓰기와 이름 바꾸기 사이에 죽으면 영원히 남았습니다. 이제 `take`의 `finally`에서 남은 임시 파일을 지우고, `load` 시작 시에도 남은 `engine-new.dll`을 정리합니다.
+- **내려받은 엔진 리다이렉트 버그 (`Packs.fetch` → `Update.follow`):** `Packs.fetch`는 리다이렉트를 따르지 않는 `Update.open`을 썼습니다. GitHub 릴리스 자산 URL(`github.com/.../releases/download/engine-N/frame-interpolation.dll`)은 302를 돌려주므로 **엔진 다운로드가 항상 "엔진을 받지 못했습니다. 응답 302"로 실패**하던 실제 버그입니다. `Update.follow`(허용 호스트만 리다이렉트 추적, 최대 4회)를 패키지 공개로 바꿔 `Packs.fetch`가 사용하게 고쳤습니다.
+- **체크섬 검증 누락 경로 (`Update`):** 릴리스 JSON에 `.sha256` 자산이 있는데 그 주소가 허용 allowlist를 통과하지 못하면 `latestShaUrl`이 빈 값이 되어 설치가 체크섬을 **조용히 건너뛰**었습니다. 이제 `latestShaListed`를 함께 저장해, 릴리스가 체크섬을 제시했는데 주소를 읽지 못하거나 체크섬을 받지 못하면 설치를 거부합니다. 릴리스에 체크섬 자산 자체가 없을 때만(이전 릴리스 호환) 체크섬 없이 진행합니다. 다운로드 실패·중단 시 `.part`/`.dl` 임시 파일을 지우도록 했습니다.
+- **`Update.follow` 코멘트·`VERSION`:** `VERSION`/`USER_AGENT`를 `0.2.2`로 올리고, `follow`의 공개 이유를 적었습니다.
+
+### 심층 감사 · 자체 발굴 (v0.2.2)
+
+- **`live/Live.java` 값 제한 (`clipWatch`):** 시청 줄의 속도 문자열(`s[6]`/`s[7]`)이 표시창 렌더링(`paint`)에서 글자 수 제한 없이 쓰였습니다. **12자로 제한**해 아주 긴 줄이 와도 표시창을 그리는 시간이 커지지 않게 했습니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사):** 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.25**(2026-12-27)는 업데이트 확인이 실패하면 **그 이유를 화면과 진단 기록에 남기고**, 5초 안에 응답이 없으면 한 번 더 시도한다고 기록합니다. 같은 검색에서 [Releases engine-3 Pre-release](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/engine-3)(2026-12-28 07:21 UTC, 커밋 `6f69420`)가 “앱 0.24와 0.25용 엔진 업데이트”, 일반판 파일은 PC 시험만 거침, AYN·레트로이드 전용판은 엔진 5임을 다시 확인했습니다. 반영: 엔진 변경이 거부·실패한 이유(`Packs.problem`)를 **진단 요약의 `- 엔진 문제:` 줄**에 남기고, 엔진 다운로드의 리다이렉트 누락을 고쳤습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+- **전수 재점검:** `Vrr.java`(JSON 파서·마스크·마스크 선형 스캔·백업/이력/이벤트·Doctor·명령 빌더·시리얼), `ColorOs.java`(잠금·exec/reader·apply/restore/vote·앱별 주기·진단·이벤트 기준선·importConfig), `Broker.java`(ask/shell/engine/start/ended/kill/moved·배터리 폴백 세대), `MainActivity.java`(feedback/form/act/reread/bg/applyCmdSerial/applyBackup/refresh), `Glossary.java`, `Shortcuts.java`, `SmoothOsTileService.java`, `Live.java`를 다시 점검했습니다. 위 항목 외 새 결함은 발견되지 않았습니다. **권한 9개 그대로, `.github/workflows` 추가 없음**, 순수 `#FFFFFF`/`#000000` 배경, 접이식(아코디언) 설정, 글꼴 배율 상한(1.25×/1.2×), 6개 언어 UI 유지.
+- **버전·문서:** `Vrr.VERSION_CODE = 22`, `Update.VERSION = 0.2.2`, `AndroidManifest.xml` versionCode 22 / versionName 0.2.2, `tools/test.sh` 기대값 22, README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` v0.2.2 이력) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.2 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,146개 참조/103클래스), 다국어 443문장 쌍, frame probe 등.
+- `VrrTest` **15,167검사** 통과(기존 15,125 + 42) — 신규 `v022()`: 6개 언어 What's New/credit v0.2.2 및 이력 유지, `VERSION_CODE 22`·백업 export `versionCode 22`, 기기 줄 마스킹(`Vrr.mask`) 회귀. ReDoS 적대 입력 **129종**: PC JVM 최대 약 35~39ms, 전체 약 0.91~0.93초.
+- `FeedbackTest` 회귀 4건(기기 칸 마스킹·일반 기기 줄 유지·보고서 미재마스킹), `PackTest` 회귀(`MAX_ENTRIES` 64 경계·65 거부·maker 스캔 상한·`Pack.read(File,max)` 초과/경계).
+- APK: `SmoothOS-0.2.2.apk` (880,308 bytes, 860 KiB), **기존 키스토어 재사용**, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. SHA-256 `947a9bdc734384c2d110d9055d3a5aefe712dfe9a92adad9fdcad09414ade487`. APK 안 `assets/engine.txt`는 `number 3`, `assets/live/range.spv`·`assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함(v0.2.2), 권한 9개, versionCode 22 / versionName 0.2.2.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 기기 칸·이슈 제목 마스킹과 `Feedback.address`/`form` 변경, 엔진 팩 엔트리 상한(64)·`Pack.read(File)`·`engine-new.dll` 정리, 엔진 다운로드 리다이렉트(`Update.follow`)·체크섬 경로·임시 파일 정리, 진단의 `- 엔진 문제:` 줄 표시는 PC JVM 테스트·컴파일·정적 API 31 검사 기준이며 OPD2515 실기기에서 실제 다운로드·표시를 확인하지 않았습니다.
+- 일반판 **SmoothEngine 3**의 실제 화질·GPU 시간(상류 PC 측정 +0.3~0.5ms/프레임)과 폭발 장면 겹침·빠른 불꽃 흐림은 상류도 PC 시험만 거쳤고 OPD2515에서는 측정하지 않았습니다.
+- ReDoS 129종 적대 입력 시간은 PC JVM 결과이고 기기 ART 속도는 별도 측정하지 않았습니다.
+
 ## 0.2.1 (2026-12-28)
 
 `v0.2.0` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 21). **`SmoothEngine 3` 안내를 Glossary·출처·라이선스에 6개 언어로 추가**하고, **SmoothEngine 3 통합 영역(`Pack`/`Packs`/`live/Live.java`/`Feedback`/`tools/feedback/devices.py`)과 앱 전반의 보안·파서·UI/UX를 심층 감사**해 실제 결함을 고쳤습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다. 일반판 엔진 3의 화질·GPU 시간은 상류도 PC 시험만 거쳤고 OPD2515 실기기에서는 여전히 미검증입니다.

@@ -22,6 +22,12 @@ final class Feedback {
     static String address(String form, String deviceEntry, String diagEntry, String device, String report, int log) throws IOException {
         if (report == null) report = "";
         if (device == null) device = "";
+        // v0.2.2 audit: the device line (manufacturer, model, Android, app and engine) went into the form unmasked,
+        // while the report was already masked at its source (Starter.report). Mask it here, once, so a model string or
+        // engine name that holds an e-mail, serial or token cannot leak through the form address. The report itself is
+        // not masked again: Vrr.mask is not idempotent on punctuation right after a masked value ("x=[masked]," would
+        // lose its comma), so it is masked exactly once, where it is built.
+        device = Vrr.mask(device);
         // v0.2.1 audit: an out-of-range log offset (negative, past the end, or 0 from a missing marker) used to throw
         // StringIndexOutOfBounds; clamp it instead so the whole report is still packed and sent.
         final int at = Math.max(0, Math.min(log, report.length()));

@@ -2498,8 +2498,9 @@ public class MainActivity extends Activity {
         for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first
             final Uri u = Uri.parse("https://github.com/WaraGe/SmoothOS/issues/new").buildUpon()
                     // v0.2.1 (self discovery, upstream CHANGELOG 0.25): the issue title also names the engine in use.
-                    .appendQueryParameter("title", "SmoothOS " + Update.installed(this) + " (" + Packs.label() + ") · " + Build.MODEL + ": ")
-                    .appendQueryParameter("body", versions() + "\n\n" + head + cut + tail).build();
+                    // v0.2.2 audit: the title and the unmasked device line are masked like the report (Vrr.mask once).
+                    .appendQueryParameter("title", Vrr.mask("SmoothOS " + Update.installed(this) + " (" + Packs.label() + ") · " + Build.MODEL + ": "))
+                    .appendQueryParameter("body", Vrr.mask(versions()) + "\n\n" + head + cut + tail).build();
             final int line = tail.indexOf('\n');
             if (u.toString().length() < 4500 || line < 0) return u;
             tail = tail.substring(line + 1);

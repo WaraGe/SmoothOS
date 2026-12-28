@@ -156,6 +156,29 @@ public class PackTest {
             }
         }
         no(sign(zip(ok.replace("\nnumber " + number + "\n", "\nnumber " + number + "\nnumber " + (number + 1) + "\n"), parts), k, Pack.PURPOSE), k, "two number lines");
+        // v0.2.2 audit: a zip bomb made of many tiny entries is refused by an entry count cap (64), and the boundary passes.
+        final java.util.List<String> many = new java.util.ArrayList<>(java.util.Arrays.asList(parts));
+        for (int i = 0; many.size() < Pack.MAX_ENTRIES; ++i) many.add("pad" + i + ".spv");
+        final Pack atCap = Pack.open(sign(zip(ok, many.toArray(new String[0])), k, Pack.PURPOSE), k.getPublic());
+        if (atCap.files.size() != Pack.MAX_ENTRIES - 1) throw new AssertionError("entry cap boundary: " + atCap.files.size());
+        many.add("one_too_many.spv");
+        no(sign(zip(ok, many.toArray(new String[0])), k, Pack.PURPOSE), k, "more entries than the cap");
+        // the maker scan runs before the signature is checked, so it stops after the same number of entries
+        noAny(own(zip(ok, many.toArray(new String[0])), other, other), k, "another maker's engine with too many entries");
+        // v0.2.2 audit: Pack.read(File, max) refuses an oversized stored file without loading it whole
+        final java.nio.file.Path tmp = java.nio.file.Files.createTempFile("packread", ".bin");
+        try {
+            java.nio.file.Files.write(tmp, new byte[11]);
+            try {
+                Pack.read(tmp.toFile(), 10);
+                throw new AssertionError("oversized file read");
+            } catch (IOException expected) {
+                ++refused;
+            }
+            if (Pack.read(tmp.toFile(), 11).length != 11) throw new AssertionError("capped file read");
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
         System.out.println("engine file: read, and " + refused + " bad ones refused ok");
     }
 }

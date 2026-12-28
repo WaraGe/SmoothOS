@@ -160,10 +160,13 @@ public class Live {
             hudX = clampInt(Math.round(fx * across), 0, Math.max(0, W - 1));
             hudY = clampInt(Math.round(fy * down), 0, Math.max(0, H - 1));
             if (guarded) s[6] = s[7] = "–";  // what is counted then are pictures nobody sees
+            // v0.2.2 audit: the rate words are drawn glyph by glyph in a box of fixed size; keep them short so a very
+            // long watch line cannot make paint() burn time on a string nobody could read anyway.
+            final String rateIn = clipWatch(s[6]), rateOut = clipWatch(s[7]);
             final boolean on = s.length > 8 && s[8].equals("on") && !guarded, small = s.length > 9 && s[9].equals("small");
-            final String text = s[6] + " " + s[7] + " " + w + "x" + h + (on ? " on" : "") + (small ? " small" : "");
+            final String text = rateIn + " " + rateOut + " " + w + "x" + h + (on ? " on" : "") + (small ? " small" : "");
             final boolean fresh = !hudText.equals(text);
-            if (fresh) paint(w, h, Math.max(0f, Math.min(fdp * across, 64f)), s[6], s[7], on, small);
+            if (fresh) paint(w, h, Math.max(0f, Math.min(fdp * across, 64f)), rateIn, rateOut, on, small);
             hudInside = drawHud(fresh ? hudPixels : null, hudX, hudY, w, h);
             hudText = text;
         }
@@ -178,6 +181,11 @@ public class Live {
         final float v = Float.parseFloat(s);
         if (Float.isNaN(v) || Float.isInfinite(v)) throw new NumberFormatException("not finite");
         return v;
+    }
+
+    /** v0.2.2 audit: the rate words drawn in the frame-rate window keep at most 12 characters. */
+    static String clipWatch(String s) {
+        return s == null ? "" : s.length() > 12 ? s.substring(0, 12) : s;
     }
 
     /** v0.2.1 audit: clamps a rounded value into [lo, hi]. */
