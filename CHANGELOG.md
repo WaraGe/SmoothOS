@@ -1,5 +1,55 @@
 # 변경 내역
 
+## 0.3.6 (2026-12-28)
+
+`v0.3.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 36). 42sp 히어로 아래 **실제 상태만** 보여 주는 상태 배지(재부팅 후 재적용 필요 N개 · 발열 일시 중단 · 절전 중 · 배터리 15% 미만), **아코디언 펼침 상태 유지**(`Ui.foldsSave`/`foldsRestore`, `onSaveInstanceState`), **TalkBack·게임패드** 탭 선택 알림과 페이지 창 제목, **`Packs.Fs` 최소 파일 연산 인터페이스 + `FakeFs` JVM 승격 회귀 테스트(`PacksFsTest`)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0% · 1.5/1.25dp 스펙큘러 림 · 상단 렌즈 · 1.07× 확대 · 스프링 스냅 · 햅틱)와 기능 100% 보존, 권한 9개 그대로, `.github/workflows` 추가 없음.
+
+### ① 히어로 상태 배지 — 지금 참인 상태만 (`Vrr.heroBadges`, `ColorOs.presetsNeedReapply` · `readBatteryInfo`, `MainActivity`, `Ui.statusBadge`)
+
+- **배지 구성(가짜 초록불 금지):** 42sp 히어로와 1줄 요약 아래에 작은 반전 필 상태 배지(`Ui.statusBadge`, 굵은 13sp, 360dp에서 줄바꿈)를 추가하고, **실제로 지금 참인 상태만** ` · `로 이어 표시합니다. 참인 상태가 없으면 배지 자체를 숨깁니다(초록불·자리표시·추측 없음).
+  - **재부팅 후 재적용 필요 N개:** ColorOS가 앱별 주사율 지정을 메모리에만 두어 재부팅 시 잃는 점을 이용해, 프리셋마다 마지막으로 적용한 부팅 키를 `appRateBoot.<pkg>`(SharedPreferences)에 기록합니다. `checkReboot`가 기록한 현재 `bootKey`와 **실제로 기록된 키가 다를 때만** 셉니다(`Vrr.presetReapplyNeeded`). 다시 적용(`reapplyPresets`, 요청이 받아들여졌거나 결과를 읽지 못한 패키지만) · 새 지정(`appRateResult`) · 끄기 · 전체/미설치 정리(`clearPresets`) · 백업 복원(`importConfig`) 때 키를 갱신하거나 지웁니다. 기록이 없는 옛 프리셋은 추측하지 않고 표시하지 않습니다.
+  - **발열 일시 중단:** `과열 시 자동 재투표 일시 중단` 설정이 켜져 있고 실제로 일시 중단 상태일 때만(`ColorOs.thermalPausedNow` — 연결된 보간 도우미의 히스테리시스 상태, 미연결 시 40.0°C 기준).
+  - **절전 중:** `PowerManager.isPowerSaveMode()`가 참일 때만(권한 없음).
+  - **배터리 N% · 자동 재투표 중지:** 고정 배터리 브로드캐스트(`ACTION_BATTERY_CHANGED`, 권한 없음)로 읽은 잔량이 자동 재투표 하한 15% 미만이고 **충전 중이 아닐 때**만(`ColorOs.readBatteryInfo`, 20초 캐시, 읽기 실패는 -1로 두고 표시하지 않음).
+- **6개 언어:** `s_badge_reapply`·`s_badge_thermal`·`s_badge_powersave`·`s_badge_low_battery` 추가, 새 소식(`s_whats_new_title`·`_1..3`)과 출처 텍스트 v0.3.6 이력 갱신.
+
+### ② 아코디언 펼침 상태 유지 · TalkBack/게임패드 (`Ui.fold`, `MainActivity`, `LiquidGlassTabBar`, `PairActivity`)
+
+- **펼침 상태 저장:** `Ui.fold`가 화면별 빌드 순서 키(`MainActivity:N` / `PairActivity:N`)로 펼침 상태를 기억하고, 화면 회전·다크모드/언어 전환·`onConfigurationChanged` 재구성·프로세스 재시작(`onSaveInstanceState` → `foldsSave`/`foldsRestore`, 키 형식 검증)에서도 펼쳐 둔 항목이 닫히지 않습니다. 접힌 항목의 본문은 `GONE`이라 포커스/톡백 순회에서 제외됩니다.
+- **TalkBack·게임패드 보강:** 탭을 새로 선택하면 선택된 탭에 `TYPE_VIEW_SELECTED` 접근성 이벤트를 보내 "선택됨"을 알리고(`LiquidGlassTabBar.updateStates`), `go()`가 새 페이지의 접근성 창 제목(`setAccessibilityPaneTitle`)을 페이지 이름으로 바꿔 TalkBack이 어느 페이지로 왔는지 알려 줍니다. 히어로는 이미 접근성 제목(`setAccessibilityHeading`)이고, 아코디언 머리는 제목(`contentDescription`)과 펼침/접힘 상태 설명(`stateDescription`)을 유지합니다. 포커스 순서는 화면 순서(히어로 → 요약 → 배지 → 상태 → 핵심 CTA → 페이지 내용 → 탭)와 같습니다.
+
+### ③ `Packs.Fs` 파일 연산 최소 인터페이스 + `FakeFs` 승격 테스트 (`Packs.java`, `PacksFsTest.java`, `tools/test.sh`)
+
+- **최소 인터페이스:** `Packs.Fs`(`exists`·`read`·`write`·`delete`·`move`)를 추가하고, 실제 디스크 구현 `Packs.Disk`(기존 `Files.move(ATOMIC_MOVE)`·`Pack.read(f, MAX)` 그대로)를 기본으로 씁니다. `Packs.load`·`recover`·`customOff`(그리고 `official`·`take`·`drop`)의 모든 파일 연산이 이 인터페이스를 통하도록 바꿔, 테스트가 **실제 코드 경로**를 그대로 돌릴 수 있게 했습니다.
+- **승격 회귀 테스트 (`app/test/stand-ins/PacksFsTest.java`):** 메모리 가짜 파일 시스템(`FakeFs`)과 최소 Android 스탠드인(`Context`·`SharedPreferences`·`AssetManager`·`Build`, `Link`·`Update` 대역)만으로 `Packs.load`/`recover`/`customOff`를 JVM에서 직접 실행합니다(테스트 전용 임시 RSA 키·자체 서명 인증서, 앱 키와 무관). 검증: ① 남은 공식 `engine-before.dll` 복구 성공(이동·상태·복구 안내 영속화·브로커 재동기화·다음 `load` 유지) ② 읽기 실패(일시적 유지·`ENGINE_ABSENT`·재시도로 복구) ③ 쓸 수 없는 백업 1회 삭제(`ENGINE_CORRUPT`·다음 `load`에서도 유지) ④ 이동 실패 유지(`ENGINE_ROLLBACK_FAILED`) ⑤ 정상 `engine.dll` 로드와 `engine-new.dll` 정리 ⑥ 실행 중 사라진 `engine.dll`(`ENGINE_CORRUPT`·안내 소거·브로커 재동기화) ⑦ 앱이 앞선 엔진 조용한 정리(`Pack.Overtaken`) ⑧ `customOff` 공식 백업 유지 ⑨ `customOff` 외부 백업 삭제와 `ENGINE_ABSENT` 정리 ⑩ `customOff` 사용 중인 외부 엔진 빼기(`drop` 경로) ⑪ 빈 디스크 = 내장 엔진 — **62검사**.
+- `tools/test.sh`에 `== engine files on a fake disk` 단계 추가, 테스트 전용 `Packs.resetForTest()`(앱에서는 호출하지 않음)와 `customOff` 패키지 공개.
+
+### ④ 해외 ColorOS 17 동향 · `reference-skills/README.md` 5종 심층 감사
+
+- **해외 동향(원리·관찰만 참고, 코드 미복사):**
+  - [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)(ColorOS 17을 올린 Xiaomi Pad 6 `pipa`용 모듈): OTI JSON은 `system_server`가 부팅 때 한 번만 읽으므로 `post-fs-data`에서 `mount --bind`를 걸고 `service call` 투표를 바인더 등록 전까지 재시도하며 `boot-completed`에서 한 번 더 보냅니다(우리의 bind-mount + 소프트 리부팅·바인더 재시도 안내와 같은 원리). 또 이 ROM에서 `system_server`가 실제로 읽는 키 목록을 로그로 확인했고 **`hw_lowest_rate` 키는 읽지 않음**을 밝혔습니다(커뮤니티 모듈 권장 키 무효).
+  - [TechiBee Tweaks 2.0](https://techibee.in/coloros-17-tweaks-without-root-techibee-tweaks/)(2026-12-09, 무선 디버깅만으로 동작하는 ColorOS 17 트윅): "Always 120Hz — 앱이 90Hz에 묶거나 터치를 멈춰도 120Hz 유지, 배터리를 조금 더 씀". 우리의 전역 투표(`PRIORITY_MEMC`)·배터리 주의 안내와 맞는 해외 사례입니다.
+  - [fahadalijaved/OneOS PR #456](https://github.com/fahadalijaved/OneOS/pull/456)(ColorOS 17, Exynos 이식): OTI를 켜면 다크 모드에서 `hw_nit_lower_limit*`이 60Hz 유휴를 막으므로 지웁니다. `debug.sf.show_refresh_rate_overlay_render_rate=1`로 개발자 옵션 오버레이가 실제 렌더 주사율을 보여 줍니다.
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation): v0.25 이후 새 커밋·릴리스 없음(최신 커밋 `2eb63c9` 2026-12-27, 엔진 3 `engine-3` 2026-12-28 유지, PR #68 2026-12-28 갱신·새 댓글 없음).
+- **참고 스킬 5종 심층 감사(변경·저장소 전체):** ① `ponytail` — `Packs` 파일 연산을 한 인터페이스(`Packs.Fs`)로 모아 중복 제거, 새 추상화를 최소 5메서드로 제한, `PacksFsTest`로 실제 경로 단언. ② `security-audit-skill` — `appRateBoot.*` 라이프사이클(생성·갱신·삭제·백업 복원)과 `Packs.Fs` 경로(상대 이름만 사용, `File(dir, name)` 고정, `ATOMIC_MOVE` 유지), 테스트 전용 키 분리, 새 권한·전송 0 확인. ③ `impeccable` — 상태 배지도 단색 반전 필(그라데이션 0%), 중첩 박스 없음, 배지가 없으면 자리도 차지하지 않음. ④ `taste-skill` — 지금 바꿀 수 있는 상태(다시 적용 필요·발열·절전)를 첫 화면에, 배지는 결과 옆에. ⑤ `ECC` — plan → test(`PacksFsTest`·`VrrTest v036`) → implement → verify 순환. 용량 표기는 `KB`/`MB`/`GB`만 사용.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 36`, `Update.VERSION = "0.3.6"`, `AndroidManifest.xml` versionCode 36 / versionName 0.3.6, `tools/test.sh` 기대값 36.
+- `bash tools/test.sh` 전체 통과: `VrrTest` `v036()` 추가(heroBadges 조합·presetReapplyNeeded 경계·새 배지 키 6개 언어·새 소식/출처), `PacksFsTest` **62검사**, `api_check` minSdk 31 초과 0개.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.6 블록. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only, `.github/workflows` 추가 없음.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 히어로 상태 배지(재부팅 후 재적용 필요 판정·발열 일시 중단·절전/배터리)·아코디언 펼침 유지·TalkBack/게임패드 선택 이벤트·`Packs.Fs` 승격 테스트는 JVM 테스트(`VrrTest v036`·`PacksFsTest`)·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다. 특히 `appRateBoot.<pkg>`는 `checkReboot`가 기록하는 `bootKey`(첫 실행 전에는 비어 있음)에 의존하므로 첫 부팅 직후 1초가량 배지가 늦게 나타날 수 있고, 기록 전 옛 프리셋은 의도적으로 표시하지 않습니다.
+- 참고 스킬 5종은 외부 저장소 설치 없이 `reference-skills/README.md` 원칙만 적용했습니다.
+
+### 다음 버전(v0.3.7) 개선 후보
+
+1. **실기기 피드백 기반 배지·아코디언 마감:** OPD2515에서 배지 줄바꿈·발열/배터리 판정(40.0/38.0°C·15%·절전)과 아코디언 개별 키(`MainActivity:N`)가 새 아코디언 추가 후에도 어긋나지 않는지 확인하고, 키를 제목+순번으로 안정화.
+2. **아코디언 일부만 펼침/모두 접기 · 상태 배지 탭 동작:** '다시 적용 필요' 배지를 탭하면 저장 프리셋 다시 적용으로 이어지는 원탭 동작과, 긴 페이지의 QA용 전체 접기/펼치기 버튼.
+3. **`Packs.take`/`drop`도 `FakeFs`로 확장:** 실패한 이동의 되돌리기 복원·`engine-new.dll` 잔존·`engine-before.dll` 고아 정리까지 가짜 디스크에서 회귀 고정.
+
 ## 0.3.5 (2026-12-28)
 
 `v0.3.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 35). 성욱님의 실기기 피드백을 최우선으로 **"전체 다 선명한 반투명 크리스탈 유리" 탭바(서리 블러 0% · 불투명 반전 알약 0%)** 와 **Nothing OS · 애플 설정 스타일 전면 리디자인(42sp 히어로 · 1줄 요약 · 원탭 CTA 1개 · 1dp 구분선 아코디언)**, `reference-skills/README.md` 5종 점검/적용과 v0.3.4 후보(복구 안내 영속화 · 가짜 FS 테스트)를 반영했습니다. 기능은 100% 보존(권한 9개 그대로, 새 의존성·`.github/workflows` 없음).

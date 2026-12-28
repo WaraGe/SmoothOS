@@ -166,6 +166,25 @@ final class Ui {
         return t;
     }
 
+    /**
+     * v0.3.6: a compact non-interactive status pill under the hero (reboot re-apply · thermal pause · power saving).
+     * Filled with the theme's text colour and inverse ink like a strong badge, bold 13 sp, wrapping on a 360 dp phone.
+     */
+    static TextView statusBadge(Context a, String s) {
+        final TextView t = new TextView(a);
+        t.setText(s);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        size(t, 13, 1.2f);
+        t.setTextColor(ON_ACCENT);
+        t.setBackground(shape(a, TEXT, Glass.PILL_RADIUS, 0));
+        final int px = dp(a, 12), py = dp(a, 6);
+        t.setPadding(px, py, px, py);
+        t.setSingleLine(false);
+        t.setFocusable(false);
+        t.setClickable(false);
+        return t;
+    }
+
     /** A 1 dp hairline that sets a flat section or row off from the one before it. */
     static View divider(Context a, LinearLayout into, float aboveDp) {
         final View line = new View(a);
@@ -458,8 +477,40 @@ final class Ui {
     }
 
     /**
+     * v0.3.6: which accordions are open. Each fold gets its key in build order (`foldSeq`, reset by foldsReset() at the
+     * start of MainActivity.build()), and the open ones are kept here across rotation, theme/language rebuilds and
+     * saved with the activity's instance state (foldsSave/foldsRestore), so an open section never closes by itself.
+     */
+    private static final java.util.Set<String> foldsOpen = new java.util.HashSet<>();
+    private static int foldSeq;
+    private static String foldClass;
+
+    static void foldsReset() {
+        foldSeq = 0;
+        foldClass = null;
+    }
+
+    static java.util.ArrayList<String> foldsSave() {
+        return new java.util.ArrayList<>(foldsOpen);
+    }
+
+    static void foldsRestore(java.util.ArrayList<String> saved) {
+        foldsOpen.clear();
+        if (saved == null) return;
+        for (String k : saved) if (k != null && k.matches("[A-Za-z]{1,40}:[0-9]{1,3}")) foldsOpen.add(k);
+    }
+
+    /** Opens or closes an accordion row and keeps its title/state description (TalkBack) in step. */
+    private static void foldShow(Button head, LinearLayout body, String title, boolean open) {
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        head.setText(two(title, Lang.s(open ? "s_fold_less" : "s_fold_more")));
+        head.setStateDescription(open ? Lang.s("s_fold_open") : Lang.s("s_fold_closed"));
+    }
+
+    /**
      * v0.3.5: a flat accordion row under a 1 dp divider: the title on the left, "자세히 보기 ▾" on the right. It opens
-     * and closes the body below it (closed to begin with). Returns the body; add its views there.
+     * and closes the body below it (closed to begin with, or kept open as the user left it — v0.3.6). Returns the
+     * body; add its views there.
      */
     static LinearLayout fold(Context a, LinearLayout into, String title) {
         divider(a, into, Glass.GAP_OUT);
@@ -484,12 +535,18 @@ final class Ui {
         head.setStateDescription(Lang.s("s_fold_closed"));
         into.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final LinearLayout body = column(a);
-        body.setVisibility(View.GONE);
+        final String cls = a.getClass().getSimpleName();  // one counter per screen (MainActivity / PairActivity)
+        if (!cls.equals(foldClass)) {
+            foldClass = cls;
+            foldSeq = 0;
+        }
+        final String key = cls + ":" + (foldSeq++);
+        final boolean startOpen = foldsOpen.contains(key);
+        foldShow(head, body, title, startOpen);
         head.setOnClickListener(v -> {
             final boolean open = body.getVisibility() != View.VISIBLE;
-            body.setVisibility(open ? View.VISIBLE : View.GONE);
-            head.setText(two(title, Lang.s(open ? "s_fold_less" : "s_fold_more")));
-            head.setStateDescription(open ? Lang.s("s_fold_open") : Lang.s("s_fold_closed"));
+            if (open) foldsOpen.add(key); else foldsOpen.remove(key);
+            foldShow(head, body, title, open);
         });
         final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bl.topMargin = dp(a, Glass.GAP_IN);

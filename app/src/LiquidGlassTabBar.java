@@ -206,9 +206,12 @@ final class LiquidGlassTabBar extends FrameLayout {
     private void updateStates() {
         for (int i = 0; i < ICON_COUNT; ++i) {
             final boolean on = i == selected;
+            final boolean was = tabs[i].isSelected();
             tabs[i].setSelected(on);
             tabs[i].setContentDescription(labels[i]);
             tabs[i].setBold(on);
+            // v0.3.6: TalkBack hears that the newly chosen tab is selected (no announcement for the first layout).
+            if (on && !was && i < count && isAttachedToWindow()) tabs[i].sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED);
         }
     }
 

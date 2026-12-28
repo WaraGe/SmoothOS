@@ -50,6 +50,7 @@ public class PairActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.window(this);
+        Ui.foldsReset();  // v0.3.6: this screen's accordions start from the first key (one independent counter per screen)
         tried = PairNotice.waiting;
         if (!PairNotice.waiting && !Starter.busy) Starter.paired = false;
         finder = new PairFinder(this, p -> heard = p);

@@ -496,6 +496,55 @@ final class ColorOs {
     }
 
     /**
+     * v0.3.6: battery level, charging and Android power-saving for the hero status badges. Sticky battery broadcast
+     * (no permission) + PowerManager.isPowerSaveMode(), cached for 20 s like the temperature read. An unreadable
+     * broadcast is level -1 (unknown, never shown); powerSave is only true when the system really says so.
+     */
+    static final class BatteryInfo {
+        final int level;          // 0..100, -1 when unknown
+        final boolean charging;
+        final boolean powerSave;
+
+        BatteryInfo(int level, boolean charging, boolean powerSave) {
+            this.level = level;
+            this.charging = charging;
+            this.powerSave = powerSave;
+        }
+    }
+
+    private static volatile BatteryInfo batteryInfo = new BatteryInfo(-1, false, false);
+    private static volatile long batteryInfoAt;
+
+    static BatteryInfo readBatteryInfo(Context c) {
+        try {
+            if (c == null) return new BatteryInfo(-1, false, false);
+            final long now = android.os.SystemClock.elapsedRealtime();
+            if (batteryInfoAt > 0 && now >= batteryInfoAt && now - batteryInfoAt < 20_000L) return batteryInfo;
+            int level = -1;
+            boolean charging = false;
+            final Intent i = c.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i != null) {
+                final int l = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, Integer.MIN_VALUE);
+                final int scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, Integer.MIN_VALUE);
+                if (l >= 0 && scale > 0 && l <= scale) level = Math.round(l * 100f / scale);
+                final int status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, Integer.MIN_VALUE);
+                charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+            }
+            boolean save = false;
+            try {
+                final android.os.PowerManager pm = (android.os.PowerManager) c.getApplicationContext().getSystemService(Context.POWER_SERVICE);
+                save = pm != null && pm.isPowerSaveMode();
+            } catch (RuntimeException ignored) {
+            }
+            batteryInfo = new BatteryInfo(level, charging, save);
+            batteryInfoAt = now;
+            return batteryInfo;
+        } catch (RuntimeException e) {
+            return new BatteryInfo(-1, false, false);
+        }
+    }
+
+    /**
      * v0.1.4: the thermal auto-pause state for display: the broker's hysteresis state when it is connected (its
      * STATUS bundle carries thermalPaused), otherwise the plain 40 °C threshold from the app's own battery read.
      * Off (false) whenever the toggle is off. Never blocks by itself; the broker is what actually pauses.
@@ -891,6 +940,8 @@ final class ColorOs {
     // ------------------------------------------------------------------ per-app refresh rate (no root, ColorOS 17)
 
     private static final String PREF_APP_RATE = "appRate.";
+    /** v0.3.6: the boot key (`bootKey`, written by checkReboot) when a saved preset was applied, for the hero badge. */
+    private static final String PREF_APP_RATE_BOOT = "appRateBoot.";
 
     /** What was last asked for each package (reference only: the system keeps it in memory and a reboot clears it).
      *  This list is also the saved preset that the one-tap re-apply button sends again; it is sorted by package. */
@@ -905,6 +956,35 @@ final class ColorOs {
             out.put(pkg, id);
         }
         return out;
+    }
+
+    /**
+     * v0.3.6: how many saved per-app presets were applied in another boot (ColorOS loses per-app rates on a reboot)
+     * and therefore have to be sent again. A preset with no recorded boot key (unknown) is not counted.
+     */
+    static int presetsNeedReapply(Context c) {
+        if (c == null) return 0;
+        final SharedPreferences p = prefs(c);
+        final String cur = bootKeyNow(c);
+        if (cur.isEmpty()) return 0;
+        int n = 0;
+        for (String pkg : appRates(c).keySet()) {
+            final String applied = p.getString(PREF_APP_RATE_BOOT + pkg, "");
+            if (Vrr.presetReapplyNeeded(true, applied, cur)) ++n;
+        }
+        return n;
+    }
+
+    /**
+     * v0.3.6: the boot key the re-apply badge compares — the kernel boot id when it is readable (same string
+     * checkReboot stores as bootKey), otherwise the bootKey saved at app start. Read on the main thread from the
+     * cached prefs, with no stale window before checkReboot finishes after a reboot.
+     */
+    private static String bootKeyNow(Context c) {
+        final String id = bootId();
+        if (Vrr.validBootId(id)) return id;
+        final String stored = prefs(c).getString("bootKey", "");
+        return stored == null ? "" : stored;
     }
 
     private static final class Sent {
@@ -1000,6 +1080,7 @@ final class ColorOs {
             int ok = 0, rejected = 0, unknown = 0, failed = 0;
             final StringBuilder bad = new StringBuilder();
             final int[] lines = {0};
+            final java.util.List<String> applied = new java.util.ArrayList<>();
             for (Map.Entry<String, Integer> e : saved.entrySet()) {
                 final String pkg = e.getKey();
                 final int id = e.getValue();
@@ -1009,12 +1090,22 @@ final class ColorOs {
                     badLine(bad, lines, pkg, r.why);
                 } else if (Boolean.TRUE.equals(r.accepted)) {
                     ++ok;
+                    applied.add(pkg);
                 } else if (Boolean.FALSE.equals(r.accepted)) {
                     ++rejected;
                     badLine(bad, lines, pkg, Lang.s("s_request_rejected"));
                 } else {
                     ++unknown;
+                    applied.add(pkg);
                 }
+            }
+            // v0.3.6: remember this boot for the presets that were sent (accepted or unreadable), so the hero badge
+            // only says a re-apply is needed after a real reboot; a refused / failed request keeps its old key.
+            final String bootNow = bootKeyNow(c);
+            if (!bootNow.isEmpty() && !applied.isEmpty()) {
+                final SharedPreferences.Editor be = prefs(c).edit();
+                for (String pkg : applied) be.putString(PREF_APP_RATE_BOOT + pkg, bootNow);
+                be.apply();
             }
             final Vrr.ActiveMode m = readActiveMode();
             final StringBuilder msg = new StringBuilder(Lang.f("s_preset_reapplied", saved.size(), ok, rejected, unknown, failed));
@@ -1029,8 +1120,15 @@ final class ColorOs {
 
     private static Result appRateResult(Context c, String pkg, int rateId, Boolean accepted) {
         if (accepted == null || accepted) {  // a refused request is not kept as an assignment
-            if (rateId == Vrr.RATE_OFF) prefs(c).edit().remove(PREF_APP_RATE + pkg).apply();
-            else prefs(c).edit().putInt(PREF_APP_RATE + pkg, rateId).apply();
+            if (rateId == Vrr.RATE_OFF) prefs(c).edit().remove(PREF_APP_RATE + pkg).remove(PREF_APP_RATE_BOOT + pkg).apply();
+            else {
+                final SharedPreferences.Editor e = prefs(c).edit().putInt(PREF_APP_RATE + pkg, rateId);
+                // v0.3.6: record the boot this preset was sent in (unknown boot key -> no recorded key, never guessed)
+                final String bootNow = bootKeyNow(c);
+                if (!bootNow.isEmpty()) e.putString(PREF_APP_RATE_BOOT + pkg, bootNow);
+                else e.remove(PREF_APP_RATE_BOOT + pkg);
+                e.apply();
+            }
         }
         final Vrr.ActiveMode m = readActiveMode();
         final String target = rateId == Vrr.RATE_OFF ? Lang.s("s_app_rate_off") : Vrr.rateHz(rateId) + "Hz";
@@ -1223,7 +1321,12 @@ final class ColorOs {
         int n = 0;
         for (Map.Entry<String, ?> x : all.entrySet()) {
             final String key = x.getKey();
-            if (key == null || !key.startsWith(PREF_APP_RATE)) continue;
+            if (key == null) continue;
+            if (key.startsWith(PREF_APP_RATE_BOOT)) {
+                e.remove(key);  // v0.3.6: the boot key of a preset that is going
+                continue;
+            }
+            if (!key.startsWith(PREF_APP_RATE)) continue;
             final String pkg = key.substring(PREF_APP_RATE.length());
             if (x.getValue() instanceof Integer && Vrr.validPreset(pkg, (Integer) x.getValue())) ++n;
             e.remove(key);
@@ -1249,6 +1352,7 @@ final class ColorOs {
             final Object v = all.get(key);
             if (v instanceof Integer && Vrr.validPreset(pkg, (Integer) v)) ++n;
             e.remove(key);
+            e.remove(PREF_APP_RATE_BOOT + pkg);  // v0.3.6: the boot key goes with the preset
         }
         e.apply();
         return n;
@@ -1865,7 +1969,7 @@ final class ColorOs {
             // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.
             final SharedPreferences.Editor pe = prefs(c).edit();
             for (String k : new java.util.ArrayList<>(prefs(c).getAll().keySet()))
-                if (k != null && k.startsWith(PREF_APP_RATE)) pe.remove(k);
+                if (k != null && (k.startsWith(PREF_APP_RATE) || k.startsWith(PREF_APP_RATE_BOOT))) pe.remove(k);
             int presets = 0;
             if (cfg.appRates != null) for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
                 if (presets >= Vrr.APP_PRESET_MAX) break;

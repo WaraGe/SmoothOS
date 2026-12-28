@@ -52,13 +52,70 @@ final class Packs {
     private static final String STATE = "engineState", STATE_DETAIL = "engineDetail";
     /** v0.2.2 audit: the temp file an engine change is written to before the atomic rename. */
     private static final String NEXT = "engine-new.dll";
+    /** v0.3.6: the engine file in use and the one before it, by name in the app's files directory. */
+    private static final String ENGINE_FILE = "engine.dll", BEFORE_FILE = "engine-before.dll";
 
-    private static File file(Context c) {
-        return new File(c.getFilesDir(), "engine.dll");
+    /**
+     * v0.3.6: the file operations the engine files need, behind one small interface. The app uses the real files
+     * directory ({@link Disk}); the JVM test (PacksFsTest) swaps in an in-memory fake disk and drives the real
+     * load / recover / customOff code paths.
+     */
+    interface Fs {
+        boolean exists(String name);
+
+        byte[] read(String name, int max) throws IOException;
+
+        void write(String name, byte[] data) throws IOException;
+
+        void delete(String name);
+
+        void move(String from, String to) throws IOException;
     }
 
-    private static File old(Context c) {
-        return new File(c.getFilesDir(), "engine-before.dll");
+    /** The real app files directory. */
+    private static final class Disk implements Fs {
+        private final File dir;
+
+        Disk(File dir) {
+            this.dir = dir;
+        }
+
+        private File at(String name) {
+            return new File(dir, name);
+        }
+
+        @Override
+        public boolean exists(String name) {
+            return at(name).exists();
+        }
+
+        @Override
+        public byte[] read(String name, int max) throws IOException {
+            return Pack.read(at(name), max);
+        }
+
+        @Override
+        public void write(String name, byte[] data) throws IOException {
+            Files.write(at(name).toPath(), data);
+        }
+
+        @Override
+        public void delete(String name) {
+            at(name).delete();
+        }
+
+        @Override
+        public void move(String from, String to) throws IOException {
+            Files.move(at(from).toPath(), at(to).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        }
+    }
+
+    /** v0.3.6: the disk in use. null means the app's real files directory; only the JVM FakeFs test sets a fake one. */
+    static volatile Fs fs;
+
+    private static Fs files(Context c) {
+        final Fs f = fs;
+        return f != null ? f : new Disk(c.getFilesDir());
     }
 
     /** v0.3.4: one atomic (kind, detail) snapshot of the engine-file state; never null. */
@@ -172,9 +229,9 @@ final class Packs {
     }
 
     /** v0.3.2: an engine file signed by the maker of this app. Recovery keeps such a backup even when custom engines are off. */
-    private static boolean official(Context c, File f) {
+    private static boolean official(Context c, String name) {
         try (InputStream in = c.getAssets().open("engine.cer")) {
-            return Pack.officialDll(Pack.read(f, Pack.MAX), Pack.key(in));
+            return Pack.officialDll(files(c).read(name, Pack.MAX), Pack.key(in));
         } catch (IOException | RuntimeException e) {
             return false;
         }
@@ -216,15 +273,15 @@ final class Packs {
     }
 
     /** v0.3.4: the file work of custom(false), off the main thread: keep or drop the leftover backup, take out a foreign engine. */
-    private static void customOff(Context c) {
+    static void customOff(Context c) {
         synchronized (Packs.class) {
-            final File o = old(c);
-            final boolean exists = o.exists();
+            final Fs d = files(c);
+            final boolean exists = d.exists(BEFORE_FILE);
             if (before != null) {
                 // v0.3.3: the keep/delete decision is a pure function (Vrr.engineBackupKeep), checked in VrrTest.
                 if (!Vrr.engineBackupKeep(true, !before.maker.isEmpty(), exists, false)) {
                     before = null;
-                    if (exists) o.delete();
+                    if (exists) d.delete(BEFORE_FILE);
                 }
             } else if (exists) {
                 // v0.3.1 audit: a backup whose engine is not known in memory (e.g. left by an interrupted restore)
@@ -232,8 +289,8 @@ final class Packs {
                 // v0.3.2 audit: an official engine left in engine-before.dll is not a custom one — keep it for
                 // recovery. Only a custom or unreadable backup goes, and with it the missing-engine state that
                 // described it. v0.3.4: the read + RSA check (official) runs here on the background thread.
-                if (!Vrr.engineBackupKeep(false, false, true, official(c, o))) {
-                    o.delete();
+                if (!Vrr.engineBackupKeep(false, false, true, official(c, BEFORE_FILE))) {
+                    d.delete(BEFORE_FILE);
                     final State st = state;
                     if (st.kind == Vrr.ENGINE_ABSENT) clearState(c);
                 }
@@ -274,10 +331,11 @@ final class Packs {
      * load(). Only a read or move failure (transient) keeps it for the next load; the decision is the pure function
      * Vrr.engineBackupRetry, checked by VrrTest.
      */
-    private static boolean recover(Context c, File o, File f, int unusableState, String unusableDetail) {
+    private static boolean recover(Context c, int unusableState, String unusableDetail) {
+        final Fs disk = files(c);
         final byte[] dll;
         try {
-            dll = Pack.read(o, Pack.MAX);
+            dll = disk.read(BEFORE_FILE, Pack.MAX);
         } catch (IOException | RuntimeException e) {
             // could not read the backup file (a disk error): transient, keep it and retry on the next load
             final String other = clipMessage(why(e));
@@ -299,7 +357,7 @@ final class Packs {
             final boolean drop = Vrr.engineBackupRetry(true, false, true) == Vrr.BACKUP_DROP;
             final int kind = drop ? Vrr.ENGINE_CORRUPT : unusableState;
             if (drop) {
-                o.delete();
+                disk.delete(BEFORE_FILE);
                 rememberState(c, kind, d + " · " + t("복구할 수 없는 백업이라 정리했습니다.", "Removed because the backup could not be restored."));
             } else {
                 rememberState(c, kind, d);
@@ -309,7 +367,7 @@ final class Packs {
             return false;
         }
         try {
-            move(o, f);
+            disk.move(BEFORE_FILE, ENGINE_FILE);
         } catch (IOException | RuntimeException e) {
             final String other = clipMessage(why(e));
             // a move failure is transient: keep engine-before.dll for the next load (Vrr.engineBackupRetry → KEEP)
@@ -332,10 +390,10 @@ final class Packs {
 
     /** What was put in before this process started. Not on the main thread. */
     static synchronized void load(Context c) {
+        final Fs disk = files(c);
         // v0.2.2 audit: a temp file left behind by an interrupted take() (process killed between write and rename) is
         // removed here instead of staying in the files directory for good.
-        final File leftover = new File(c.getFilesDir(), NEXT);
-        if (leftover.exists()) leftover.delete();
+        if (disk.exists(NEXT)) disk.delete(NEXT);
         if (!stateLoaded) {
             stateLoaded = true;
             if (Link.prefs != null) {
@@ -348,9 +406,8 @@ final class Packs {
                 recoveredKo = rk == null ? "" : rk;
             }
         }
-        final File f = file(c), o = old(c);
         // v0.3.2 audit: one pure decision (Vrr.engineFix) for what the files on disk call for.
-        final int fix = Vrr.engineFix(pack != null, f.exists(), o.exists());
+        final int fix = Vrr.engineFix(pack != null, disk.exists(ENGINE_FILE), disk.exists(BEFORE_FILE));
         if (fix == Vrr.ENGINE_FIX_READ && pack != null) {
             // the engine in memory is in use and its file is there: nothing to read; a leftover state in the
             // preferences (e.g. saved before a take() that ran before the first load()) is stale now.
@@ -373,7 +430,7 @@ final class Packs {
                 before = null;
                 Link.prefs.edit().putBoolean("foreign", false).apply();
             }
-            final boolean inUseNow = recover(c, o, f, Vrr.ENGINE_ABSENT, "");
+            final boolean inUseNow = recover(c, Vrr.ENGINE_ABSENT, "");
             // v0.3.4: the recovery notice is decided by Vrr.recoveredNotice: cleared when nothing was recovered,
             // prefixed with the custom-engine-taken-out sentence when a vanished custom engine came back official.
             final boolean customOut = inUseNow && wasForeign && pack != null && pack.maker.isEmpty();
@@ -407,11 +464,11 @@ final class Packs {
         try {
             // v0.2.2 audit: read at most Pack.MAX bytes; Files.readAllBytes read a whole (possibly huge) file first and
             // checked the size only after it was all in memory.
-            final Pack p = open(c, Pack.read(f, Pack.MAX));
-            if (o.exists()) try {
-                before = open(c, Pack.read(o, Pack.MAX));
+            final Pack p = open(c, disk.read(ENGINE_FILE, Pack.MAX));
+            if (disk.exists(BEFORE_FILE)) try {
+                before = open(c, disk.read(BEFORE_FILE, Pack.MAX));
             } catch (IOException e) {  // the app has overtaken this one
-                o.delete();
+                disk.delete(BEFORE_FILE);
             }
             pack = p;
             clearState(c);  // a sound engine.dll is in use again
@@ -421,19 +478,19 @@ final class Packs {
             final boolean overtaken = e instanceof Pack.Overtaken;
             final boolean wasForeign = Link.prefs != null && Link.prefs.getBoolean("foreign", false);
             final String reason = clipMessage(why(e));
-            f.delete();
+            disk.delete(ENGINE_FILE);
             // v0.3.1 audit: the flag described the files just deleted; keeping it made a later official engine's load
             // failure claim that a custom engine had been taken out.
             Link.prefs.edit().putBoolean("foreign", false).apply();
             if (overtaken) {
                 // an update of the app has overtaken it, as a rule: quiet, as before
-                o.delete();
+                disk.delete(BEFORE_FILE);
                 problem = "";
                 clearState(c);
                 rememberRecovered(c, "", "");
                 Link.engine();
-            } else if (o.exists()) {
-                final boolean ok = recover(c, o, f, Vrr.ENGINE_CORRUPT, reason);
+            } else if (disk.exists(BEFORE_FILE)) {
+                final boolean ok = recover(c, Vrr.ENGINE_CORRUPT, reason);
                 if (ok) {
                     // v0.3.2 engine recovery: the damaged engine.dll is gone and the previous engine left in
                     // engine-before.dll is back in place.
@@ -538,7 +595,7 @@ final class Packs {
             busy = true;
         }
         problem = "";
-        final File next = new File(c.getFilesDir(), NEXT);
+        final Fs d = files(c);
         boolean restoreFailed = false;
         String restoreWhy = "";
         try {
@@ -547,17 +604,17 @@ final class Packs {
             if (dll == null) throw new IOException(t("엔진 파일이 비어 있습니다.", "The engine file is empty."));
             final Pack p = open(c, dll);
             if (want != 0 && p.number != want) throw new IOException(t("받은 엔진의 번호가 다릅니다: ", "The engine has another number: ") + p.number);
-            Files.write(next.toPath(), p.dll);
+            d.write(NEXT, p.dll);
             synchronized (Packs.class) {
                 final Pack was = pack;
                 boolean movedOld = false;
                 try {
                     if (was != null && !was.id.equals(p.id)) {
-                        move(file(c), old(c));
+                        d.move(ENGINE_FILE, BEFORE_FILE);
                         movedOld = true;
                         before = was;
                     }
-                    move(next, file(c));
+                    d.move(NEXT, ENGINE_FILE);
                 } catch (IOException | RuntimeException e) {
                     // v0.3.0 audit: if putting the new engine in place fails after the old one was moved aside, put
                     // the old engine file back now.
@@ -567,7 +624,7 @@ final class Packs {
                     // still holds the old engine: never keep pack = was as if it were in use.
                     if (movedOld) {
                         try {
-                            move(old(c), file(c));
+                            d.move(BEFORE_FILE, ENGINE_FILE);
                             before = null;
                         } catch (IOException | RuntimeException restore) {
                             restoreFailed = true;
@@ -584,7 +641,7 @@ final class Packs {
                 // v0.3.2 audit: starting from the engine in the app (no engine before the new one), an old
                 // engine-before.dll still on disk is an orphan from an earlier failed restore; it must not later
                 // look like the engine before the new one.
-                if (before == null && old(c).exists()) old(c).delete();
+                if (before == null && d.exists(BEFORE_FILE)) d.delete(BEFORE_FILE);
                 clearState(c);  // a new engine is in place: an old damaged / failed-rollback state no longer applies
                 // v0.3.3 audit: clear the recovery notice only when an engine really went in (a failed take that kept
                 // the engine in place no longer wipes it).
@@ -613,12 +670,8 @@ final class Packs {
             busy = false;
             // v0.2.2 audit: a temp file that was not renamed into place (failed move, wrong number, refused engine) is
             // removed instead of leaking in the files directory.
-            if (next.exists()) next.delete();
+            if (d.exists(NEXT)) d.delete(NEXT);
         }
-    }
-
-    private static void move(File from, File to) throws IOException {
-        Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     /** Back to the engine before, or to the one in the app. `why`: it kept stopping; "" if the user wants it so. */
@@ -645,12 +698,13 @@ final class Packs {
             pack = null;
             before = null;
             rememberRecovered(c, "", "");
-            file(c).delete();
+            final Fs d = files(c);
+            d.delete(ENGINE_FILE);
             boolean restoreFailed = false;
             String restoreWhy = "";
             if (to != null) {
                 try {
-                    move(old(c), file(c));
+                    d.move(BEFORE_FILE, ENGINE_FILE);
                     pack = to;
                 } catch (IOException | RuntimeException e) {  // then the one in the app
                     // v0.3.1 audit: this restore failure used to be silent whenever `why` was empty (the user's "go
@@ -661,8 +715,8 @@ final class Packs {
                     restoreFailed = true;
                     restoreWhy = clipMessage(why(e));
                 }
-            } else if (old(c).exists()) {
-                old(c).delete();  // an orphan backup with no engine before it
+            } else if (d.exists(BEFORE_FILE)) {
+                d.delete(BEFORE_FILE);  // an orphan backup with no engine before it
             }
             if (restoreFailed) {
                 rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, restoreWhy);
@@ -707,6 +761,27 @@ final class Packs {
         final SharedPreferences.Editor e = Link.prefs.edit();
         for (String k : Link.prefs.getAll().keySet()) if (k.startsWith(Link.CHOICE + "FG_")) e.remove(k);
         e.apply();
+    }
+
+    /**
+     * v0.3.6: starts the JVM FakeFs test (PacksFsTest) from a clean slate. Nothing in the app calls this; the test
+     * swaps in a fake {@link Fs} right after it and drives the real load / recover / customOff code.
+     */
+    static void resetForTest() {
+        synchronized (Packs.class) {
+            pack = null;
+            before = null;
+            own = null;
+            number = 0;
+            problem = "";
+            busy = false;
+            asking = null;
+            state = new State(Vrr.ENGINE_OK, "");
+            stateLoaded = false;
+            recovered = "";
+            recoveredKo = "";
+            fs = null;
+        }
     }
 
     private Packs() {

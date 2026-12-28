@@ -187,7 +187,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 35;
+    static final int VERSION_CODE = 36;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2522,6 +2522,39 @@ final class Vrr {
      * (NaN, outside -40..100 °C) never pauses — the existing behaviour stays and a bad read cannot block votes.
      * Turning the toggle off always clears the pause. Manual votes never go through this.
      */
+    /**
+     * v0.3.6: whether a saved per-app refresh-rate preset has to be sent again after a reboot. ColorOS keeps per-app
+     * rates in memory only, so the boot key stored when the preset was applied (`appRateBoot.<pkg>`) differs from the
+     * current one once the device restarted. An unknown key on either side is never shown as needing a re-apply —
+     * only a real, recorded difference counts (no made-up warning, no fake green light).
+     */
+    static boolean presetReapplyNeeded(boolean hasPreset, String appliedBootKey, String curBootKey) {
+        if (!hasPreset) return false;
+        if (appliedBootKey == null || appliedBootKey.isEmpty() || curBootKey == null || curBootKey.isEmpty()) return false;
+        return !appliedBootKey.equals(curBootKey);
+    }
+
+    /**
+     * v0.3.6: the short hero status badges under the 42 sp rate — only states that are really true right now:
+     * presets lost to a reboot (N), thermal auto-pause engaged, Android power saving, or a battery under the 15 %
+     * automatic re-vote floor while not charging. Nothing to say is "" (no placeholder or fake green light).
+     */
+    static String heroBadges(int reapplyCount, boolean thermalPaused, boolean powerSave, int batteryPct, boolean charging) {
+        final StringBuilder b = new StringBuilder();
+        if (reapplyCount > 0) joinBadge(b, Lang.f("s_badge_reapply", reapplyCount));
+        if (thermalPaused) joinBadge(b, Lang.s("s_badge_thermal"));
+        if (powerSave) joinBadge(b, Lang.s("s_badge_powersave"));
+        if (batteryPct >= 0 && batteryPct < BATTERY_FLOOR && !charging) joinBadge(b, Lang.f("s_badge_low_battery", batteryPct));
+        return b.toString();
+    }
+
+    /** One badge after another, separated by a middle dot; an empty badge is skipped. */
+    private static void joinBadge(StringBuilder b, String s) {
+        if (s == null || s.isEmpty()) return;
+        if (b.length() > 0) b.append(" · ");
+        b.append(s);
+    }
+
     static boolean thermalPaused(boolean enabled, boolean wasPaused, float tempC) {
         if (!enabled) return false;
         if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return false;

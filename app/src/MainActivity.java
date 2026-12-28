@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
 
     private Ui.Frames frames;
     private TextView state, detail, hero, summary;
+    private TextView heroBadges;  // v0.3.6: real-state pills under the hero (reboot re-apply · thermal pause · power saving)
     private Button heroCta;
     private boolean heroLive;
     private ScrollView scroll;
@@ -174,6 +175,8 @@ public class MainActivity extends Activity {
         Starter.prepareFolder(this);
         applyWindowTheme();
         if (b != null) page = b.getInt("page");
+        // v0.3.6: open accordions come back after a process restart as well (in-process rebuilds keep them in Ui).
+        Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
         build();
         wake(getIntent());
     }
@@ -196,6 +199,7 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putInt("page", page);
+        b.putStringArrayList("folds", Ui.foldsSave());  // v0.3.6: open accordions survive rotation and recreation
     }
 
     @Override
@@ -223,6 +227,7 @@ public class MainActivity extends Activity {
         cfgWidthDp = getResources().getConfiguration().screenWidthDp;
         shown = null;
         listed = null;
+        Ui.foldsReset();  // v0.3.6: accordion keys are given out in this build order, so their open state is kept
         frames = new Ui.Frames(this);
         state = Ui.bold(this, "", Glass.STATE_SP, Ui.TEXT);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -251,6 +256,12 @@ public class MainActivity extends Activity {
         summary = Ui.summary(this, "", Ui.DIM);
         now.addView(summary);
         Ui.gap(summary, Glass.GAP_IN);
+        // v0.3.6: status pills under the hero, shown only while a real state is true (reboot re-apply needed, thermal
+        // auto-pause, Android power saving, battery under the 15 % re-vote floor). No placeholder green light.
+        heroBadges = Ui.statusBadge(this, "");
+        heroBadges.setVisibility(View.GONE);
+        now.addView(heroBadges);
+        Ui.gap(heroBadges, Glass.GAP_IN);
         now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, wide ? 18 : 14)));
         Ui.gap(frames, Glass.GAP_GROUP);
         now.addView(state);
@@ -343,6 +354,7 @@ public class MainActivity extends Activity {
         if (page != to) scroll.scrollTo(0, 0);
         page = to;
         for (int i = 0; i < pages.length; ++i) Ui.show(pages[i], i == to);
+        if (pages[to] != null) pages[to].setAccessibilityPaneTitle(Lang.s(TAB_KEYS[to]));  // v0.3.6: TalkBack names the new page
         if (bar != null) bar.setSelected(to, true);
     }
 
@@ -2865,6 +2877,14 @@ public class MainActivity extends Activity {
         final boolean rootedNow = ColorOs.rootChecked && ColorOs.rootOk;
         Ui.say(summary, Lang.f("s_hero_summary", Lang.f("s_hero_battery", batteryTxt), Lang.f("s_hero_active", activeTxt),
                 Lang.s(rootedNow ? "s_hero_root" : "s_hero_stock")));
+        // v0.3.6: only real states become badges — a recorded reboot lost the saved presets, thermal auto-pause is
+        // on, Android power saving is on, or the battery is under the 15 % automatic re-vote floor while not charging.
+        final ColorOs.BatteryInfo batteryInfo = ColorOs.readBatteryInfo(this);
+        final String badges = Vrr.heroBadges(ColorOs.presetsNeedReapply(this),
+                ColorOs.thermalPausedNow(this, Link.prefs.getBoolean("thermalPause", false), batteryC),
+                batteryInfo.powerSave, batteryInfo.level, batteryInfo.charging);
+        Ui.show(heroBadges, !badges.isEmpty());
+        if (!badges.isEmpty()) Ui.say(heroBadges, badges);
         heroCta.setText(live ? Lang.s("s_hero_apply") : recoveryButton(recovery));
         final boolean ctaOn = live ? !ColorOs.busy && !acting : recovery != RecoveryStep.BUSY && !Starter.busy;
         heroCta.setEnabled(ctaOn);
