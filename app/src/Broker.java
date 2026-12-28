@@ -60,7 +60,11 @@ public class Broker extends Binder {
     /** v0.1.4: thermal auto-pause toggle (from the app, default OFF), its hysteresis state and the cached battery temperature. */
     volatile boolean thermalPause, thermalPaused;
     volatile float batteryTempC = Float.NaN;
+    /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" or "" (unreadable); STATUS carries it. */
+    volatile String batteryTempSource = "";
     private volatile long batteryTempAt;
+    // v0.1.5: at most one dumpsys battery fallback read in flight; it runs on the asks thread, never on the main one.
+    private final java.util.concurrent.atomic.AtomicBoolean batteryDumpPending = new java.util.concurrent.atomic.AtomicBoolean();
     volatile int revoteCooldownSec = 20;
     volatile long lastRevoteAt, revoteWindowStart;
     volatile int revotesInWindow, revotesTotal;
@@ -328,6 +332,7 @@ public class Broker extends Binder {
             b.putBoolean("thermalPause", thermalPause);
             b.putBoolean("thermalPaused", thermalPaused);
             b.putFloat("batteryTempC", batteryTempC);
+            b.putString("batteryTempSource", batteryTempSource);
             b.putInt("revotes", revotesTotal);
             b.putInt("revotesWindow", revotesInWindow);
             b.putLong("lastRevoteAt", lastRevoteAt);
@@ -792,6 +797,10 @@ public class Broker extends Binder {
     /**
      * v0.1.4: battery temperature (°C) from sysfs as the shell (no Context here), cached 20 s; NaN when unreadable.
      * A value outside the sane range is kept as NaN, so a junk reading can never pause anything.
+     * v0.1.5: when the sysfs read fails (SELinux may deny the adb shell), fall back to `dumpsys battery`'s
+     * `temperature: NNN` line (0.1 °C units, Vrr.parseDumpsysBatteryTemp). That fallback runs on the asks thread,
+     * at most one at a time, and its answer is cached 20 s like sysfs; until it lands the last known value is kept
+     * (NaN on a first failure), so an unreadable temperature still never pauses. STATUS reports the source.
      */
     private float readBatteryTempC() {
         final long now = SystemClock.elapsedRealtime();
@@ -801,9 +810,35 @@ public class Broker extends Binder {
             v = Vrr.parseBatteryTempTenths(Files.readString(new File("/sys/class/power_supply/battery/temp").toPath()));
         } catch (Throwable ignored) {
         }
-        batteryTempC = v;
-        batteryTempAt = now;
-        return v;
+        if (!Float.isNaN(v)) {
+            batteryTempC = v;
+            batteryTempSource = Vrr.SRC_SYSFS;
+            batteryTempAt = now;
+            return v;
+        }
+        batteryTempAt = now;  // schedule the fallback at most once per 20 s, not on every tick
+        if (batteryDumpPending.compareAndSet(false, true)) {
+            try {
+                asks.execute(() -> {
+                    try {
+                        final float dv = Vrr.parseDumpsysBatteryTemp(ask("/system/bin/dumpsys", "battery"));
+                        batteryTempC = dv;
+                        batteryTempSource = Float.isNaN(dv) ? "" : Vrr.SRC_DUMPSYS;
+                    } catch (Throwable e) {
+                        batteryTempC = Float.NaN;
+                        batteryTempSource = "";
+                    } finally {
+                        batteryTempAt = SystemClock.elapsedRealtime();
+                        batteryDumpPending.set(false);
+                    }
+                });
+            } catch (RuntimeException | Error e) {  // executor rejected: never stay pending for good
+                batteryDumpPending.set(false);
+                batteryTempC = Float.NaN;
+                batteryTempSource = "";
+            }
+        }
+        return batteryTempC;  // last known reading (NaN until a first fallback answer lands)
     }
 
     /** SmoothOS: sends the 120 Hz vote again when the display has dropped during interpolation. Main thread. */

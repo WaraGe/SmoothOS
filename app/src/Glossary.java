@@ -12,7 +12,9 @@ final class Glossary {
     static final String[] IDS = {
             "touchidle", "adfr", "oplusscreenmode", "floor", "priority_memc", "bind_mount", "timestats", "soft_reboot",
             // v0.1.1: every Doctor row now has at least one plain-language term (rows 1 and 4 used to have none).
-            "helper", "active_mode"
+            "helper", "active_mode",
+            // v0.1.5: the ColorOS refresh-rate priority reference table (dsk66625 material, marked unverified on OPD2515).
+            "priority_table"
     };
 
     /** Terms shown beside each 120Hz Doctor row; the index is Vrr.DOC_HELPER .. Vrr.DOC_FPS. */
@@ -20,7 +22,7 @@ final class Glossary {
             {"helper"},                           // DOC_HELPER (v0.1.1)
             {"touchidle", "adfr"},                // DOC_TOUCH
             {"bind_mount"},                       // DOC_CONFIG
-            {"active_mode"},                      // DOC_ACTIVE (v0.1.1)
+            {"active_mode", "priority_table"},   // DOC_ACTIVE (v0.1.1; v0.1.5 priority reference table)
             {"floor"},                            // DOC_SETTINGS
             {"priority_memc", "oplusscreenmode"}, // DOC_VOTE
             {"timestats"}                         // DOC_FPS

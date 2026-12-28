@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 14"), "export writes versionCode 14: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 15"), "export writes versionCode 15: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 14,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 14", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 15,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 15", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 14", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 15", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 14", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 15", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1260,8 +1260,8 @@ public class VrrTest {
     }
 
     private static void v007() {
-        // --- glossary: 10 terms (v0.1.1 added helper and active_mode), each with a name, a one-line core and a one-line caveat in all six languages
-        is(Glossary.IDS.length, 10);
+        // --- glossary: 11 terms (v0.1.1 added helper and active_mode; v0.1.5 added priority_table), each with a name, a one-line core and a one-line caveat in all six languages
+        is(Glossary.IDS.length, 11);
         final java.util.HashSet<String> ids = new java.util.HashSet<>();
         for (String id : Glossary.IDS) yes(ids.add(id), "unique glossary id " + id);
         final java.util.HashSet<String> covered = new java.util.HashSet<>();
@@ -1282,7 +1282,7 @@ public class VrrTest {
         is(java.util.Arrays.toString(Glossary.termsForDocRow(5)), "[priority_memc, oplusscreenmode]");
         is(java.util.Arrays.toString(Glossary.termsForDocRow(6)), "[timestats]");
         is(java.util.Arrays.toString(Glossary.termsForDocRow(0)), "[helper]");
-        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode, priority_table]");
         is(Glossary.termsForDocRow(-1).length, 0);
         is(Glossary.termsForDocRow(99).length, 0);
         d1[0] = "mutated";
@@ -1634,8 +1634,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 14);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 14"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 15);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 15"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1648,7 +1648,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.5"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1970,8 +1970,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 14);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 14"), "versionCode 14 in export");
+        is(Vrr.VERSION_CODE, 15);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 15"), "versionCode 15 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1982,7 +1982,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names 0.1.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.5"), "what's new title names the current version in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2193,12 +2193,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title is v0.1.3");
-        yes(Lang.s("s_credit_text").contains("v0.1.4"), "credit text names v0.1.3");
+        yes(Lang.s("s_whats_new_title").contains("0.1.5"), "what's new title is the current version");
+        yes(Lang.s("s_credit_text").contains("v0.1.5"), "credit text names the current version");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.4"), "credit text names v0.1.3 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.4"), "what's new title names v0.1.3 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.5"), "credit text names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.5"), "what's new title names the current version in " + code);
         }
         Lang.set("system");
 
@@ -2353,11 +2353,11 @@ public class VrrTest {
 
     private static void v011() {
         // --- glossary now covers every Doctor row (helper and active_mode added in v0.1.1)
-        is(Glossary.IDS.length, 10);
+        is(Glossary.IDS.length, 11);
         for (int r = 0; r < Vrr.DOC_ROWS; ++r)
             yes(Glossary.termsForDocRow(r).length > 0, "every Doctor row has a glossary term: row " + r);
         is(java.util.Arrays.toString(Glossary.termsForDocRow(0)), "[helper]");
-        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode]");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(3)), "[active_mode, priority_table]");
         yes(Glossary.known("helper") && Glossary.known("active_mode"), "new glossary ids known");
 
         // --- docDetailText: out-of-range row returns "" (used to land on the FPS text); docKeysSummary(null) safe
@@ -2500,8 +2500,9 @@ public class VrrTest {
         nullCfg.theme = null;
         nullCfg.language = null;
         final String exported = Vrr.exportBackup(nullCfg);
-        yes(exported.contains("\"theme\": \"\"") && exported.contains("\"language\": \"\""), "null theme/language export as empty strings");
-        no(Vrr.parseBackup(exported).ok, "empty theme is refused on restore");
+        // v0.1.5 audit: a null theme/language now exports as the default "system" so an export always round-trips
+        yes(exported.contains("\"theme\": \"system\"") && exported.contains("\"language\": \"system\""), "null theme/language export as the defaults");
+        yes(Vrr.parseBackup(exported).ok, "defaulted theme/language restore cleanly");
         final Vrr.Config inc = new Vrr.Config();
         inc.appRates.put("com.ev\u0001il", Vrr.RATE_120);
         final Vrr.Diff diff = Vrr.diffBackup(new Vrr.Config(), inc);
@@ -3010,6 +3011,168 @@ public class VrrTest {
         return m;
     }
 
+
+    private static void v015() {
+        // --- v0.1.5: six-language strings for the battery reading source, the priority reference table and the OTA note
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_status_battery_src", "g_priority_table_name", "g_priority_table_core",
+                    "g_priority_table_caveat", "s_vote_ota_note"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.5 key " + key + " in " + code);
+            }
+            final String srcLine = Lang.f("s_status_battery_src", "31.5°C", "sysfs");
+            yes(srcLine.contains("31.5°C") && srcLine.contains("sysfs"), "battery source line format in " + code);
+            final String core = Lang.s("g_priority_table_core");
+            yes(core.contains("80") && core.contains("70") && core.contains("130") && core.contains("PRIORITY_MEMC"),
+                    "priority table core carries the chain (130/80/70/PRIORITY_MEMC) in " + code);
+            final String cav = Lang.s("g_priority_table_caveat");
+            yes(cav.contains("dsk66625") && cav.contains("OPD2515"), "priority table caveat names source and unverified device in " + code);
+            yes(Lang.s("s_vote_ota_note").contains("OTA") && Lang.s("s_vote_ota_note").contains("dsk66625"),
+                    "OTA note names OTA and source in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.5"), "what's new names v0.1.5 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.5") && Lang.s("s_credit_text").contains("v0.1.4"),
+                    "credit text names v0.1.5 and keeps history in " + code);
+        }
+        Lang.set("ko");
+
+        // --- v0.1.5: reading source whitelist and the shared battery line
+        is(Vrr.batterySource("sysfs"), "sysfs");
+        is(Vrr.batterySource("dumpsys"), "dumpsys");
+        is(Vrr.batterySource("broadcast"), "broadcast");
+        is(Vrr.batterySource(""), "");
+        is(Vrr.batterySource(null), "");
+        is(Vrr.batterySource("sysfs\nfake"), "");
+        is(Vrr.batteryLine(31.5f, "sysfs"), Lang.f("s_status_battery_src", "31.5°C", "sysfs"));
+        yes(Vrr.batteryLine(31.5f, "dumpsys").contains("dumpsys"), "dumpsys source shown");
+        is(Vrr.batteryLine(31.5f, "unknown"), "배터리 31.5°C");
+        is(Vrr.batteryLine(31.5f, null), "배터리 31.5°C");
+        is(Vrr.batteryLine(Float.NaN, "sysfs"), "배터리 미확인");
+        is(Vrr.batteryLine(100.1f, "broadcast"), "배터리 미확인");
+
+        // --- v0.1.5: parseDumpsysBatteryTemp — strict `temperature: NNN` (0.1 °C) from `dumpsys battery`
+        final String dump = "Current Battery Service state:\n"
+                + "  AC powered: false\n  USB powered: true\n  Max charging current: 500000\n"
+                + "  status: 2\n  health: 2\n  present: true\n  level: 77\n  scale: 100\n  voltage: 4032\n"
+                + "  temperature: 315\n  technology: Li-ion\n";
+        is(Vrr.parseDumpsysBatteryTemp(dump), 31.5f);
+        is(Vrr.parseDumpsysBatteryTemp("  temperature: 315\r\n"), 31.5f);
+        is(Vrr.parseDumpsysBatteryTemp("temperature: 315"), 31.5f);
+        is(Vrr.parseDumpsysBatteryTemp("\t temperature:\t350 \t\n"), 35.0f);
+        is(Vrr.parseDumpsysBatteryTemp("temperature: -50"), -5.0f);
+        is(Vrr.parseDumpsysBatteryTemp("temperature: -400"), -40.0f);
+        is(Vrr.parseDumpsysBatteryTemp("temperature: 1000"), 100.0f);
+        is(Vrr.parseDumpsysBatteryTemp("temperature: 0"), 0.0f);
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: 1001")), "100.1 C refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: -401")), "-40.1 C refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: 12345")), "five digits refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("  temperature: 31.5\n")), "decimal refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: +315")), "plus sign refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: 315 mC")), "trailing text refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature:")), "empty value refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: -")), "lone minus refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: 315\ntemperature: 316")), "two lines are ambiguous");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("temperature: 315\n  temperature: 315")), "duplicate lines refused too");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("  temperatureX: 315")), "other key refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("level: 50\n  voltage: 4000\n")), "missing line refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("")), "empty refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp(null)), "null refused");
+        // a line cut off by the 64 KiB scan limit is never read as a value
+        final String cut = "a".repeat(65518) + "\ntemperature: 315 " + "extra";
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp(cut)), "line cut at the scan limit refused");
+        yes(Float.isNaN(Vrr.parseDumpsysBatteryTemp("x".repeat(70000) + "\ntemperature: 315")), "beyond the scan limit refused");
+
+        // --- v0.1.5: the source is carried through Doctor and the unified status report
+        final Vrr.DoctorIn bin = goodDoctor();
+        bin.batteryTempC = 33.4f;
+        bin.batterySource = "dumpsys";
+        final Vrr.Doctor bd = Vrr.evaluateDoctor(bin);
+        is(bd.batterySource, "dumpsys");
+        bin.batterySource = "sysfs\nboom";
+        is(Vrr.evaluateDoctor(bin).batterySource, "");
+        final Vrr.StatusIn bs = new Vrr.StatusIn();
+        bs.now = 1000L;
+        bs.version = "0.1.5";
+        bs.batteryTempC = 31.5f;
+        bs.batterySource = "sysfs";
+        yes(Vrr.stateReport(bs).contains(Vrr.batteryLine(31.5f, "sysfs")), "report shows the reading source");
+        bs.batterySource = "weird";
+        yes(Vrr.stateReport(bs).contains("배터리 31.5°C\n"), "unknown source falls back to the plain line");
+        bs.batteryTempC = Float.NaN;
+        bs.batterySource = "sysfs";
+        no(Vrr.stateReport(bs).contains("sysfs"), "unreadable reading never names a source");
+
+        // --- v0.1.5: Glossary priority table is reachable from the glossary card and Doctor row 4
+        yes(Glossary.known("priority_table"), "priority_table is a known Glossary term");
+        is(java.util.Arrays.toString(Glossary.termsForDocRow(Vrr.DOC_ACTIVE)), "[active_mode, priority_table]");
+        final String gBody = Glossary.body("priority_table");
+        yes(gBody.contains(Lang.s("g_priority_table_core")) && gBody.contains(Lang.s("g_priority_table_caveat")),
+                "glossary body joins core and caveat: " + gBody);
+        final Vrr.DoctorIn gin = goodDoctor();
+        gin.active = Vrr.parseActiveMode("Mode ID: 1, Refresh Rate: 60.00 Hz");
+        gin.maxHz = 120f;
+        final String dlg = Vrr.docRowDialogText(Vrr.evaluateDoctor(gin), Vrr.DOC_ACTIVE, "", Vrr.SCRIPT_SH, null);
+        yes(dlg.contains(Glossary.name("priority_table")) && dlg.contains(Lang.s("g_priority_table_core")),
+                "Doctor row 4 dialog carries the priority reference table");
+
+        // --- v0.1.5 audit: parseActiveMode fallback keys need a word boundary (valid=9 was read as id=9)
+        final Vrr.ActiveMode good = Vrr.parseActiveMode("Mode{id=1, width=1680, height=2520, refreshRate=120.0}");
+        yes(good.parsed, "fallback Mode{id=...} still parses");
+        is(good.id, 1);
+        is(good.hz, 120.0f);
+        is(good.width, 1680);
+        is(good.height, 2520);
+        final Vrr.ActiveMode fake = Vrr.parseActiveMode("Mode{valid=9, grid=3, minWidth=1080, maxHeight=2400, appRequestRefreshRate=120.0}");
+        no(fake.parsed, "valid=/grid=/minWidth=/maxHeight=/appRequestRefreshRate= are not fallback keys: id=" + fake.id + " hz=" + fake.hz);
+        is(fake.id, -1);
+        is(fake.hz, -1f);
+        final Vrr.ActiveMode strict = Vrr.parseActiveMode("Mode ID: 5, Resolution: 1216x2640, Refresh Rate: 165.00 Hz");
+        yes(strict.parsed && strict.id == 5 && strict.hz == 165.0f && strict.width == 1216 && strict.height == 2640,
+                "strict get-active-mode format unchanged");
+
+        // --- v0.1.5 audit: exportBackup clamps a hand-built Config to what parseBackup accepts (always round-trips)
+        final Vrr.Config wild = new Vrr.Config();
+        wild.theme = null;
+        wild.language = null;
+        wild.revoteCooldownSec = 0;
+        wild.forcePadFloorFps = 30;
+        wild.peakRefreshRate = 200;
+        wild.minRefreshRate = 300;
+        wild.userRefreshRate = -5;
+        wild.oplusCustomizeScreenRefreshRate = 9;
+        wild.appRates.put("com.bad; pkg", Vrr.RATE_120);
+        wild.appRates.put("com.good.app", Vrr.RATE_OFF);
+        wild.appRates.put("com.good.app2", Vrr.RATE_90);
+        final String wildJson = Vrr.exportBackup(wild);
+        final Vrr.Backup wildBack = Vrr.parseBackup(wildJson);
+        yes(wildBack.ok, "exported hand-built Config parses back: " + wildBack.error);
+        is(wildBack.config.theme, "system");
+        is(wildBack.config.language, "system");
+        is(wildBack.config.revoteCooldownSec, 5);
+        is(wildBack.config.forcePadFloorFps, 60);
+        is(wildBack.config.peakRefreshRate, 165);
+        is(wildBack.config.minRefreshRate, 165);
+        is(wildBack.config.userRefreshRate, 0);
+        is(wildBack.config.oplusCustomizeScreenRefreshRate, 7);
+        is(wildBack.config.appRates.size(), 1);
+        is(wildBack.config.appRates.get("com.good.app2"), Vrr.RATE_90);
+
+        // --- v0.1.5 audit: new mask patterns (assembled at runtime, never written as literals in the source)
+        final String gocspx = cat("GOCSPX-", "abcdefghijklmnopqrstuvwx1234");
+        final String shpat = cat("shpat_", "0123456789abcdef0123456789abcdef");
+        final String figd = cat("figd_", "abcdefghijklmnopqrstuvwx1234");
+        final String pmak = cat("PMAK-", "0123456789abcdef0123456789abcdef");
+        final String hvs = cat("hvs.", "abcdefghijklmnopqrstuvwx1234");
+        final String age = cat("AGE-SECRET-KEY-1", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
+        final String allMasked = Vrr.mask("a " + gocspx + " b " + shpat + " c " + figd + " d " + pmak + " e " + hvs + " f " + age + " end");
+        no(allMasked.contains(gocspx) || allMasked.contains(shpat) || allMasked.contains(figd) || allMasked.contains(pmak)
+                || allMasked.contains(hvs) || allMasked.contains(age), "v0.1.5 tokens masked: " + allMasked);
+        yes(allMasked.startsWith("a [token] b [token] c [token] d [token] e [token] f [private-key] end"),
+                "v0.1.5 token placeholders: " + allMasked);
+        final String keep5 = "key-value OTA 2026-12-28 ver 0.1.5 hvs. ok valid=9";
+        is(Vrr.mask(keep5), keep5);
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
@@ -3027,7 +3190,9 @@ public class VrrTest {
                 "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge",
                 "mask ntn long", "mask secret legacy long", "mask google refresh long", "mask dotted phone long", "mask ipv6 trailing colons",
                 "mask gsk long", "mask xai long", "mask dotted mac long", "mask intl phone long", "mask twilio sid long", "pruneListText huge",
-                "mask slack webhook long", "mask glrt long", "mask xbearer long"};
+                "mask slack webhook long", "mask glrt long", "mask xbearer long",
+                "mask gocspx long", "mask shopify long", "mask figd long", "mask pmak long", "mask hvs long", "mask age long",
+                "parseDumpsysBatteryTemp long", "parseDumpsysBatteryTemp lines", "parseDumpsysBatteryTemp spaces", "parseActiveMode fallback valid"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -3142,7 +3307,17 @@ public class VrrTest {
                 },
                 () -> Vrr.mask("https://hooks.slack.com/services/T12345678/B12345678/" + a200),
                 () -> Vrr.mask("glrt-" + a200),
-                () -> Vrr.mask("A".repeat(22) + a200)};
+                () -> Vrr.mask("A".repeat(22) + a200),
+                () -> Vrr.mask("GOCSPX-" + a200),
+                () -> Vrr.mask("shpat_" + a200),
+                () -> Vrr.mask("figd_" + a200),
+                () -> Vrr.mask("PMAK-" + a200),
+                () -> Vrr.mask("hvs." + a200),
+                () -> Vrr.mask("AGE-SECRET-KEY-1" + a200),
+                () -> Vrr.parseDumpsysBatteryTemp("temperature: " + "1".repeat(200000)),
+                () -> Vrr.parseDumpsysBatteryTemp("temperature: 1\n".repeat(30000)),
+                () -> Vrr.parseDumpsysBatteryTemp(" ".repeat(70000) + "temperature: 315"),
+                () -> Vrr.parseActiveMode("Mode{valid=" + "9".repeat(100000) + ", id=1, refreshRate=120.0}")};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -3192,6 +3367,7 @@ public class VrrTest {
         v012();
         v013();
         v014();
+        v015();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

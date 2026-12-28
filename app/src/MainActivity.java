@@ -654,6 +654,9 @@ public class MainActivity extends Activity {
         Ui.note(this, f2, Lang.s("s_vote_priority_note"), 2);
         addTerm(f2, "priority_memc");
         addTerm(f2, "oplusscreenmode");
+        // v0.1.5 (self discovery, dsk66625 README): a ColorOS OTA update may tighten the oplusscreenmode permission check.
+        Ui.note(this, f2, Lang.s("s_vote_ota_note"), 2);
+        addTerm(f2, "priority_table");
         smoothAutoRevote = Ui.toggle(this, f2, Lang.s("s_auto_revote"), Lang.s("s_auto_revote_about"), Link.prefs.getBoolean("autoRevote", true));
         smoothAutoRevote.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
@@ -1409,6 +1412,7 @@ public class MainActivity extends Activity {
         }
         in.device = ColorOs.deviceEnv();
         in.batteryTempC = ColorOs.readBatteryTempC(this);
+        in.batterySource = ColorOs.batterySource;  // v0.1.5
         // v0.1.4: the thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = Link.prefs.getBoolean("thermalPause", false);
         in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
@@ -1599,23 +1603,27 @@ public class MainActivity extends Activity {
 
     /** Applies a validated backup after the preview was confirmed. */
     private void applyBackup(Vrr.Config config) {
-        new Thread(() -> {
-            // v0.1.4 audit: an unexpected Throwable from the import is reported instead of leaving the click silent.
-            ColorOs.Result r;
-            try {
-                r = ColorOs.importConfig(getApplicationContext(), config);
-            } catch (Throwable e) {
-                r = new ColorOs.Result(false, String.valueOf(e), false);
-            }
-            final ColorOs.Result got = r;
-            main.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
-                Ui.applyTheme(this);
-                build();
-                refresh();
-            });
-        }, "smoothos-import").start();
+        try {
+            new Thread(() -> {
+                // v0.1.4 audit: an unexpected Throwable from the import is reported instead of leaving the click silent.
+                ColorOs.Result r;
+                try {
+                    r = ColorOs.importConfig(getApplicationContext(), config);
+                } catch (Throwable e) {
+                    r = new ColorOs.Result(false, String.valueOf(e), false);
+                }
+                final ColorOs.Result got = r;
+                main.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
+                    Ui.applyTheme(this);
+                    build();
+                    refresh();
+                });
+            }, "smoothos-import").start();
+        } catch (RuntimeException | Error e) {  // v0.1.5 audit: a thread that cannot start must not fail the click silently
+            Toast.makeText(this, String.valueOf(e), Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Closes the What's New badge for this version, keeping TalkBack focus on a stable, always-visible view. */
@@ -1655,7 +1663,7 @@ public class MainActivity extends Activity {
         Ui.say(smoothRate, Lang.s("s_status_rate") + ": " + String.format(Locale.ROOT, "%.0f Hz / %.0f Hz", ColorOs.hz, ColorOs.maxHz));
         if (smoothBattery != null) {
             final float batteryC = ColorOs.readBatteryTempC(this);
-            Ui.say(smoothBattery, Vrr.batteryLine(batteryC));
+            Ui.say(smoothBattery, Vrr.batteryLine(batteryC, ColorOs.batterySource));  // v0.1.5: short reading source (sysfs/dumpsys/broadcast)
             final String batteryHeat = Vrr.batteryHeatCaption(batteryC);
             if (smoothBatteryCaption != null) {
                 Ui.show(smoothBatteryCaption, !batteryHeat.isEmpty());

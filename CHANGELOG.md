@@ -1,5 +1,53 @@
 # 변경 내역
 
+## 0.1.5 (2026-12-28)
+
+`v0.1.4` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 15). **Broker 배터리 온도 `dumpsys battery` 폴백·읽기 출처 표시**, **ColorOS 주사율 우선순위 참고표(Glossary·Doctor 4번 행, 6개 언어)**, **자체 발굴 1건(dsk66625 README OTA 주의 — `oplusscreenmode` 권한 검사가 조여질 수 있음)**, **보안·파서·UI/UX 심층 감사(parseActiveMode 폴백 키 단어 경계, 마스킹 누락 6종)**를 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 새 기능
+
+- **Broker 배터리 온도 읽기 폴백 (`dumpsys battery`, v0.1.5):**
+  - `Broker.readBatteryTempC()`가 sysfs `/sys/class/power_supply/battery/temp`(`Vrr.parseBatteryTempTenths`, 0.1°C 단위)를 먼저 읽고, SELinux 등으로 읽지 못하거나 `NaN`이면 `dumpsys battery` 출력의 **`temperature: NNN`**(0.1°C 단위) 줄을 `Vrr.parseDumpsysBatteryTemp`로 엄격 파싱해 폴백으로 읽습니다. 폴백은 `asks` 스레드에서 **한 번에 하나씩 비동기**로 돌고(메인 루퍼를 막지 않음) 결과를 20초 캐시합니다. 둘 다 실패하거나 -40..100°C 밖이면 `NaN`/미확인으로 두고 **발열 일시 중단을 걸지 않습니다**(거짓 차단 방지). 새 권한은 없습니다.
+  - `Vrr.parseDumpsysBatteryTemp(String)`: `temperature:` 뒤 순수 정수(선택적 앞쪽 공백/탭, CR/LF 허용)만 허용, -400..1000(0.1°C), 소수·`+`·뒤따르는 문자·5자리·빈 값·기준 밖·**두 개 이상의 temperature 줄(모호함)**·64 KiB 스캔 한도에서 잘린 줄은 모두 `NaN`으로 거부합니다.
+  - **읽기 출처 표시:** `Broker`는 `batteryTempSource`(`sysfs`/`dumpsys`/`""`)를 `STATUS` 번들에 담고, 앱 `ColorOs.readBatteryTempC()`는 Helper가 연결돼 읽은 값이 있으면 그 값과 출처를, 아니면 권한 없는 스티키 배터리 브로드캐스트(`broadcast`)를 씁니다. `Vrr.batterySource()`는 이 세 토큰만 통과시키고 `Vrr.batteryLine(tempC, source)`(`s_status_battery_src`, 6개 언어)로 **120Hz 페이지 배터리 줄**·**통합 상태 보고서**에 `배터리 31.5°C · 읽기 출처: sysfs`처럼 짧게 붙습니다. 진단 요약의 `- 배터리:` 줄과 `- 보간 프로그램 배터리 온도:` 줄에도 출처를 적고, `DoctorIn/Doctor.batterySource`·`StatusIn.batterySource`로 전달합니다. 읽지 못한 값에는 출처를 붙이지 않습니다.
+- **ColorOS 주사율 우선순위 참고표 (v0.1.5, `Glossary`·Doctor 4번 행, 6개 언어):**
+  - `dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot`에서 확인된 우선순위 원리를 **지문 130 > AOD 121 > 저주사율 표시 110 > 전환 애니메이션 90 > 발열 보호 80 > 투표(`PRIORITY_MEMC`) 70 > 일반 창 요청 0** 순서로 한눈에 보여 주는 용어 `priority_table`(`g_priority_table_name/_core/_caveat`, 6개 언어)을 추가했습니다. 숫자는 해외 공개 분석표 기준이며 **OPD2515에서 검증되지 않았고 빌드·기기마다 다를 수 있음**을 주의에 함께 적었습니다(단정하지 않음).
+  - 접이식 **쉬운 용어 설명** 카드에 추가되고(`Glossary.IDS`), **120Hz Doctor 4번 행**의 `?` 버튼·행 상세 다이얼로그(`Glossary.termsForDocRow(DOC_ACTIVE)` = `active_mode`, `priority_table`)에서 자동으로 보입니다. 투표 접기에도 `priority_table` 버튼을 두었습니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — ColorOS OTA 후 권한 검사 주의 (v0.1.5):**
+  - [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) README의 **OTA 風險**(“ColorOS 후속 시스템 업데이트로 `oplusscreenmode` 인터페이스 권한 검사가 조여지면 이 방법이 실패할 수 있음”)과 “다른 적응형 서비스가 재부팅 후 다시 제출될 수 있음”을 확인했습니다. 같은 README의 165Hz 강제 되돌림(`forceMaxRefreshRateSettings`가 7을 3으로 되돌림, 화이트리스트 게임 예외)은 이미 `docs/COLOROS.md`에 기록된 내용과 일치합니다.
+  - 반영: 120Hz 페이지 투표 접기에 `s_vote_ota_note`(6개 언어)를 추가해 “ColorOS 시스템 업데이트(OTA)가 `oplusscreenmode` 권한 검사를 조이면 투표·앱별 지정이 거부될 수 있으니 결과는 실제 활성 모드로 확인하라”고 안내합니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 문서·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - **버그 수정 — `parseActiveMode` 폴백 키 단어 경계 누락:** `Mode{...}` 폴백 파서의 `id=`/`refreshRate=`/`width=`/`height=` 정규식에 단어 경계가 없어 `valid=9` → `id=9`, `minWidth=1080` → `width=1080`, `appRequestRefreshRate=120.0` → `refreshRate=120.0`처럼 다른 키 안의 조각을 읽을 수 있던 문제를 `(?<![A-Za-z0-9_])`로 수정했습니다. 이제 해당 가짜 키들만 있는 출력은 `parsed=false`로 정직하게 미확인 처리됩니다(정상 `Mode{id=1, ...}`와 `Mode ID: ... Refresh Rate: ... Hz`는 그대로).
+  - **`Vrr.mask` 누락 패턴 추가:** Google OAuth 클라이언트 시크릿(`GOCSPX-`), Shopify 관리/개인 앱 토큰(`shpat_`/`shpss_`/`shpca_`/`shppa_`/`shpaf_`+32 hex), Figma PAT(`figd_`), Postman API 키(`PMAK-`), HashiCorp Vault 토큰(`hvs.`), age 시크릿 키(`AGE-SECRET-KEY-1` → `[private-key]`). 일반 문장의 `hvs. ok`, `valid=9`는 건드리지 않습니다.
+  - **버그 수정 — `exportBackup` 왕복 보장:** 손으로 만든 `Config`의 null 테마/언어·범위 밖 쿨다운/floor/peak/min/user/oplus 값이 스스로 `parseBackup`에서 거부되는 백업을 내보내던 문제를 정규화(기본값·범위 제한·min>peak 보정)로 수정해 내보내기는 항상 복원 가능합니다.
+  - 새 순수 함수 `parseDumpsysBatteryTemp`, `batterySource`, `batteryLine(float, String)`; `batteryTempSource`·`batterySource` 필드. `Vrr.VERSION_CODE = 15`.
+  - `clip` 서로게이트 경계·JSON 파서 엄격성·`parseBackup`·`parseHistory`·ReDoS 선형성은 재점검 결과 이번 범위에서 추가 결함 없음(새 패턴 포함 적대 입력 94종 통과).
+- **Broker.java**
+  - `readBatteryTempC()`에 sysfs 실패 시 `dumpsys battery` 폴백(asks 스레드, `AtomicBoolean`으로 한 번에 하나만, 실행기 거부 `RuntimeException | Error` 시 pending 해제, 20초 캐시)을 추가했습니다. `STATUS`에 `batteryTempSource`를 추가했습니다.
+- **ColorOs.java**
+  - `exec()`의 출력 `reader()` 스레드가 시작되지 못하면(`RuntimeException | Error`) 호출자 밖으로 던져지던 문제를 막아, 종료 코드로 결과를 판정하도록 가드했습니다(join은 미시작 스레드에서 즉시 반환).
+  - `readBatteryTempC()`가 Helper 연결 시 Broker의 배터리 읽기(값+출처)를 우선 사용하고 아니면 스티키 브로드캐스트(`broadcast`)를 쓰도록 정리했습니다. `batterySource` 공개, `refreshDoctor`의 `DoctorIn.batterySource`, `diagnoseLocked`의 `- 배터리:` 줄과 `- 보간 프로그램 배터리 온도:` 줄에 출처 표시.
+- **MainActivity.java**
+  - 120Hz 페이지 배터리 줄에 `Vrr.batteryLine(batteryC, ColorOs.batterySource)`, 통합 보고서 입력에 `in.batterySource`를 연결하고, 투표 접기에 `s_vote_ota_note`·`priority_table` 용어 버튼을 추가했습니다.
+  - `applyBackup()`의 작업 스레드가 시작되지 못하면(`RuntimeException | Error`) 토스트로 알리도록 가드했습니다(조용한 실패 방지).
+  - 스레드·잠금·`NullPointerException`·360dp/태블릿 가로모드 배치 재점검 결과 그 밖의 추가 결함은 없었습니다(새 요소는 모두 기존 `Ui.note`/`addTerm`/`helpRow`의 줄바꿈·접기 패턴을 그대로 씁니다).
+- **Update.java · Glossary.java · Shortcuts.java · SmoothOsTileService.java** — 전수 재점검 결과 이번 버전에서 새로 고칠 결함 없음(기존 가드·`Exception|Error`·`AtomicBoolean`·반환값 확인 유지). `Update.VERSION = 0.1.5`, `USER_AGENT = SmoothOS/0.1.5`.
+- **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), 권한 9개 그대로(신규 없음), 6개 언어, `.github/workflows` 추가 없음.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과(`version 0.1.5 agrees in manifest, READMEs, CHANGELOG and Update.java`).
+- `VrrTest` **8,326검사** 통과 — 신규 `v015()`: 새 6개 언어 키 5종·형식 인자, 우선순위 표(130/80/70/`PRIORITY_MEMC`/출처/`OPD2515`), `batterySource` 화이트리스트, `batteryLine(temp, source)` 4경우, `parseDumpsysBatteryTemp` 경계(정상·CRLF·탭·음수·한계값·소수·`+`·뒤따르는 문자·5자리·빈 값·두 줄·64 KiB 절단·스캔 밖), Doctor·보고서의 출처 전달, `Glossary` `priority_table`·Doctor 4번 행 다이얼로그, `parseActiveMode` 단어 경계 회귀(가짜 `valid=`/`minWidth=`/`appRequestRefreshRate=`), 새 마스킹 6종(토큰은 런타임 조합으로 생성해 리터럴 없음), `exportBackup` 정규화 왕복(손으로 만든 null/범위 밖 `Config`), ReDoS 적대 입력 94종(최대 약 330ms).
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. `dumpsys battery` 폴백 출력 형식(`temperature: NNN`)과 adb shell의 sysfs 읽기 권한, asks 스레드 비동기 읽기, 배터리 줄·진단 요약·통합 보고서·Doctor 4번 행의 읽기 출처 표시와 360dp·태블릿 가로 줄바꿈·TalkBack, Glossary 우선순위 참고표 대화상자의 높이·줄바꿈은 기기 확인이 필요합니다.
+- 우선순위 숫자(130/121/110/90/80/70/0)는 해외 OnePlus 15T/ColorOS 17 분석표의 값이며 OPD2515에서 검증되지 않았고 빌드·기기마다 다를 수 있습니다. sysfs와 `dumpsys battery`가 모두 실패하면 배터리 온도는 미확인으로 남고 발열 일시 중단은 걸리지 않습니다.
+- OTA 주의는 해외 README의 일반적 경고이며 실제로 어느 ColorOS 업데이트부터 달라지는지는 확인하지 않았습니다.
+
 ## 0.1.4 (2026-12-28)
 
 `v0.1.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 14). **과열 시 자동 재투표 일시 중단 안전 토글(기본 OFF·40.0/38.0°C 히스테리시스)**, **Broker 자동 재투표 루프·STATUS 연동(thermalPaused)**, **자체 발굴 1건(투표는 요청일 뿐 — 발열 보호 80 > PRIORITY_MEMC 70, dsk66625·snoozeGG/LSFG4-Android)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음, OPD2515 실기기 검증 전입니다.**

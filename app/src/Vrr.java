@@ -53,6 +53,11 @@ final class Vrr {
     static final float HOT_BATTERY_C = 40f;
     /** v0.1.4: thermal auto-pause hysteresis — pause automatic re-votes at 40.0 °C or above, resume at 38.0 °C or below. */
     static final float THERMAL_PAUSE_C = 40f, THERMAL_RESUME_C = 38f;
+    /**
+     * v0.1.5: where a battery temperature reading came from. Only these three tokens are ever shown; anything else
+     * (an older helper that sends none, a corrupted bundle) becomes "" and the plain line is used instead.
+     */
+    static final String SRC_SYSFS = "sysfs", SRC_DUMPSYS = "dumpsys", SRC_BROADCAST = "broadcast";
 
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
@@ -82,7 +87,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 14;
+    static final int VERSION_CODE = 15;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1070,13 +1075,15 @@ final class Vrr {
             m.height = Integer.parseInt(x.group(2));
         }
         if (m.hz <= 0f) {
-            x = java.util.regex.Pattern.compile("id" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
+            // v0.1.5 audit: the fallback keys need a word boundary, or `valid=9` / `minWidth=...` would be read as id/width.
+            final String key = "(?<![A-Za-z0-9_])";
+            x = java.util.regex.Pattern.compile(key + "id" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.id = Integer.parseInt(x.group(1));
-            x = java.util.regex.Pattern.compile("refreshRate" + WS + "*=" + WS + "*([0-9]{1,3}(?:\\.[0-9]{1,6})?)(?![0-9.])").matcher(s);
+            x = java.util.regex.Pattern.compile(key + "refreshRate" + WS + "*=" + WS + "*([0-9]{1,3}(?:\\.[0-9]{1,6})?)(?![0-9.])").matcher(s);
             if (x.find()) m.hz = parseHz(x.group(1));
-            x = java.util.regex.Pattern.compile("width" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
+            x = java.util.regex.Pattern.compile(key + "width" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.width = Integer.parseInt(x.group(1));
-            x = java.util.regex.Pattern.compile("height" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
+            x = java.util.regex.Pattern.compile(key + "height" + WS + "*=" + WS + "*(\\d{1,5})(?![0-9])").matcher(s);
             if (x.find()) m.height = Integer.parseInt(x.group(1));
         }
         if (m.hz > 0f && m.hz <= 1000f && m.id >= 0 && m.id <= 99999) {
@@ -1362,22 +1369,33 @@ final class Vrr {
 
     static String exportBackup(Config c) {
         if (c == null) c = new Config();
+        // v0.1.5 audit: a hand-built Config with null/out-of-range fields used to export a backup its own parser refused.
+        // Every field is now clamped to what parseBackup accepts, so an export always round-trips.
+        final String theme = c.theme == null ? "system" : c.theme;
+        final String language = c.language == null ? "system" : c.language;
+        final int cooldown = Math.max(5, Math.min(600, c.revoteCooldownSec));
+        final int floor = normalizeFloor(c.forcePadFloorFps);
+        final int peak = Math.max(0, Math.min(165, c.peakRefreshRate));
+        int min = Math.max(0, Math.min(165, c.minRefreshRate));
+        if (min > 0 && peak > 0 && min > peak) min = peak;
+        final int user = Math.max(0, Math.min(165, c.userRefreshRate));
+        final int oplus = Math.max(0, Math.min(7, c.oplusCustomizeScreenRefreshRate));
         final StringBuilder b = new StringBuilder();
         b.append("{\n")
                 .append("  \"schema\": ").append(SCHEMA).append(",\n")
                 .append("  \"versionCode\": ").append(VERSION_CODE).append(",\n")
                 .append("  \"app\": \"SmoothOS\",\n")
                 .append("  \"package\": ").append(q(PACKAGE)).append(",\n")
-                .append("  \"theme\": ").append(q(c.theme)).append(",\n")
-                .append("  \"language\": ").append(q(c.language)).append(",\n")
+                .append("  \"theme\": ").append(q(theme)).append(",\n")
+                .append("  \"language\": ").append(q(language)).append(",\n")
                 .append("  \"updatePopup\": ").append(c.updatePopup).append(",\n")
                 .append("  \"autoRevote\": ").append(c.autoRevote).append(",\n")
-                .append("  \"revoteCooldownSec\": ").append(c.revoteCooldownSec).append(",\n")
-                .append("  \"forcePadFloorFps\": ").append(c.forcePadFloorFps).append(",\n")
-                .append("  \"peakRefreshRate\": ").append(c.peakRefreshRate).append(",\n")
-                .append("  \"minRefreshRate\": ").append(c.minRefreshRate).append(",\n")
-                .append("  \"userRefreshRate\": ").append(c.userRefreshRate).append(",\n")
-                .append("  \"oplusCustomizeScreenRefreshRate\": ").append(c.oplusCustomizeScreenRefreshRate).append(",\n")
+                .append("  \"revoteCooldownSec\": ").append(cooldown).append(",\n")
+                .append("  \"forcePadFloorFps\": ").append(floor).append(",\n")
+                .append("  \"peakRefreshRate\": ").append(peak).append(",\n")
+                .append("  \"minRefreshRate\": ").append(min).append(",\n")
+                .append("  \"userRefreshRate\": ").append(user).append(",\n")
+                .append("  \"oplusCustomizeScreenRefreshRate\": ").append(oplus).append(",\n")
                 .append("  \"peakOne\": ").append(c.peakOne).append(",\n")
                 .append("  \"thermalPause\": ").append(c.thermalPause).append(",\n");
         b.append("  \"appRates\": {");
@@ -1928,6 +1946,21 @@ final class Vrr {
         return Lang.f("s_status_battery", batteryTempText(tempC));
     }
 
+    /** v0.1.5: only the three known reading sources (sysfs, dumpsys, broadcast) pass; anything else is "". */
+    static String batterySource(String s) {
+        return SRC_SYSFS.equals(s) || SRC_DUMPSYS.equals(s) || SRC_BROADCAST.equals(s) ? s : "";
+    }
+
+    /**
+     * v0.1.5: the battery line with a short reading source when one is known ("배터리 31.5°C · 읽기 출처: sysfs").
+     * An unreadable reading never shows a source, and an unknown source keeps the plain line of v0.1.3.
+     */
+    static String batteryLine(float tempC, String source) {
+        final String s = batterySource(source);
+        if (s.isEmpty() || Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return batteryLine(tempC);
+        return Lang.f("s_status_battery_src", batteryTempText(tempC), s);
+    }
+
     /** v0.1.3: the thermal-protection caption at 40 °C or hotter; empty string otherwise. */
     static String batteryHeatCaption(float tempC) {
         return thermalCaution(tempC) ? Lang.s("s_battery_heat_caption") : "";
@@ -1955,9 +1988,55 @@ final class Vrr {
         if (raw == null) return Float.NaN;
         final String t = raw.trim();
         if (!t.matches("-?[0-9]{1,4}")) return Float.NaN;
+        return tenthsToC(t);
+    }
+
+    /** A plain integer already checked for digits: tenths of a degree in -400..1000 (-40.0..100.0 °C), else NaN. */
+    private static float tenthsToC(String t) {
         final int v = Integer.parseInt(t);
         if (v < -400 || v > 1000) return Float.NaN;
         return v / 10f;
+    }
+
+    /**
+     * v0.1.5 (Broker fallback): battery temperature from the `dumpsys battery` output, whose `temperature: 315` line is
+     * in tenths of a degree Celsius as in Android's BatteryService dump. Strict: only a line that is exactly
+     * `temperature:` plus a plain integer (optional leading spaces/tabs, CR/LF allowed) in -400..1000 counts; the
+     * line must appear once (two temperature lines are ambiguous and refused), decimals, signs like '+', trailing
+     * text and a line cut off at the 64 KiB scan limit are refused too. Anything else is NaN (unknown, never pause).
+     */
+    static float parseDumpsysBatteryTemp(String out) {
+        if (out == null || out.isEmpty()) return Float.NaN;
+        final int limit = Math.min(out.length(), 64 * 1024);
+        int found = Integer.MIN_VALUE;
+        int start = 0;
+        while (start < limit) {
+            int end = out.indexOf('\n', start);
+            if (end < 0 || end > limit) end = limit;
+            // a line cut off by the 64 KiB limit is not a complete value
+            final boolean complete = end < limit || out.length() <= limit;
+            int a = start, e = end;
+            if (e > a && out.charAt(e - 1) == '\r') --e;
+            while (a < e && (out.charAt(a) == ' ' || out.charAt(a) == '\t')) ++a;
+            while (e > a && (out.charAt(e - 1) == ' ' || out.charAt(e - 1) == '\t')) --e;
+            if (e - a >= 12 && out.startsWith("temperature:", a)) {
+                if (!complete) return Float.NaN;
+                int p = a + 12;
+                while (p < e && (out.charAt(p) == ' ' || out.charAt(p) == '\t')) ++p;
+                int q = p;
+                if (q < e && out.charAt(q) == '-') ++q;
+                final int digits = q;
+                while (q < e && out.charAt(q) >= '0' && out.charAt(q) <= '9') ++q;
+                if (q == digits || q - digits > 4 || q != e) return Float.NaN;  // empty, 5+ digits or trailing text
+                final int v = Integer.parseInt(out.substring(p, e));
+                if (v < -400 || v > 1000) return Float.NaN;
+                if (found != Integer.MIN_VALUE) return Float.NaN;  // two temperature lines: ambiguous
+                found = v;
+            }
+            if (end >= limit) break;
+            start = end + 1;
+        }
+        return found == Integer.MIN_VALUE ? Float.NaN : found / 10f;
     }
 
     /**
@@ -2080,6 +2159,8 @@ final class Vrr {
         float batteryTempC = Float.NaN;
         /** v0.1.4: thermal auto-pause toggle and the current paused state (from the broker, or the threshold when not connected). */
         boolean thermalPause, thermalPaused;
+        /** v0.1.5: where batteryTempC came from (sysfs, dumpsys, broadcast or ""). */
+        String batterySource = "";
     }
 
     /**
@@ -2112,7 +2193,7 @@ final class Vrr {
         b.append('\n').append(Lang.s("s_report_status")).append('\n');
         b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
         b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
-        b.append(batteryLine(in.batteryTempC)).append('\n');
+        b.append(batteryLine(in.batteryTempC, in.batterySource)).append('\n');
         final String batteryHeat = batteryHeatCaption(in.batteryTempC);
         if (!batteryHeat.isEmpty()) b.append(batteryHeat).append('\n');
         // v0.1.4: thermal auto-pause state line (off / watching / paused / unreadable), always present for consistency.
@@ -2395,6 +2476,8 @@ final class Vrr {
         float fps = -1f;
         /** v0.1.2: battery temperature (°C), NaN when it could not be read. */
         float batteryTempC = Float.NaN;
+        /** v0.1.5: where the battery reading came from (sysfs, dumpsys, broadcast or ""). */
+        String batterySource = "";
         /** v0.1.4: the thermal auto-pause toggle and the current paused state. */
         boolean thermalPause, thermalPaused;
     }
@@ -2416,6 +2499,8 @@ final class Vrr {
         boolean voteOn; int presets;
         boolean timestatsParsed; float fps; int fpsVerdict = FPS_UNKNOWN;
         float batteryTempC = Float.NaN;
+        /** v0.1.5: where the battery reading came from (sysfs, dumpsys, broadcast or ""); never anything else. */
+        String batterySource = "";
         /** v0.1.2: battery is hot enough (>= 40 °C) that the low active mode may be thermal protection. */
         boolean thermalHot;
         /** v0.1.4: thermal auto-pause toggle and current paused state (row 4 evidence). */
@@ -2482,6 +2567,7 @@ final class Vrr {
         d.activeHz = d.activeParsed ? in.active.hz : -1f;
         d.maxHz = in.maxHz;
         d.batteryTempC = in.batteryTempC;
+        d.batterySource = batterySource(in.batterySource);
         d.thermalHot = thermalCaution(in.batteryTempC);
         d.thermalPause = in.thermalPause;
         d.thermalPaused = in.thermalPause && in.thermalPaused;
@@ -2654,6 +2740,14 @@ final class Vrr {
         // v0.1.4 audit: X API bearer keys start with 22 A's and a long base64 tail; after the webhook rules so a
         // Discord token made of A's is already masked as [webhook] (and pure A runs would be caught as [hex] anyway).
         t = t.replaceAll("\\bA{22}[A-Za-z0-9%_-]{20,}\\b", "[token]");
+        // v0.1.5 audit: Google OAuth client secrets, Shopify admin/private-app tokens, Figma PATs, Postman API keys,
+        // HashiCorp Vault tokens and age secret keys were left in the clear.
+        t = t.replaceAll("\\bGOCSPX-[A-Za-z0-9_-]{20,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\b(?:shpat|shpss|shpca|shppa|shpaf)_[0-9a-f]{32}\\b", "[token]");
+        t = t.replaceAll("\\bfigd_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        t = t.replaceAll("\\bPMAK-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        t = t.replaceAll("\\bhvs\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
+        t = t.replaceAll("\\bAGE-SECRET-KEY-1[A-Z0-9]{20,}\\b", "[private-key]");
         t = t.replaceAll("(?<!\\d)\\d{3}-\\d{2}-\\d{5}(?!\\d)", "[number]");
         // Whole header lines first, so a credential after a space is not left behind.
         t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");

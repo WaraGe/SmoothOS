@@ -66,6 +66,8 @@ final class ColorOs {
     static volatile String romEnv = "";
     /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C), NaN until read; cached for 20 s. */
     static volatile float batteryTempC = Float.NaN;
+    /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" (the helper's reading) or "broadcast" (the app's). */
+    static volatile String batterySource = "";
     private static volatile long batteryTempAt;
 
     // v0.0.9: Doctor check history (at most 16 snapshots, local SharedPreferences only, no new permission).
@@ -172,7 +174,12 @@ final class ColorOs {
             }
         });
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (RuntimeException | Error e) {
+            // v0.1.5 audit: a reader thread that cannot start must not throw out of exec(); the child's output is lost,
+            // its exit code still decides the result (join on an unstarted thread returns at once).
+        }
         return t;
     }
 
@@ -413,6 +420,9 @@ final class ColorOs {
     /**
      * v0.1.2: battery temperature in °C from the sticky battery broadcast (no permission, no receiver kept). Cached for
      * 20 s so the once-a-second Doctor refresh does not keep calling the system. NaN when it cannot be read.
+     * v0.1.5: when the helper is connected and has a reading (sysfs, or its `dumpsys battery` fallback), that is the
+     * value that actually drives thermal auto-pause, so it is the one shown — together with its source. Otherwise the
+     * broadcast reading is used and the source is "broadcast". An unreadable reading has no source.
      */
     static float readBatteryTempC(Context c) {
         try {
@@ -422,6 +432,16 @@ final class ColorOs {
             // around the IPC: a benign duplicate read is better than blocking the main thread behind another thread.
             if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L)
                 return batteryTempC;
+            final Bundle st = Link.alive() ? Link.statusCached(null) : null;
+            if (st != null && st.containsKey("batteryTempC")) {
+                final float bt = st.getFloat("batteryTempC", Float.NaN);
+                if (!Float.isNaN(bt) && bt >= -40f && bt <= 100f) {
+                    batteryTempC = bt;
+                    batterySource = Vrr.batterySource(st.getString("batteryTempSource", ""));
+                    batteryTempAt = now;
+                    return bt;
+                }
+            }
             final Intent i = c.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             float v = Float.NaN;
             if (i != null) {
@@ -432,6 +452,7 @@ final class ColorOs {
                 }
             }
             batteryTempC = v;
+            batterySource = Float.isNaN(v) ? "" : Vrr.SRC_BROADCAST;
             batteryTempAt = now;
             return v;
         } catch (RuntimeException e) {
@@ -1135,6 +1156,7 @@ final class ColorOs {
         in.timestatsParsed = t != null && t.parsed;
         in.fps = t != null ? t.displayRate : -1f;
         in.batteryTempC = readBatteryTempC(c);  // v0.1.2: thermal-protection caution in Doctor row 4
+        in.batterySource = batterySource;  // v0.1.5: sysfs / dumpsys / broadcast / ""
         // v0.1.4: the optional thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = prefs(c).getBoolean("thermalPause", false);
         in.thermalPaused = thermalPausedNow(c, in.thermalPause, in.batteryTempC);
@@ -1218,7 +1240,10 @@ final class ColorOs {
         b.append(Lang.ko("- 현재 주사율: ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz / 최대 %.1f Hz", hz, maxHz)).append("\n");
         final float batteryC = readBatteryTempC(c);
         final boolean batterySane = !Float.isNaN(batteryC) && batteryC >= -40f && batteryC <= 100f;
-        b.append(Lang.ko("- 배터리: ")).append(batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인")).append("\n");
+        final String batterySrc = Vrr.batterySource(batterySource);
+        b.append(Lang.ko("- 배터리: ")).append(batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인"));
+        if (batterySane && !batterySrc.isEmpty()) b.append(Lang.ko(" · 읽기 출처: ")).append(batterySrc);
+        b.append("\n");
         if (Vrr.thermalCaution(batteryC)) {
             b.append(Lang.ko("  발열 보호 주의: 배터리 40°C 이상 — 시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄거나 [과열 시 자동 재투표 일시 중단]을 켜 두세요.\n"));
         }
@@ -1305,6 +1330,12 @@ final class ColorOs {
         if (s != null) {
             b.append(Lang.ko("- 보간: running=")).append(s.getBoolean("running", false))
                     .append(", stat=").append(s.getString("stat", "")).append("\n");
+            // v0.1.5: the helper's own battery reading and where it came from (sysfs, or the dumpsys battery fallback).
+            if (s.containsKey("batteryTempSource")) {
+                final String bsrc = Vrr.batterySource(s.getString("batteryTempSource", ""));
+                b.append(Lang.ko("- 보간 프로그램 배터리 온도: ")).append(Vrr.batteryTempText(s.getFloat("batteryTempC", Float.NaN)))
+                        .append(Lang.ko(" · 읽기 출처: ")).append(bsrc.isEmpty() ? Lang.ko("미확인") : bsrc).append("\n");
+            }
             if (s.containsKey("revotes")) {
                 b.append(Lang.ko("- 보간 프로그램 자동 재투표: ")).append(s.getInt("revotes", 0)).append(Lang.ko("회"));
                 if (s.getLong("lastRevoteAt", 0) > 0) b.append(Lang.ko(", 마지막 ")).append(time(s.getLong("lastRevoteAt", 0)));
