@@ -566,6 +566,9 @@ public class Live {
                 int hudFails = 0;
                 while (lines.hasNextLine()) {
                     final String[] s = lines.nextLine().split(" ");
+                    // v0.2.7 audit: a blank or spaces-only line splits to length 0; s[0] in the catch below then threw
+                    // again and ended this watch thread (no more HUD updates, and stdin EOF no longer called finish()).
+                    if (s.length == 0) continue;
                     try {
                         if (s[0].equals("HZ")) refresh(Double.parseDouble(s[1]));
                         else {

@@ -843,15 +843,15 @@ public class Broker extends Binder {
                 asks.execute(() -> {
                     try {
                         final float dv = Vrr.parseDumpsysBatteryTemp(ask("/system/bin/dumpsys", "battery"));
-                        if (batteryGen.get() == gen) {
+                        // v0.2.7 audit: a failed fallback read (NaN) keeps the last known reading and its source, as
+                        // the 20 s cache promises (a first failure starts at NaN). It used to overwrite a valid
+                        // temperature with NaN, which could lift the thermal auto-pause on a single bad read.
+                        if (batteryGen.get() == gen && !Float.isNaN(dv) && dv >= -40f && dv <= 100f) {
                             batteryTempC = dv;
-                            batteryTempSource = Float.isNaN(dv) ? "" : Vrr.SRC_DUMPSYS;
+                            batteryTempSource = Vrr.SRC_DUMPSYS;
                         }
                     } catch (Throwable e) {
-                        if (batteryGen.get() == gen) {
-                            batteryTempC = Float.NaN;
-                            batteryTempSource = "";
-                        }
+                        // keep the last known reading (NaN on a first failure)
                     } finally {
                         if (batteryGen.get() == gen) batteryTempAt = SystemClock.elapsedRealtime();
                         batteryDumpPending.set(false);

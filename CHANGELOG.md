@@ -1,5 +1,44 @@
 # 변경 내역
 
+## 0.2.7 (2026-12-28)
+
+`v0.2.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 27). 이번 버전은 **화질과 지연 카드의 GPU 상태 1줄을 탭하면 SmoothEngine 3 도움말(Glossary `smoothengine`)이 바로 열리도록 연결**했고, 자체 발굴로 **철망·타일 같은 촘촘히 반복되는 무늬와 아주 작고 빠른 물체의 보간 한계**를 Glossary에 더했으며, 심층 감사로 **`Vrr.belowTopSetting` 특수값 1 오탐·`Vrr.eventDetail` 영하 온도·`Live` watch 빈 줄·`Broker` 배터리 폴백** 네 가지를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
+
+### GPU 1줄 탭 → SmoothEngine 3 도움말 (v0.2.7, 새 권한 없음)
+
+- **어디에:** `MainActivity.picture()`의 화질과 지연 카드 맨 위 `gpuLine`(v0.2.6에서 추가한 GPU 상태 1줄)에 `OnClickListener`를 붙여, 탭하면 기존 Glossary의 `smoothengine` 상세 다이얼로그(`Glossary.name`·`Glossary.body` — 상류 Adreno 4종 검증 범위, GPU 90% 부하 시 Reduced size 권장, 폭발·빠른 불꽃 한계, 새 반복 무늬 주의, GPL-3.0-or-later + 출처 예외 고지)가 바로 열립니다.
+- **터치·접근성·시각:** `TextView`를 클릭·포커스 가능하게 하고 `setMinHeight(48dp)`·`setMinimumHeight(48dp)`·상하 8dp 패딩으로 **48dp 터치 영역**을 확보했으며, `Ui.press(0, Ui.FIELD, 10)` 배경으로 **테마 리플과 포커스 링**(순수 흰/검 모노크롬)을 유지합니다. `setContentDescription`에 상태 문구 + `SmoothEngine 3` + `s_glossary_help`(“용어 설명 보기”, 6개 언어)를 넣고, `refreshSmooth()`가 매초 문구가 바뀔 때만 텍스트와 설명을 함께 갱신합니다(`gpuDesc(String)`).
+- **데이터·권한:** 문구는 v0.2.6과 같이 `ColorOs.gpuSnapshot()` 캐시만 읽어(`Vrr.gpuLine`, 6개 언어 `s_gpu_line_in`·`s_gpu_line_out`·`s_gpu_line_unknown`) 메인 스레드에서 EGL을 호출하지 않습니다. 새 권한 없음(권한 9개 그대로). `Glossary.IDS`·`PAGE_TERMS`는 그대로입니다.
+
+### 자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사)
+
+- **출처:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) CHANGELOG **0.24**(2026-12-26) “보간 방식을 하나로… 철망이나 타일처럼 촘촘히 반복되는 무늬는 원래 방식이 더 나았습니다”와 PR [#49](https://github.com/qoqoqi/android-frame-interpolation/pull/49)(2026-12-24, “새 보간 방식은 160px 간격의 반복 무늬에서 전보다 조금 나빠진 경우가 있으며, 작고 아주 빠른 물체는 여전히 깨집니다”).
+- **반영:** Glossary SmoothEngine 3 주의문(`g_smoothengine_caveat`, 6개 언어) 끝에 “철망·타일처럼 촘촘히 반복되는 무늬는 새 보간 방식에서 이전보다 조금 나빠질 수 있고, 아주 작고 빠른 물체는 여전히 깨질 수 있습니다(상류 CHANGELOG 0.24·PR #49).”를 추가했습니다. GPU 1줄 탭으로 바로 열리는 도움말에 이 주의가 함께 보입니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README·`s_whats_new_2`·`s_credit_text`에 기록했습니다.
+- **같은 검색에서:** 상류 최신 공개판은 여전히 **0.25**(2026-12-27, `2eb63c9`, 0.25 배포 파일은 엔진 3)이고 그 뒤 새 커밋·이슈·릴리스는 확인되지 않았습니다. Adreno 512·Mi Pad 4 기능 부족, 업데이트 확인 5초 재시도 등은 이전 버전에서 이미 반영·기록했습니다. OPD2515에서 반복 무늬 화질은 측정하지 않았습니다.
+
+### 심층 감사 — 버그 수정 4건 + `VrrTest` v027 회귀
+
+- **① `Vrr.belowTopSetting` 특수값 1 오탐:** ColorOS의 최고 주사율 특수값 `peak_refresh_rate=min_refresh_rate=1` 전략이 켜져 있으면 `hzValue("1")=1`이 `maxHz*0.9`(120Hz 패널에서 108)보다 작아 **“최고 주사율 미만 설정” 주의(`smoothSubTopNote`)가 잘못 표시**됐습니다. `evaluateDoctor`의 `specialOne` 분기와 같이 `peak==1 && min==1`은 최고 주사율 요청으로 보고 `belowTopSetting`이 `false`를 답하게 고쳤습니다(`peak=1` 단독은 Doctor와 같이 계속 주의).
+- **② `Vrr.eventDetail` 영하 배터리 온도 유실:** `Vrr.tempDetail(-5f)`는 `"-5.0"`을 만들지만 `eventDetail` 정규식이 선행 `-`를 거부해, 영하 배터리 온도의 발열 일시 중단/재개 이벤트가 상세를 잃고 `미확인`으로 표시(저장 시에도 상세 소실)되던 문제를 고쳤습니다. 첫 숫자에만 선택적 `-`를 허용합니다(`120.00>-5.0` 같은 두 번째 음수·`--5`는 계속 거부).
+- **③ `Live.java` watch 빈 줄로 HUD 스레드 종료:** 표준 입력 watch 스트림에서 공백만 있는 줄은 `split(" ")` 결과가 길이 0 배열이라, `try`의 `s[0]` 접근 예외를 잡은 `catch` 안의 `s[0].equals("HZ")`가 다시 `ArrayIndexOutOfBoundsException`을 내 **watch 스레드가 죽었습니다**(HUD 갱신 중단, stdin EOF 시 `finish()` 미호출). 길이 0인 줄은 건너뛰게 고쳤습니다.
+- **④ `Broker` 배터리 폴백 실패가 직전 정상 온도 덮어쓰기:** `dumpsys battery` 폴백이 실패(NaN)하거나 예외가 나면 `batteryTempC`를 `NaN`·출처 `""`로 덮어써, 20초 캐시가 “마지막 정상값 유지”를 약속한 것과 달리 **한 번의 실패로 정상 온도가 사라지고 발열 일시 중단이 조기 해제**될 수 있었습니다. 실패 시 직전 값·출처를 유지하고 성공한 유효값(-40~100°C)만 반영합니다(첫 실패는 NaN 그대로).
+- **회귀 테스트:** `VrrTest` `v027()` — `Vrr.VERSION_CODE 27`·백업 export `versionCode 27`, 6개 언어 What's New/credit/`g_smoothengine_caveat`(PR #49·0.24·Adreno·90·GPL-3.0-or-later)·`Glossary.body("smoothengine")`, `belowTopSetting` 특수값 1 경계 5건, `eventDetail` 영하 왕복·음수 두 번째 거부·이벤트 export/parse 왕복, `smoothengine` 페이지 용어 확인. 이전 버전의 What's New 내용 검사는 현재 버전 문구 대신 `s_credit_text` 이력 검사로 옮겼습니다.
+- **전수 점검:** `Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Pack.java`·`Packs.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했고 위 4건 외 새 결함은 없었습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 27`, `Update.VERSION = "0.2.7"`(`USER_AGENT = SmoothOS/0.2.7`), `AndroidManifest.xml` versionCode 27 / versionName 0.2.7, `tools/test.sh` 기대값 27.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.7 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,323 checks**(v0.2.7 회귀 62건 추가), `api check ok (minSdk 31)`(10,302개 참조/104클래스, API 31 초과 0), `api_check_test.py` 5 tests OK, `devices_test.py` 9 tests OK, 다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- OPD2515 실기기에서는 여전히 검증하지 않았습니다. GPU 1줄 탭 → SmoothEngine 3 도움말 다이얼로그의 실제 표시·48dp 터치 영역·리플/포커스 링·TalkBack(`contentDescription`)·6개 언어 문구는 PC JVM 테스트·컴파일·정적 API 31 검사 기준입니다.
+- 철망·타일 반복 무늬 주의는 상류 CHANGELOG 0.24·PR #49(Retroid Pocket Duo, 160px 반복 무늬 시험)의 기록이며 OPD2515에서 측정하지 않았습니다. 심층 감사 4건도 JVM 테스트·코드 점검 기준입니다.
+
 ## 0.2.6 (2026-12-28)
 
 `v0.2.5` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 26). 이번 버전은 **화질과 지연 카드에 GPU 상태 1줄을 캐시 전용으로 연결**해 보고서를 복사하기 전에도 기기가 상류 검증 범위(스냅드래곤/Adreno 4종) 계열인지·비검증 GPU인지·미확인인지 한눈에 보고 **GPU 90% 부하 시 Reduced size 권장 팁**으로 이어지게 했고(새 권한 없음, `ColorOs.gpuSnapshot()` 캐시만 읽기 — 메인 스레드 EGL 호출 없음, 6개 언어 `s_gpu_line_in`·`s_gpu_line_out`·`s_gpu_line_unknown`), **해외 ColorOS 17 실사용 보도에서 최고 주사율 유지 시 배터리 약 5~10% 추가 소모 주의를 자체 발굴로 반영**했으며, **GPU 범위 판정(QTI/qcom·Unknown SoC)과 보고서 GPU 줄 96→112자 제한을 고친 심층 감사**를 담았습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한 유지.

@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 26;
+    static final int VERSION_CODE = 27;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1953,7 +1953,10 @@ final class Vrr {
         if (v == null) return "";
         final String t = clean(v);
         if (t.length() > 24) return "";
-        return t.matches("[0-9]{1,4}(\\.[0-9]{1,4})?(>[0-9]{1,4}(\\.[0-9]{1,4})?)?") ? t : "";
+        // v0.2.7 audit: a cold battery reads below zero (tempDetail(-5f) is "-5.0"), and the old pattern dropped the
+        // leading minus, so a thermal event at a sub-zero temperature lost its detail and showed as unknown. Only the
+        // first number may carry the sign (a temperature); a rate-change pair ("60.00>120.00") is two positive rates.
+        return t.matches("-?[0-9]{1,4}(\\.[0-9]{1,4})?(>[0-9]{1,4}(\\.[0-9]{1,4})?)?") ? t : "";
     }
 
     private static boolean eventKind(int k) {
@@ -2702,6 +2705,10 @@ final class Vrr {
      */
     static boolean belowTopSetting(int peak, int min, float maxHz) {
         if (Float.isNaN(maxHz) || maxHz < 90f || maxHz > 1000f) return false;
+        // v0.2.7 audit: peak = min = 1 is ColorOS's special "top rate" request (the specialOne branch of
+        // evaluateDoctor), not a below-top cap. It used to trip the below-top notice on the 120Hz page whenever the
+        // peak-one strategy was on.
+        if (peak == 1 && min == 1) return false;
         final float top = maxHz * 0.9f;
         return (peak > 0 && peak < top) || (min > 0 && min < top);
     }

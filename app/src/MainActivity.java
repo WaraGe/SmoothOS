@@ -1878,6 +1878,11 @@ public class MainActivity extends Activity {
         return Vrr.gpuLine(g.display, g.scope);
     }
 
+    /** v0.2.7: what TalkBack reads for the tappable GPU line: the status text and the SmoothEngine 3 help hint. */
+    private static String gpuDesc(String text) {
+        return text + " — " + Glossary.name("smoothengine") + " — " + Lang.s("s_glossary_help");
+    }
+
     /** Updates the SmoothOS page from cached state and the live broker status. Main thread, cheap. */
     private void refreshSmooth() {
         if (smoothBadge == null) return;
@@ -2053,7 +2058,13 @@ public class MainActivity extends Activity {
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         final Bundle bs = Link.statusCached(this::refresh);
-        if (gpuLine != null) Ui.say(gpuLine, gpuText());  // v0.2.6: Picture card GPU line from the cache (after the status call above)
+        if (gpuLine != null) {  // v0.2.6: Picture card GPU line from the cache (after the status call above)
+            final String gt = gpuText();
+            if (!gt.contentEquals(gpuLine.getText())) {  // v0.2.7: keep the tappable line's TalkBack description in step
+                Ui.say(gpuLine, gt);
+                gpuLine.setContentDescription(gpuDesc(gt));
+            }
+        }
         // v0.1.6: record automatic re-votes, thermal pause entry/resume and active-mode changes in the event timeline.
         try {
             ColorOs.observeEvents(this, bs);
@@ -2107,7 +2118,19 @@ public class MainActivity extends Activity {
         // v0.2.6: the GPU status one line, shown before any report is copied: in upstream's tested family / unverified /
         // unconfirmed, with the Reduced size tip at about 90 % GPU load. Reads ColorOs.gpuSnapshot() only (the EGL
         // probe runs on the diagnostics worker, never here); refreshSmooth() keeps it current once per second.
-        gpuLine = Ui.note(this, in, gpuText(), 8);
+        // v0.2.7: tapping the line opens the SmoothEngine 3 glossary term (smoothengine) right away — 48 dp touch
+        // target, theme ripple and focus ring, TalkBack description that follows the status text.
+        final String gpuShown = gpuText();
+        gpuLine = Ui.note(this, in, gpuShown, 8);
+        gpuLine.setClickable(true);
+        gpuLine.setFocusable(true);
+        gpuLine.setGravity(Gravity.CENTER_VERTICAL);
+        gpuLine.setMinHeight(Ui.dp(this, 48));
+        gpuLine.setMinimumHeight(Ui.dp(this, 48));
+        gpuLine.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        gpuLine.setBackground(Ui.press(this, 0, Ui.FIELD, 10));
+        gpuLine.setContentDescription(gpuDesc(gpuShown));
+        gpuLine.setOnClickListener(v -> Ui.dialog(this, Glossary.name("smoothengine"), Glossary.body("smoothengine"), Lang.s("s_close"), null, null));
         final LinearLayout fold = Ui.fold(this, in, t("화질과 지연 설정", "Picture and latency settings"));
         Ui.gap(fold, 10);
         list(0, fold);
