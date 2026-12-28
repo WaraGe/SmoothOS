@@ -386,9 +386,10 @@ final class Link {
         new Thread(() -> {
             tidy(app);
             final Bundle s = status();
-            final Pack p = Packs.pack;
-            if (s != null && p != null && p.id.equals(s.getString("engineFailed", "")))
-                Packs.drop(app, Lang.told(s.getString("engineWhy", "?")));
+            // v0.3.2 audit: drop only the engine the broker names (Packs.dropFailed checks the id and a busy change
+            // under the Packs lock). v0.3.1 read Packs.pack here and called drop() unguarded, so an engine put in
+            // meanwhile could be taken out by a late report of the old one.
+            if (s != null) Packs.dropFailed(app, s.getString("engineFailed", ""), Lang.told(s.getString("engineWhy", "?")));
             synchronized (Link.class) {
                 if (mine != asked) return;  // from a broker that has been replaced meanwhile
                 lastStatus = s;

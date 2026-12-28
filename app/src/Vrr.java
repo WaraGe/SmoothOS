@@ -81,6 +81,22 @@ final class Vrr {
      */
     static final int ENGINE_OK = 0, ENGINE_ABSENT = 1, ENGINE_CORRUPT = 2, ENGINE_ROLLBACK_FAILED = 3;
 
+    /**
+     * v0.3.2: what Packs.load should do with the engine files on disk, decided from what is there (pure, so VrrTest
+     * checks it). ENGINE_FIX_READ = read and check engine.dll (nothing in memory) or keep it (already in use),
+     * ENGINE_FIX_RECOVER = engine.dll is gone while engine-before.dll is still there (try to put it back),
+     * ENGINE_FIX_VANISHED = engine.dll disappeared under a running engine with no backup (say so, back to the app's),
+     * ENGINE_FIX_NONE = nothing on disk (built-in engine; a saved state stays visible).
+     */
+    static final int ENGINE_FIX_READ = 0, ENGINE_FIX_RECOVER = 1, ENGINE_FIX_VANISHED = 2, ENGINE_FIX_NONE = 3;
+
+    /** v0.3.2: the startup decision for engine.dll / engine-before.dll. `inUse`: an engine is held in memory. */
+    static int engineFix(boolean inUse, boolean engineFile, boolean backup) {
+        if (engineFile) return ENGINE_FIX_READ;
+        if (backup) return ENGINE_FIX_RECOVER;
+        return inUse ? ENGINE_FIX_VANISHED : ENGINE_FIX_NONE;
+    }
+
     static final String K_FORCE_PAD = "force_pad_floor_fps";
     static final String K_PEAK = "peak_refresh_rate";
     static final String K_MIN = "min_refresh_rate";
@@ -109,7 +125,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 31;
+    static final int VERSION_CODE = 32;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */

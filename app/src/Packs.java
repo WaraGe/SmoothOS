@@ -30,6 +30,11 @@ final class Packs {
     private static volatile int state;
     private static volatile String stateDetail = "";
     private static volatile boolean stateLoaded;
+    /**
+     * v0.3.2: the last automatic engine recovery (engine-before.dll put back as engine.dll), for the engine card and
+     * diagnostics in the app's language and in Korean. Cleared when an engine is put in or taken out again.
+     */
+    static volatile String recovered = "", recoveredKo = "";
     private static final String FAILED = "engineFailed", LEFT = "engineLeft";
     private static final String STATE = "engineState", STATE_DETAIL = "engineDetail";
     /** v0.2.2 audit: the temp file an engine change is written to before the atomic rename. */
@@ -57,6 +62,12 @@ final class Packs {
         return Vrr.clip(Vrr.clean(s == null ? "" : s), 160);
     }
 
+    /** v0.3.2 audit: a message for an exception that may carry no text (a bare NullPointerException and the like). */
+    private static String why(Throwable e) {
+        final String m = e.getMessage();
+        return m == null || m.isEmpty() ? String.valueOf(e) : m;
+    }
+
     private static void rememberState(Context c, int s, String detail) {
         state = s;
         stateDetail = clipMessage(detail);
@@ -65,7 +76,9 @@ final class Packs {
     }
 
     private static void clearState(Context c) {
-        if (state != Vrr.ENGINE_OK || !stateDetail.isEmpty()) rememberState(c, Vrr.ENGINE_OK, "");
+        // v0.3.2 audit: shorten when stateLoaded is still false, too — a take() or recovery that happens before the
+        // first load() must not leave an old damaged / rollback-failed state behind in the preferences.
+        if (!stateLoaded || state != Vrr.ENGINE_OK || !stateDetail.isEmpty()) rememberState(c, Vrr.ENGINE_OK, "");
     }
 
     /** The one-line message of an engine-file state for the engine card and the diagnostics (Korean / English). */
@@ -128,6 +141,15 @@ final class Packs {
         return new java.util.HashSet<>(Link.prefs.getStringSet("makers", new java.util.HashSet<>()));
     }
 
+    /** v0.3.2: an engine file signed by the maker of this app. Recovery keeps such a backup even when custom engines are off. */
+    private static boolean official(Context c, File f) {
+        try (InputStream in = c.getAssets().open("engine.cer")) {
+            return Pack.open(Pack.read(f, Pack.MAX), Pack.key(in)).maker.isEmpty();
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     /** The user trusts who made this one: it goes in, and later ones by the same key without a question. Not on the main thread. */
     static void trust(Context c, Pack p) {
         final java.util.Set<String> all = makers();
@@ -150,7 +172,13 @@ final class Packs {
                 } else if (before == null && old(c).exists()) {
                     // v0.3.1 audit: a backup whose engine is not known in memory (e.g. left by an interrupted restore)
                     // must not stay behind as a custom engine file once custom engines are off.
-                    old(c).delete();
+                    // v0.3.2 audit: an official engine left in engine-before.dll is not a custom one — keep it for
+                    // recovery. Only a custom or unreadable backup goes, and with it the missing-engine state that
+                    // described it.
+                    if (!official(c, old(c))) {
+                        old(c).delete();
+                        if (state == Vrr.ENGINE_ABSENT) clearState(c);
+                    }
                 }
             }
             if (foreign()) drop(c, "");
@@ -180,6 +208,45 @@ final class Packs {
         });
     }
 
+    /**
+     * v0.3.2: engine recovery at startup — puts the previous engine left in engine-before.dll back as engine.dll after
+     * checking it like any engine (signature, edition, API, number, custom engines setting). Returns true when it is
+     * in use again. When the backup cannot be used, records `unusableState` with `unusableDetail` and the backup's own
+     * reason; when moving it back fails, records ENGINE_ROLLBACK_FAILED with the reason (the backup stays for the next
+     * try). Either way the broker is told which engine is really in effect now.
+     */
+    private static boolean recover(Context c, File o, File f, int unusableState, String unusableDetail) {
+        final Pack p;
+        try {
+            p = open(c, Pack.read(o, Pack.MAX));
+        } catch (IOException | RuntimeException e) {
+            final String other = clipMessage(why(e));
+            final String d = unusableDetail == null || unusableDetail.isEmpty() ? "engine-before.dll: " + other
+                    : clipMessage(unusableDetail) + " · engine-before.dll: " + other;
+            rememberState(c, unusableState, d);
+            problem = stateMessage(unusableState, stateDetail);
+            return false;
+        }
+        try {
+            move(o, f);
+        } catch (IOException | RuntimeException e) {
+            final String other = clipMessage(why(e));
+            rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, "engine-before.dll: " + other);
+            problem = t("남아 있던 직전 엔진 파일(engine-before.dll)을 되돌리지 못해 앱에 든 엔진으로 동작합니다. ",
+                    "Could not put the leftover previous engine file (engine-before.dll) back, so the engine in the app is in use. ") + other;
+            return false;
+        }
+        pack = p;
+        before = null;
+        clearState(c);
+        Link.prefs.edit().putBoolean("foreign", foreign()).apply();
+        recoveredKo = Lang.ko("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ") + p.name;
+        recovered = t("남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: ",
+                "Recovered the previous engine that was left in engine-before.dll: ") + p.name;
+        problem = "";
+        return true;
+    }
+
     /** What was put in before this process started. Not on the main thread. */
     static synchronized void load(Context c) {
         // v0.2.2 audit: a temp file left behind by an interrupted take() (process killed between write and rename) is
@@ -195,30 +262,50 @@ final class Packs {
             }
         }
         final File f = file(c), o = old(c);
-        if (pack != null) {
-            // v0.3.1 audit: the file behind the engine in use can disappear (storage cleanup, a failed restore). Never
-            // keep claiming in memory that an engine is in use while engine.dll is gone.
-            if (!f.exists()) {
+        // v0.3.2 audit: one pure decision (Vrr.engineFix) for what the files on disk call for.
+        final int fix = Vrr.engineFix(pack != null, f.exists(), o.exists());
+        if (fix == Vrr.ENGINE_FIX_READ && pack != null) {
+            // the engine in memory is in use and its file is there: nothing to read; a leftover state in the
+            // preferences (e.g. saved before a take() that ran before the first load()) is stale now.
+            clearState(c);
+            return;
+        }
+        if (fix == Vrr.ENGINE_FIX_RECOVER) {
+            // v0.3.2 engine recovery: engine.dll is gone while engine-before.dll is still there (an interrupted or
+            // failed rollback). Put the previous engine back instead of leaving it stranded; recover() states the
+            // honest missing / rollback-failed state when it cannot, and resyncs the broker either way.
+            // v0.3.2 audit: Link.engine() is called from here, not inside recover(), and only when the engine in
+            // memory has changed (or may have changed on disk): when a leftover backup cannot be used and nothing
+            // else changed, queueing engine() on every load would call load() again and again for ever.
+            final boolean wasInUse = pack != null;
+            if (wasInUse) {
                 pack = null;
                 before = null;
-                rememberState(c, Vrr.ENGINE_ABSENT, "");
-                problem = stateMessage(Vrr.ENGINE_ABSENT, "");
                 Link.prefs.edit().putBoolean("foreign", false).apply();
             }
+            final boolean inUseNow = recover(c, o, f, Vrr.ENGINE_ABSENT, "");
+            if (wasInUse || inUseNow) Link.engine();
             return;
         }
-        if (!f.exists()) {
-            if (o.exists()) {
-                // v0.3.1: engine.dll gone while engine-before.dll is still there: an interrupted or failed restore.
-                // Do not treat this as a clean built-in state.
-                if (state != Vrr.ENGINE_ABSENT && state != Vrr.ENGINE_ROLLBACK_FAILED) rememberState(c, Vrr.ENGINE_ABSENT, "");
-                problem = stateMessage(state, stateDetail);
-            } else if (state != Vrr.ENGINE_OK) {
-                // a persisted damaged / failed-rollback state stays visible until a new engine is put in
-                problem = stateMessage(state, stateDetail);
-            }
+        if (fix == Vrr.ENGINE_FIX_VANISHED) {
+            // v0.3.2 audit: engine.dll disappeared under a running engine and there is no backup to restore. v0.3.1
+            // called this ENGINE_ABSENT, whose wording claims engine-before.dll was left behind; say what really
+            // happened, go back to the engine in the app and tell the broker.
+            pack = null;
+            before = null;
+            Link.prefs.edit().putBoolean("foreign", false).apply();
+            rememberState(c, Vrr.ENGINE_CORRUPT, t("실행 중 engine.dll이 사라졌습니다(복구할 백업 없음)", "engine.dll disappeared while in use (no backup to restore)"));
+            problem = stateMessage(Vrr.ENGINE_CORRUPT, stateDetail);
+            Link.engine();
             return;
         }
+        if (fix == Vrr.ENGINE_FIX_NONE) {
+            // nothing on disk: a clean built-in engine, or a saved damaged / failed-rollback state that stays visible
+            // until a new engine is put in.
+            if (state != Vrr.ENGINE_OK) problem = stateMessage(state, stateDetail);
+            return;
+        }
+        // ENGINE_FIX_READ with nothing in memory: read and check engine.dll as before.
         try {
             // v0.2.2 audit: read at most Pack.MAX bytes; Files.readAllBytes read a whole (possibly huge) file first and
             // checked the size only after it was all in memory.
@@ -230,24 +317,40 @@ final class Packs {
             }
             pack = p;
             clearState(c);  // a sound engine.dll is in use again
+            recovered = recoveredKo = "";
         } catch (IOException e) {
             final boolean overtaken = e instanceof Pack.Overtaken;
             final boolean wasForeign = Link.prefs != null && Link.prefs.getBoolean("foreign", false);
+            final String reason = clipMessage(why(e));
             f.delete();
-            o.delete();
             // v0.3.1 audit: the flag described the files just deleted; keeping it made a later official engine's load
             // failure claim that a custom engine had been taken out.
             Link.prefs.edit().putBoolean("foreign", false).apply();
             if (overtaken) {
                 // an update of the app has overtaken it, as a rule: quiet, as before
+                o.delete();
                 problem = "";
                 clearState(c);
-            } else {
+                Link.engine();
+            } else if (o.exists() && recover(c, o, f, Vrr.ENGINE_CORRUPT, reason)) {
+                // v0.3.2 engine recovery: the damaged engine.dll is gone and the previous engine left in
+                // engine-before.dll is back in place.
+                if (wasForeign) {
+                    recoveredKo = Lang.ko("직접 만든 엔진을 뺐습니다. ") + recoveredKo;
+                    recovered = t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. ") + recovered;
+                }
+                Link.engine();
+            } else if (!o.exists()) {
                 // v0.3.1 audit: a damaged or refused engine.dll used to vanish silently (the message appeared only
                 // when the foreign flag happened to be set). Say it and keep the reason across restarts.
-                rememberState(c, Vrr.ENGINE_CORRUPT, e.getMessage());
+                rememberState(c, Vrr.ENGINE_CORRUPT, reason);
                 problem = (wasForeign ? t("직접 만든 엔진을 뺐습니다. ", "The custom engine was taken out. ") : "")
                         + stateMessage(Vrr.ENGINE_CORRUPT, stateDetail);
+                Link.engine();
+            } else {
+                // recover() recorded ENGINE_CORRUPT with both reasons; the damaged engine.dll is gone, so tell the
+                // broker once (the next load finds the same leftover backup and does not queue engine() again).
+                Link.engine();
             }
         }
     }
@@ -331,11 +434,15 @@ final class Packs {
             busy = true;
         }
         problem = "";
+        recovered = recoveredKo = "";
         final File next = new File(c.getFilesDir(), NEXT);
         boolean restoreFailed = false;
         String restoreWhy = "";
         try {
-            final Pack p = open(c, from.call());
+            final byte[] dll = from.call();
+            // v0.3.2 audit: a provider that returns nothing is a failed take with a plain reason, not an NPE text.
+            if (dll == null) throw new IOException(t("엔진 파일이 비어 있습니다.", "The engine file is empty."));
+            final Pack p = open(c, dll);
             if (want != 0 && p.number != want) throw new IOException(t("받은 엔진의 번호가 다릅니다: ", "The engine has another number: ") + p.number);
             Files.write(next.toPath(), p.dll);
             synchronized (Packs.class) {
@@ -359,9 +466,9 @@ final class Packs {
                         try {
                             move(old(c), file(c));
                             before = null;
-                        } catch (IOException restore) {
+                        } catch (IOException | RuntimeException restore) {
                             restoreFailed = true;
-                            restoreWhy = clipMessage(restore.getMessage() != null ? restore.getMessage() : String.valueOf(restore));
+                            restoreWhy = clipMessage(why(restore));
                             before = null;
                             pack = null;
                             forget();
@@ -371,6 +478,10 @@ final class Packs {
                 }
                 forget();
                 pack = p;
+                // v0.3.2 audit: starting from the engine in the app (no engine before the new one), an old
+                // engine-before.dll still on disk is an orphan from an earlier failed restore; it must not later
+                // look like the engine before the new one.
+                if (before == null && old(c).exists()) old(c).delete();
                 clearState(c);  // a new engine is in place: an old damaged / failed-rollback state no longer applies
                 Link.prefs.edit().putBoolean("foreign", foreign()).apply();
             }
@@ -405,12 +516,28 @@ final class Packs {
 
     /** Back to the engine before, or to the one in the app. `why`: it kept stopping; "" if the user wants it so. */
     static void drop(Context c, String why) {
+        drop(c, null, why);
+    }
+
+    /**
+     * v0.3.2: the broker reported that the engine `id` kept stopping. Drop it only if that engine is still the one in
+     * use — another engine may have been put in, or an engine change may be in progress — so a late report cannot take
+     * out the wrong engine.
+     */
+    static void dropFailed(Context c, String id, String why) {
+        if (id == null || id.isEmpty()) return;
+        drop(c, id, why);
+    }
+
+    private static void drop(Context c, String expectedId, String why) {
         synchronized (Packs.class) {
             final Pack was = pack, to = before;
-            if (was == null) return;
+            if (was == null || busy) return;
+            if (expectedId != null && !expectedId.equals(was.id)) return;
             if (was.maker.isEmpty()) Link.prefs.edit().putInt(why.isEmpty() ? LEFT : FAILED, was.number).apply();
             pack = null;
             before = null;
+            recovered = recoveredKo = "";
             file(c).delete();
             boolean restoreFailed = false;
             String restoreWhy = "";
@@ -418,14 +545,17 @@ final class Packs {
                 try {
                     move(old(c), file(c));
                     pack = to;
-                } catch (IOException e) {  // then the one in the app
+                } catch (IOException | RuntimeException e) {  // then the one in the app
                     // v0.3.1 audit: this restore failure used to be silent whenever `why` was empty (the user's "go
                     // back" button, or custom engines off): the backup was deleted and the app quietly fell back
                     // to the built-in engine as if it had worked.
+                    // v0.3.2 audit: keep engine-before.dll for the recovery at the next load instead of deleting the
+                    // only copy of the previous engine.
                     restoreFailed = true;
-                    restoreWhy = clipMessage(e.getMessage() != null ? e.getMessage() : String.valueOf(e));
-                    old(c).delete();
+                    restoreWhy = clipMessage(why(e));
                 }
+            } else if (old(c).exists()) {
+                old(c).delete();  // an orphan backup with no engine before it
             }
             if (restoreFailed) {
                 rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, restoreWhy);

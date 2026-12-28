@@ -793,6 +793,19 @@ public class Starter extends JobService {
 
     static final String LAST = "\n기록(오래된 것부터):\n";
 
+    /**
+     * v0.3.2 audit: the engine line of the feedback report reads Packs.pack once. Reading the volatile field several
+     * times in one expression could see it become null in between (a drop or a failed rollback on another thread)
+     * and throw a NullPointerException while the report was being built.
+     */
+    private static String engineReport(Bundle s) {
+        final Pack p = Packs.pack;
+        if (p == null) return ", 앱에 든 것";
+        final String used = s == null ? null : s.getString("engine");
+        return (p.maker.isEmpty() ? (Packs.trying() ? "\n시험 엔진: " : "\n받은 엔진: ") : "\n직접 만든 엔진: ") + p.name + " (" + p.id + ")"
+                + (s != null && (used == null || used.isEmpty()) ? ", 쓰이지 않음" : "");
+    }
+
     static String report(Context c) {
         String version = "?";
         try {
@@ -814,8 +827,9 @@ public class Starter extends JobService {
                 + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto())
                 + ", 표시창 " + new String[]{"끔", "자세히", "간단히"}[Link.window()]
                 + "\n엔진 설정: " + chosen()
-                + "\nSmoothEngine 번호: " + Packs.number() + (Packs.pack == null ? ", 앱에 든 것" : (Packs.foreign() ? "\n직접 만든 엔진: " : Packs.trying() ? "\n시험 엔진: " : "\n받은 엔진: ") + Packs.pack.name + " (" + Packs.pack.id + ")" + (s != null && s.getString("engine", "").isEmpty() ? ", 쓰이지 않음" : ""))
+                + "\nSmoothEngine 번호: " + Packs.number() + engineReport(s)
                 + (Packs.state() == Vrr.ENGINE_OK ? "" : "\n엔진 상태: " + Vrr.engineStateKo(Packs.state(), Packs.stateDetail()))
+                + (Packs.recoveredKo.isEmpty() ? "" : "\n엔진 복구: " + Packs.recoveredKo)
                 + (Packs.problem.isEmpty() ? "" : "\n엔진 문제: " + Packs.problem)
                 + (Update.why.isEmpty() ? "" : "\n업데이트 확인 실패: " + Update.why)
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()

@@ -72,6 +72,16 @@ public class Live {
             try (java.util.Scanner read = new java.util.Scanner(settings.getInputStream())) {
                 mode = read.hasNext() ? read.next() : "";
             } finally {
+                // v0.3.2 audit: close the child's other pipes too (as Broker.run/revoke do), so a one-off helper
+                // process leaves no stream behind until the garbage collector runs.
+                try {
+                    settings.getOutputStream().close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    settings.getErrorStream().close();
+                } catch (Throwable ignored) {
+                }
                 settings.destroy();
             }
             if (!mode.equals("2")) return;
@@ -356,6 +366,7 @@ public class Live {
         final SurfaceControl what = apps != null ? apps : copy;
         if (every <= 0 || what == null) return;
         final Thread t = new Thread(() -> {
+            String why = null;
             try {
                 final Class<?> capture = android.os.Build.VERSION.SDK_INT >= 34 ? Class.forName("android.window.ScreenCapture") : SurfaceControl.class;
                 final Class<?> args = Class.forName(capture.getName() + "$LayerCaptureArgs"), builder = Class.forName(args.getName() + "$Builder");
@@ -364,43 +375,79 @@ public class Live {
                 builder.getMethod("setFrameScale", float.class).invoke(b, 32f / screenW);
                 final Object ask = builder.getMethod("build").invoke(b);
                 final Method take = capture.getMethod("captureLayers", args);
-                for (int fails = 0; fails < 5 && !stopping; Thread.sleep(every)) {
-                    final Object shot = take.invoke(null, ask);
-                    if (shot == null) {  // also while the screen turns
-                        ++fails;
-                        continue;
-                    }
-                    fails = 0;
-                    // v0.3.1 audit: take the buffer first and close it in finally, so containsSecureLayers throwing
-                    // (or a changed method) can no longer leak the HardwareBuffer.
-                    final android.hardware.HardwareBuffer shotBuffer = (android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
-                    final boolean now;
+                int fails = 0, errors = 0;
+                while (!stopping) {
                     try {
-                        now = (Boolean) shot.getClass().getMethod("containsSecureLayers").invoke(shot);
-                    } finally {
-                        if (shotBuffer != null) shotBuffer.close();
-                    }
-                    if (now != guarded) {
-                        synchronized (Live.class) {
-                            guarded = now;
-                            layers(overlayWanted, mirrorWanted);
+                        final Object shot = take.invoke(null, ask);
+                        if (shot == null) {  // also while the screen turns
+                            if (++fails >= 5) {
+                                why = "protected windows are not noticed (no answer)";
+                                break;
+                            }
+                        } else {
+                            fails = 0;
+                            // v0.3.1 audit: take the buffer first and close it in finally, so containsSecureLayers
+                            // throwing (or a changed method) can no longer leak the HardwareBuffer.
+                            // v0.3.2 audit: one failed capture no longer ends the guard thread for the rest of the
+                            // session; a run of failures still does, as before. A buffer whose close is refused
+                            // neither masks a read error nor stops protection.
+                            final android.hardware.HardwareBuffer shotBuffer = (android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
+                            final boolean now;
+                            try {
+                                now = (Boolean) shot.getClass().getMethod("containsSecureLayers").invoke(shot);
+                            } finally {
+                                closeBuffer(shotBuffer);
+                            }
+                            errors = 0;
+                            if (now != guarded) {
+                                synchronized (Live.class) {
+                                    guarded = now;
+                                    layers(overlayWanted, mirrorWanted);
+                                }
+                                System.out.println(now ? "protected window: out of the way" : "protected window gone");
+                            }
                         }
-                        System.out.println(now ? "protected window: out of the way" : "protected window gone");
+                    } catch (Throwable e) {
+                        if (stopping) break;
+                        final Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        System.out.println("protected window check: " + cause);
+                        if (++errors >= 5) {
+                            why = "protected windows are not noticed (" + cause + ")";
+                            break;
+                        }
+                    }
+                    try {
+                        Thread.sleep(every);
+                    } catch (InterruptedException ignored) {  // nobody interrupts it; check stopping on the next pass
                     }
                 }
-                if (!stopping) throw new IllegalStateException("no answer");
             } catch (Throwable e) {
-                System.out.println("protected windows are not noticed (" + (e.getCause() != null ? e.getCause() : e) + ")");
-                synchronized (Live.class) {
-                    if (guarded) {
-                        guarded = false;
-                        layers(overlayWanted, mirrorWanted);
-                    }
+                why = "protected windows are not noticed (" + (e.getCause() != null ? e.getCause() : e) + ")";
+            }
+            if (stopping) return;
+            if (why != null) System.out.println(why);
+            synchronized (Live.class) {
+                if (guarded) {
+                    guarded = false;
+                    layers(overlayWanted, mirrorWanted);
                 }
             }
         }, "fg-guard");
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (RuntimeException | Error e) {  // v0.3.2 audit: a refused thread start must not end run()
+            System.out.println("protected windows are not noticed (" + e + ")");
+        }
+    }
+
+    /** v0.3.2 audit: closes a capture buffer; a refused close is not worth losing protection over. */
+    static void closeBuffer(android.hardware.HardwareBuffer buffer) {
+        if (buffer == null) return;
+        try {
+            buffer.close();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     // Called by run(): with nothing to interpolate the overlay goes away, and the mirror most of the time.

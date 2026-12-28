@@ -1,5 +1,48 @@
 # 변경 내역
 
+## 0.3.2 (2026-12-28)
+
+`v0.3.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 32). 이번 버전은 **남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌리는 엔진 자동 복구**를 넣고(`Packs.recover`·`Vrr.engineFix`, 복구 사실을 엔진 카드·진단 요약·피드백 진단에 표시, 실패 시 백업을 남겨 다음 시작에 재시도), 자체 발굴로 **상류 PR #66(2026-12-25, 열린 제안)의 30fps 컷신 주의**를 Glossary SmoothEngine 3 주의문에 6개 언어로 반영했으며, v0.3.1 엔진 상태·복구 코드와 `Live.guard` 경계를 중심으로 심층 감사한 버전입니다.
+
+### 엔진 자동 복구 (v0.3.2)
+
+- **문제:** v0.3.1은 `engine.dll`이 없거나 손상된 상태를 정직하게 표시했지만, 남아 있는 `engine-before.dll`을 실제로 되돌리지 않았습니다. 중단·실패한 복원 뒤에는 유효한 직전 엔진 백업이 `engine-before.dll`에 그대로 남은 채 “앱에 든 엔진으로 동작 중”으로만 표시됐고, `Packs.drop`은 복원이 실패하면 그 백업마저 삭제했으며, 실행 중 `engine.dll`만 사라진 경우에는 없는 `engine-before.dll`이 남았다는 잘못된 문구를 냈습니다.
+- **동작:** `Vrr.engineFix(inUse, engineFile, backup)`가 시작 시 할 일을 정합니다(`ENGINE_FIX_READ`·`RECOVER`·`VANISHED`·`NONE`). `engine.dll`이 없는데 `engine-before.dll`이 있거나(중단·실패한 복원), `engine.dll`이 손상되어 열리지 않으면 `Packs.recover`가 `engine-before.dll`을 다른 엔진과 같은 기준(서명·판·API·번호·직접 만든 엔진 허용)으로 다시 확인해 `engine.dll` 자리에 원자적으로 되돌립니다. 성공하면 “남아 있던 직전 엔진(engine-before.dll)을 engine.dll로 되돌려 복구했습니다: <이름>”을 앱 정보 엔진 카드·진단 요약(`- 엔진 복구:`)·피드백 진단에 표시하고 상태를 `ENGINE_OK`로 지웁니다. 백업을 쓸 수 없으면 `ENGINE_ABSENT`/`ENGINE_CORRUPT`에 사유를 붙여 남기고, 이동이 실패하면 `ENGINE_ROLLBACK_FAILED`로 남기며 **백업을 지우지 않고** 다음 시작에 다시 시도합니다. 복구·실패 어느 경우든 `Link.engine()`으로 브로커를 실제 엔진에 다시 동기화합니다. 새 권한은 없습니다.
+
+### 자체 발굴 (`web_search` 1회 + 공개 PR 확인 — 원리만 참고, 코드 미복사)
+
+- **출처:** 상류 [qoqoqi/android-frame-interpolation PR #66](https://github.com/qoqoqi/android-frame-interpolation/pull/66) “실험실: 30fps 장면 보간 멈춤, 게임 fps에 주사율 맞추기”(2026-12-25, 열린 제안, +315 -21 in 18 files).
+- **내용:** 60fps 게임의 컷신처럼 30fps로 고정된 장면은 30fps 게임과 구분하지 못해 보간이 그대로 적용됩니다. 상류는 최근 30장 평균 34.5fps 이하이면 보간을 잠시 멈추고 8장 평균 40fps를 넘으면 재개하는 실험 스위치(기본 꺼짐, ‘30fps 게임을 120fps로’와 상호 배타, 컷신과 원래 30fps 게임을 구분하지 못함·큰 60fps UI가 위에 있으면 멈추지 않을 수 있음·멈추기까지 약 1초, 기기 미확인)를 제안 중이지만 어느 릴리스에도 들어 있지 않습니다. 같은 PR의 둘째 부분(게임 fps에 주사율 맞추기)은 성능 때문에 45fps로 떨어진 60fps 게임이 90Hz에서 수직동기에 묶여 45fps에 머물 수 있고 주사율을 바꿀 때 깜빡임·끊김이 있을 수 있다고 적습니다.
+- **반영:** 이 중 SmoothEngine 3 사용자에게 바로 닿는 주의(30fps로 고정된 컷신도 보간 — 실험실의 ‘30fps 게임을 120fps로’ 포함 — 되고, 30fps 장면에서 보간을 잠시 멈추는 실험 스위치는 아직 열린 제안이며 SmoothEngine 3에는 없음)를 Glossary SmoothEngine 3 주의문 `g_smoothengine_caveat`(6개 언어)에 추가했습니다. 출처를 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·`s_whats_new_2`·`s_credit_text`·릴리스 노트에 기록했습니다. 상류 고지·라이선스(GPL-3.0-or-later + `LICENSE-EXCEPTION.md`)는 그대로입니다.
+
+### 심층 감사 — 버그 수정 10건 + `VrrTest` v032 회귀
+
+- **① `Packs.drop` 복원 실패 시 백업 삭제:** 복원 이동이 실패하면 `engine-before.dll`을 지워 자동 복구가 다시 시도할 수 없었습니다. 이제 백업을 남겨 다음 `load`의 자동 복구가 다시 시도하고, `to == null`일 때의 고아 백업만 정리합니다.
+- **② 실행 중 `engine.dll` 소실에 잘못된 `engine-before.dll` 안내:** 백업 없이 `engine.dll`만 사라졌는데 v0.3.1은 `ENGINE_ABSENT`(engine-before.dll이 남았다는 문구)로 표시하고 브로커도 동기화하지 않았습니다. 이제 “실행 중 engine.dll이 사라졌습니다(복구할 백업 없음)”로 표시하고 `Link.engine()`으로 브로커를 동기화합니다. `Pack.Overtaken` 추월 정리와 복구 성공·실패에도 브로커를 재동기화합니다.
+- **③ `Link.statusCached`의 TOCTOU 경합:** `Packs.pack`을 따로 읽어 id를 비교한 뒤 잠금 없이 `Packs.drop`을 불러, 그사이 새 엔진이 들어왔거나 `take()`가 진행 중이면 다른 엔진을 뺏을 수 있었습니다. `Packs.dropFailed(c, id, why)`가 `Packs.class` 잠금 안에서 `busy`와 id를 확인한 뒤에만 내립니다.
+- **④ `Packs.custom(false)`의 공식 백업 삭제:** `before == null && engine-before.dll 존재` 분기가 공식 엔진이 든 백업까지 지웠습니다. `Packs.official()`로 서명을 확인해 공식 백업은 남겨 자동 복구가 쓰게 하고, 직접 만든·읽을 수 없는 백업만 지우며 그때 `ENGINE_ABSENT` 상태도 지웁니다.
+- **⑤ `Packs.clearState`가 첫 `load()` 전에는 저장하지 않던 것:** `take()`가 먼저 성공하면 `stateLoaded`가 false라 상태를 쓰지 않았고, 뒤이은 첫 `load()`가 옛 손상·롤백 상태를 프리퍼런스에서 다시 읽을 수 있었습니다. 이제 `!stateLoaded`도 저장합니다. `Packs.load()`의 `pack != null && engine.dll 존재` 조기 반환도 `clearState()`를 부릅니다.
+- **⑥ `Packs.take`의 고아 백업·빈 파일:** 내장 엔진에서 새 엔진으로 옮길 때 남아 있던 고아 `engine-before.dll`을 정리하고, `from.call()`이 null이면 NPE 문구 대신 “엔진 파일이 비어 있습니다.”를 냅니다.
+- **⑦ `Starter.report`의 `Packs.pack` 이중 읽기:** 한 식에서 `Packs.pack`을 두 번 읽어 다른 스레드의 `drop`·롤백 실패와 겹치면 NPE가 날 수 있었습니다. `engineReport(Bundle)`로 한 번만 읽습니다.
+- **⑧ `Live.guard` 일시 오류에 영구 종료:** 캡처 한 번의 예외로 가드 스레드가 끝나 보호 창 감지가 세션 내내 꺼졌습니다. 이제 실패마다 같은 간격으로 다시 시도하고 5회 연속 실패(빈 캡처 5회 포함)에서만 기존처럼 “protected windows are not noticed”를 남기고 끕니다. `HardwareBuffer` 닫기는 `Live.closeBuffer`로 감싸 닫기 예외가 읽기 오류를 가리거나 보호를 끝내지 않게 했고, 가드 스레드 시작 실패도 `run()`을 끝내지 않습니다.
+- **⑨ `Live.hideBar` 자식 스트림 정리:** `settings` 자식의 stdout만 읽고 stdin·stderr 파이프를 남기던 것을 `finally`에서 모두 닫습니다.
+- **⑩ `Vrr.engineFix` 순수 결정 함수:** 시작 시 엔진 파일 복구 결정을 순수 함수로 빼 `VrrTest`에서 8조합을 검사합니다.
+- **전수 점검:** `Packs.java`·`Pack.java`·`Vrr.java`·`ColorOs.java`·`Broker.java`·`Update.java`·`Feedback.java`·`MainActivity.java`·`Live.java`·`Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java`를 다시 점검했습니다. 권한 9개 유지, `.github/workflows` 추가 없음, 순수 `#FFFFFF`/`#000000` 배경·접이식 설정·글꼴 배율 상한(1.25×/1.2×) 유지.
+
+### 버전·문서
+
+- `Vrr.VERSION_CODE = 32`, `Update.VERSION = "0.3.2"`(`USER_AGENT = SmoothOS/0.3.2`), `AndroidManifest.xml` versionCode 32 / versionName 0.3.2, `tools/test.sh` 기대값 32.
+- README 6종·`CHANGELOG.md`·`docs/COLOROS.md`·`THIRD_PARTY.md`·`Lang` 6개 언어(`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text` 이력·`g_smoothengine_caveat`) 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.3.2 agrees in manifest, READMEs, CHANGELOG and Update.java`, `VrrTest` **16,954 checks**(v0.3.2 회귀 77건 추가), `api check ok (minSdk 31)`, `api_check_test.py`·`devices_test.py`·다국어 문장 쌍·`FeedbackTest`·frame probe OK.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 엔진 자동 복구(`Packs.recover`·`Vrr.engineFix`)와 복구 표시, `Packs.dropFailed` 경합 수정, `Packs.custom(false)`·`clearState`·`take` 수정, `Starter.report` NPE 수정, `Live.guard` 재시도·버퍼 닫기·`hideBar` 스트림 정리는 JVM 테스트·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다.
+- 상류 PR #66은 아직 열린 제안이고 기기에서 확인되지 않았습니다. 실험 스위치는 어느 릴리스에도 없어 넣지 않았습니다.
+
 ## 0.3.1 (2026-12-28)
 
 `v0.3.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 31). 이번 버전은 **엔진 파일의 부재·손상·롤백(복원 실패) 상태를 앱 정보 엔진 카드·진단 요약·통합 보고서·피드백 진단에 정직하게 표시**하고(`Vrr.ENGINE_ABSENT`·`ENGINE_CORRUPT`·`ENGINE_ROLLBACK_FAILED`, `Vrr.engineStateText`·`engineStateKo`, `Packs`의 `engineState`·`engineDetail` 영속 저장, `StatusIn.engineState`·`engineDetail`·`engineProblem`), 자체 발굴로 **상류 AYN·레트로이드 전용판 0.3·0.4용 엔진 5(engine-ayn-5, 커밋 d31957e, 2026-12-28 Pre-release)는 전용판 앱 전용이라 다른 기기는 정식 앱(엔진 3)을 쓰라는 안내**를 Glossary SmoothEngine 3 주의문(`g_smoothengine_caveat`, 6개 언어)에 더했으며, 심층 감사로 **`Packs.take` 복원 성공 후 사라진 백업을 가리키던 `before`**, **복원 실패 시 `pack = was` 잔존**, **`Packs.load`의 조용한 손상 파일 삭제·`foreign` 플래그 잔존**, **`Packs.drop`의 조용한 복원 실패**, **`Packs.custom(false)`의 고아 백업·문제 메시지 삭제**, **`Live.guard`의 `HardwareBuffer` 누수**를 고쳤습니다. 새 권한은 없습니다(권한 9개 유지).
