@@ -1216,7 +1216,19 @@ final class ColorOs {
         final String masked = Vrr.mask(b.toString());
         diag = masked;
         diagAt = time(System.currentTimeMillis());
+        // v0.0.8: remember when the Doctor/diagnostics really ran, so the Doctor card can show the last check
+        // time and advise checking again after 24 hours (an honest timestamp, not a background heartbeat).
+        p.edit().putLong("lastCheckAt", System.currentTimeMillis()).apply();
         return masked;
+    }
+
+    /** v0.0.8: epoch ms of the last completed Doctor/diagnostics run, or 0 when it has never run. */
+    static long lastCheckAt(Context c) {
+        try {
+            return Math.max(0, prefs(c).getLong("lastCheckAt", 0));
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     /** Korean diagnostics wording of a Vrr.fpsVerdict value (diagnostics stay Korean, like the rest). */

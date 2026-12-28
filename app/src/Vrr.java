@@ -73,6 +73,12 @@ final class Vrr {
 
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
+    /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
+    static final int VERSION_CODE = 8;
+    /** A backup JSON larger than this (1 MiB) is refused before parsing. */
+    static final int BACKUP_MAX = 1024 * 1024;
+    /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
+    static final long CHECK_STALE_MS = 24L * 60 * 60 * 1000;
     static final String[] THEMES = {"system", "light", "dark"};
     static final String[] LANGUAGES = {"system", "ko", "en", "zh-CN", "zh-TW", "ja", "th"};
     /** Cold/warm window of the automatic re-vote budget. */
@@ -110,7 +116,8 @@ final class Vrr {
         if (max <= 0) return s.isEmpty() ? "" : "…";
         if (s.length() <= max) return s;
         int cut = max;
-        if (Character.isHighSurrogate(s.charAt(cut - 1)) && Character.isLowSurrogate(s.charAt(cut))) --cut;
+        // v0.0.8 audit: at most one step back is needed, but guard both halves so a cut can never leave a lone surrogate.
+        if (cut > 0 && Character.isHighSurrogate(s.charAt(cut - 1)) && cut < s.length() && Character.isLowSurrogate(s.charAt(cut))) --cut;
         return s.substring(0, cut) + "…";
     }
 
@@ -619,7 +626,7 @@ final class Vrr {
     static boolean validStoredValue(String key, String value) {
         if (key == null || value == null) return false;
         if ("null".equals(value)) return knownKey(key);
-        if (K_FORCE_PAD.equals(key)) return value.matches("([0-9]{1,3})") && Integer.parseInt(value) <= 120;
+        if (K_FORCE_PAD.equals(key)) return value.matches("(0|[1-9][0-9]{0,2})") && Integer.parseInt(value) <= 120;
         return validSettingValue(key, value);
     }
 
@@ -818,7 +825,11 @@ final class Vrr {
      */
     static boolean rebooted(String prevBootId, String curBootId, long prevStamp, long curStamp) {
         if (validBootId(prevBootId) && validBootId(curBootId)) return !prevBootId.equalsIgnoreCase(curBootId);
-        if (prevStamp > 0 && curStamp > 0 && Math.abs(curStamp - prevStamp) > 60_000L) return true;
+        if (prevStamp > 0 && curStamp > 0) {
+            // v0.0.8 audit: compare both directions instead of Math.abs, which overflows for extreme values.
+            final long d = curStamp - prevStamp;
+            return d > 60_000L || d < -60_000L;
+        }
         return false;
     }
 
@@ -1072,9 +1083,12 @@ final class Vrr {
     private static final String PEAK_ONE = "peakOne";
     /** Added in 0.0.4: optional per-app presets, so older backups still restore (as an empty list). */
     private static final String APP_RATES = "appRates";
+    /** Added in 0.0.8: optional versionCode of the app that wrote the backup (1..1000000); older backups lack it. */
+    private static final String VERSION_CODE_FIELD = "versionCode";
+    static final int VERSION_CODE_MAX = 1_000_000;
 
     private static boolean knownField(String k) {
-        if (PEAK_ONE.equals(k) || APP_RATES.equals(k)) return true;
+        if (PEAK_ONE.equals(k) || APP_RATES.equals(k) || VERSION_CODE_FIELD.equals(k)) return true;
         for (String f : FIELDS) if (f.equals(k)) return true;
         return false;
     }
@@ -1086,7 +1100,7 @@ final class Vrr {
             out.error = "empty";
             return out;
         }
-        if (json.length() > 65536) {
+        if (json.length() > BACKUP_MAX) {
             out.error = "too_long";
             return out;
         }
@@ -1125,6 +1139,10 @@ final class Vrr {
         if (root.obj.get("package").kind != 's' || !PACKAGE.equals(root.obj.get("package").str)) {
             out.error = "field:package:value";
             return out;
+        }
+        if (root.obj.containsKey(VERSION_CODE_FIELD)) {
+            integer(root.obj.get(VERSION_CODE_FIELD), VERSION_CODE_FIELD, 1, VERSION_CODE_MAX, out);
+            if (!out.error.isEmpty()) return out;
         }
         c.theme = pick(root.obj.get("theme"), "theme", THEMES, out);
         if (!out.error.isEmpty()) return out;
@@ -1207,6 +1225,7 @@ final class Vrr {
         final StringBuilder b = new StringBuilder();
         b.append("{\n")
                 .append("  \"schema\": ").append(SCHEMA).append(",\n")
+                .append("  \"versionCode\": ").append(VERSION_CODE).append(",\n")
                 .append("  \"app\": \"SmoothOS\",\n")
                 .append("  \"package\": ").append(q(PACKAGE)).append(",\n")
                 .append("  \"theme\": ").append(q(c.theme)).append(",\n")
@@ -1233,6 +1252,124 @@ final class Vrr {
         }
         b.append(n == 0 ? "}\n" : "\n  }\n").append("}");
         return b.toString();
+    }
+
+    // ------------------------------------------------------------------ backup restore preview (v0.0.8)
+
+    /** What restoring a backup would change, calculated before anything is written. */
+    static final class Diff {
+        /** Setting field names that differ (theme, forcePadFloorFps, ...), with the before/after text. */
+        final List<String> fields = new ArrayList<>();
+        final List<String> before = new ArrayList<>();
+        final List<String> after = new ArrayList<>();
+        int appAdded, appChanged, appRemoved;
+        /** "+ pkg (120Hz)" / "~ pkg (90Hz → 120Hz)" / "- pkg (120Hz)", at most DIFF_APPS_SHOWN entries. */
+        final List<String> appNotes = new ArrayList<>();
+        int appNotesOmitted;
+
+        boolean noChange() {
+            return fields.isEmpty() && appAdded == 0 && appChanged == 0 && appRemoved == 0;
+        }
+
+        int totalAppChanges() {
+            return appAdded + appChanged + appRemoved;
+        }
+    }
+
+    /** How many per-app changes the preview lists by name; the rest are counted. */
+    static final int DIFF_APPS_SHOWN = 20;
+
+    private static String show(String s) {
+        return s == null ? "" : s;
+    }
+
+    /**
+     * Compares the current settings with an incoming backup without changing either. Every restored setting is
+     * compared (theme, language, switches, cooldown, force_pad_floor_fps, peak/min/user rates, oplus customisation,
+     * peakOne) and the per-app presets are counted as added, changed (rate differs) or removed. Null on either side
+     * is treated as the default Config so the call is always safe.
+     */
+    static Diff diffBackup(Config current, Config incoming) {
+        final Config cur = current == null ? new Config() : current;
+        final Config in = incoming == null ? new Config() : incoming;
+        final Diff d = new Diff();
+        field(d, "theme", cur.theme, in.theme);
+        field(d, "language", cur.language, in.language);
+        field(d, "updatePopup", cur.updatePopup, in.updatePopup);
+        field(d, "autoRevote", cur.autoRevote, in.autoRevote);
+        field(d, "peakOne", cur.peakOne, in.peakOne);
+        field(d, "revoteCooldownSec", cur.revoteCooldownSec, in.revoteCooldownSec);
+        field(d, "forcePadFloorFps", cur.forcePadFloorFps, in.forcePadFloorFps);
+        field(d, "peakRefreshRate", cur.peakRefreshRate, in.peakRefreshRate);
+        field(d, "minRefreshRate", cur.minRefreshRate, in.minRefreshRate);
+        field(d, "userRefreshRate", cur.userRefreshRate, in.userRefreshRate);
+        field(d, "oplusCustomizeScreenRefreshRate", cur.oplusCustomizeScreenRefreshRate, in.oplusCustomizeScreenRefreshRate);
+        final java.util.TreeSet<String> pkgs = new java.util.TreeSet<>();
+        if (cur.appRates != null) pkgs.addAll(cur.appRates.keySet());
+        if (in.appRates != null) pkgs.addAll(in.appRates.keySet());
+        for (String pkg : pkgs) {
+            if (pkg == null) continue;
+            final Integer a = cur.appRates == null ? null : cur.appRates.get(pkg);
+            final Integer b = in.appRates == null ? null : in.appRates.get(pkg);
+            final String note;
+            if (a == null && b != null) {
+                ++d.appAdded;
+                note = "+ " + clip(pkg, 80) + " (" + rateHz(b) + "Hz)";
+            } else if (a != null && b == null) {
+                ++d.appRemoved;
+                note = "- " + clip(pkg, 80) + " (" + rateHz(a) + "Hz)";
+            } else if (a != null && !a.equals(b)) {
+                ++d.appChanged;
+                note = "~ " + clip(pkg, 80) + " (" + rateHz(a) + "Hz → " + rateHz(b) + "Hz)";
+            } else {
+                continue;
+            }
+            if (d.appNotes.size() < DIFF_APPS_SHOWN) d.appNotes.add(note);
+            else ++d.appNotesOmitted;
+        }
+        return d;
+    }
+
+    private static void field(Diff d, String name, Object cur, Object in) {
+        final String a = show(String.valueOf(cur)), b = show(String.valueOf(in));
+        if (a.equals(b)) return;
+        d.fields.add(name);
+        d.before.add(a);
+        d.after.add(b);
+    }
+
+    // ------------------------------------------------------------------ check timestamps (v0.0.8)
+
+    /**
+     * Whether the Doctor card should advise checking again: never checked (0 or less), 24 hours or more since the
+     * last check, or the clock moved back by more than a minute (then the age cannot be trusted).
+     */
+    static boolean checkStale(long lastCheckAt, long nowMs) {
+        if (lastCheckAt <= 0) return true;
+        if (nowMs < lastCheckAt) return nowMs < lastCheckAt - 60_000L;
+        return nowMs - lastCheckAt >= CHECK_STALE_MS;
+    }
+
+    // ------------------------------------------------------------------ below-top rate hint (v0.0.8 self discovery)
+
+    /** A settings Hz string as a whole number 0..165, or -1 when unreadable (e.g. "null", "?", decimals). */
+    static int hzValue(String s) {
+        if (s == null) return -1;
+        final String t = s.trim();
+        if (!t.matches("(0|[1-9][0-9]{0,2})")) return -1;
+        final int v = Integer.parseInt(t);
+        return v <= 165 ? v : -1;
+    }
+
+    /**
+     * Kangmori/Hz120Switch (ColorOS 16/17): a level below the panel maximum (e.g. 90 Hz on a 120 Hz panel) is not
+     * held by the peak/min settings keys alone because vendor secondary pages override them; the per-app
+     * oplusscreenmode 12 request is the path that works there. True when peak or min asks for such a below-top cap.
+     */
+    static boolean belowTopSetting(int peak, int min, float maxHz) {
+        if (Float.isNaN(maxHz) || maxHz < 90f || maxHz > 1000f) return false;
+        final float top = maxHz * 0.9f;
+        return (peak > 0 && peak < top) || (min > 0 && min < top);
     }
 
     // ------------------------------------------------------------------ automatic re-vote rule
@@ -1465,6 +1602,11 @@ final class Vrr {
         // v0.0.6 audit: dash-separated MACs too.
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
+        // v0.0.8 audit: IPv6 addresses (full and :: compressed) and Korean mobile numbers were left in the clear.
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\\b", "[ip]");
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}\\b", "[ip]");
+        t = t.replaceAll("(?i)(?<![0-9a-f:]):{2}(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4}(?![0-9a-f:])", "[ip]");
+        t = t.replaceAll("(?<!\\d)01[016789]-\\d{3,4}-\\d{4}(?!\\d)", "[phone]");
         // v0.0.7 audit: credentials in a URL (scheme://user:pass@host) were only partly masked by the e-mail rule.
         t = t.replaceAll("(?i)\\b([a-z][a-z0-9+.-]{1,15}://)[^/\\s@]{1,256}@", "$1[masked]@");
         // The possessive local part anchors the scan: a long word with no '@' is consumed once instead of backtracked per character.
@@ -1472,7 +1614,10 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\\b", "[token]");
         t = t.replaceAll("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b", "[token]");
         t = t.replaceAll("(?i)\\bglpat-[A-Za-z0-9_-]{16,}\\b", "[token]");
-        t = t.replaceAll("(?i)\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        t = t.replaceAll("(?i)\\bxox[abprscd]-[A-Za-z0-9-]{10,}\\b", "[token]");
+        // v0.0.8 audit: npm tokens and Google OAuth access tokens were not covered.
+        t = t.replaceAll("\\bnpm_[A-Za-z0-9]{20,}\\b", "[token]");
+        t = t.replaceAll("\\bya29\\.[A-Za-z0-9_-]{20,}\\b", "[token]");
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");

@@ -1,5 +1,58 @@
 # 변경 내역
 
+## 0.0.8 (2026-12-28)
+
+`v0.0.7` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 8). **백업 복원 변경 Diff 미리보기(불투명 확인 창)**, **마지막 점검 시각 기록 + 24시간 다시 확인 권장**, **업데이트 첫 실행 1회 What's New 배지**, **자체 발굴 1건(최고 주사율 미만 설정 키 한계)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **백업 복원 변경 Diff 미리보기 (v0.0.8):**
+  - JSON 백업의 `[붙여넣기]`를 누르고 검증을 통과하면 예전처럼 바로 덮어쓰지 않고, **`Vrr.diffBackup(current, incoming)`**으로 지금 설정과 들어온 설정을 비교해 **추가·변경·삭제되는 앱 프리셋 개수와 이름**(`+ pkg (120Hz)` · `~ pkg (90Hz → 120Hz)` · `- pkg (120Hz)`, 최대 20개 표시 후 “외 N개”)과 **바뀌는 설정 항목의 이전 → 이후 값**(`theme: dark → light`, `force_pad_floor_fps: 0 → 60`, `peakRefreshRate`, `minRefreshRate`, `userRefreshRate`, `oplusCustomizeScreenRefreshRate`, `revoteCooldownSec`, `updatePopup`, `autoRevote`, `peakOne`, `language`)을 계산해 **순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`** 확인 창에 보여 줍니다. 확인(`복원 적용`)을 누른 뒤에만 적용합니다.
+  - 바뀔 항목이 없으면 **“변경될 항목이 없습니다. 지금 설정과 같은 백업입니다.”**라고 정직하게 안내하고 아무것도 쓰지 않습니다.
+  - 대화상자 본문은 추가·변경·삭제 요약, 설정 항목별 이전 → 이후, 마지막 주의 문구 순이며 360dp에서도 줄바꿈되고 `Ui.dialog` 높이 상한·스크롤·하단 버튼 고정을 그대로 씁니다.
+- **마지막 점검 시각 기록 + 24시간 다시 확인 권장 (v0.0.8):**
+  - `ColorOs.diagnoseLocked`가 진단을 실제로 완료한 시각을 `lastCheckAt`으로 저장하고, **120Hz Doctor** 카드의 항목 수 아래에 `마지막 점검: MM-dd HH:mm:ss`를 표시합니다(기록이 없으면 “마지막 점검: 기록 없음”).
+  - **`Vrr.checkStale(lastCheckAt, now)`**는 미점검(≤0), 24시간 이상 경과, 시계가 1분 넘게 뒤로 간 경우에 `다시 확인 권장`을 붙입니다(1분 이내 지터는 허용). `[점검 결과 복사]` 문구에도 같은 줄을 넣습니다.
+  - 진단은 앱 첫 실행의 백그라운드 진단과 `[진단 새로 읽기]`, 앱 바로가기 `진단 요약 복사`의 재읽기에서 실제로 실행되며, 매초 UI 갱신(`refreshDoctor`)은 시각을 갱신하지 않습니다.
+- **업데이트 직후 1회 What's New 배지 (v0.0.8):**
+  - 앱 업데이트 후 첫 실행에서 `whatsNewSeen < Update.VERSION_CODE(8)`이면 홈 맨 위에 간단한 **새 소식 · v0.0.8** 패널(순수 `#FFFFFF`/`#000000`, `Ui.panel`)을 보여 줍니다. 6개 언어로 백업 Diff 미리보기·마지막 점검 시각·최고 미만 주사율 안내를 요약합니다.
+  - `[닫기]`를 누르면 `whatsNewSeen = 8`을 저장해 다시 표시하지 않습니다. 닫기 버튼은 48dp 최소 높이에 `새 소식 닫기` `contentDescription`이 있고, 닫을 때 **접근성 포커스를 항상 보이는 상단 상태 줄(`state`)로 옮긴 뒤** 배지를 숨겨 TalkBack 포커스가 사라진 뷰에 남지 않게 합니다.
+- **자체 발굴 (`web_search` 1회, 원리만 참고, 코드 미복사) — 최고 주사율 미만 고정은 설정 키만으로 안 됨 (v0.0.8):**
+  - [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)는 “최고 주사율 아래(예: 90Hz)는 설정 키(`peak_refresh_rate`/`min_refresh_rate`)로 고정하기 어렵다(제조사가 제어하는 2차 페이지가 덮음). 최고 주사율은 설정 키 `1` 특수값을 쓰고, 그 아래檔는 `oplusscreenmode` 서비스로 모든 앱에 개별 지정해야 한다”고 기록합니다.
+  - [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) 1.1.1은 잠금 화면이 120Hz에 머무는 동작과 시스템 화면 주사율 설정을 “표준”으로 두는 조건, ColorOS 17의 165Hz 유휴 33Hz(120Hz 대비) 관찰을 기록하며, 상류 `qoqoqi/android-frame-interpolation` 0.25 이후 새 커밋은 확인되지 않았습니다.
+  - 반영: **`Vrr.belowTopSetting(peak, min, maxHz)`**와 `Vrr.hzValue()`를 추가해, 패널 최고(OPD2515 120Hz 기준 0.9배)보다 낮은 `peak_refresh_rate`/`min_refresh_rate`가 설정되면 주사율 설정 접기에 6개 언어 안내(`s_subtop_note`: “최고 주사율보다 낮은 값(예: 90Hz)은 설정 키만으로 유지되지 않을 수 있습니다 — 앱별 주사율 지정(oplusscreenmode 12)을 쓰세요.”)를 표시합니다. 최고 주사율·미설정·미지원 최대값은 표시하지 않습니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·README 6종·릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - 백업 JSON 상한을 문서대로 **1MiB(`BACKUP_MAX = 1024*1024`)**로 맞췄습니다(이전 64KiB). 선택 필드 **`versionCode`**(1~1000000)를 검증하고 `exportBackup`이 8을 씁니다. 범위 밖·음수·소수·문자열·불리언·null은 `field:versionCode:*`로 거부하며, `versionCode`가 없는 이전 백업은 그대로 복원됩니다. 비정상 `appRates` 값(중첩 객체·배열·null·불리언·오버플로)도 거부합니다.
+  - `Vrr.clip`은 잘라낼 위치가 0이거나 문자열 끝일 때의 서로게이트 검사를 추가해 어떤 경계에서도 외톨이 서로게이트를 만들지 않습니다(이모지 경계 회귀 테스트).
+  - `Vrr.rebooted`의 `Math.abs(cur - prev)` 오버플로 가능성을 양방향 차이 비교로 바꿨습니다.
+  - `Vrr.validStoredValue`의 `force_pad_floor_fps`가 `00`·`060` 같은 선행 0 문자열을 받던 문제를 고쳤습니다(0 또는 1~3자리, ≤120).
+  - 마스킹 누락 보강: **IPv6**(전체·`::` 압축·`::1`), **한국 휴대전화 번호**, **Slack `xoxc-`/`xoxd-`**, **npm 토큰**, **Google OAuth `ya29.`**. 시각(`13:40:22`)·날짜·비율(`16:9`)은 그대로 둡니다.
+  - 신규 순수 함수: `diffBackup`(+ `Diff`), `checkStale`, `hzValue`, `belowTopSetting`, `VERSION_CODE`, `BACKUP_MAX`, `CHECK_STALE_MS`.
+- **ColorOs.java**
+  - `diagnoseLocked` 끝에 `lastCheckAt`을 저장하고, `lastCheckAt(Context)`가 예외 없이 0 이상 값을 돌려줍니다.
+- **Broker.java**
+  - 자동 재투표(`maybeRevote`)가 `shouldRevote(..., screenOn=true, ...)`로 화면 상태를 무조건 켜짐으로 넘기던 문제 → `update()`가 읽은 실제 `screenAwake`를 쓰도록 수정했습니다.
+  - 배터리 용량 파일이 0~100 밖의 이상값이면 미상(-1)으로 처리합니다.
+  - `unpack()`이 zip 항목 이름 `..`·`.`이나 `DIR` 밖으로 해석되는 경로를 건너뜁니다.
+  - `ask()`의 10초 워치독 스레드가 프로세스가 먼저 끝나도 10초를 그대로 잤던 문제 → `wait`/`notifyAll`로 즉시 종료하게 했습니다.
+- **Update.java**
+  - `VERSION = "0.0.8"`, `VERSION_CODE = Vrr.VERSION_CODE(8)`(What's New 배지 판정과 공유). User-Agent는 `SmoothOS/0.0.8`입니다.
+- **MainActivity.java**
+  - 백업 복원 `pasteBackup` → `Vrr.diffBackup` 미리보기 확인 창 → `applyBackup`(백그라운드 스레드, `main.post`에서 Activity 종료 확인·테마 적용·재구성).
+  - Doctor 카드 마지막 점검 줄, 주사율 설정 접기 최고 미만 안내, 홈 What's New 배지와 `dismissWhatsNew`(접근성 포커스 이동).
+- **Lang.java / Manifest / tools/test.sh**
+  - 신규 18개 UI 키(+ 미사용 1개)를 `ko/en/zh-CN/zh-TW/ja/th` 6개 언어에 추가하고 `s_credit_text`를 v0.0.8로 갱신했습니다. `AndroidManifest.xml` versionCode 8 / versionName 0.0.8, `tools/test.sh` 기대 versionCode 8. **권한 9개 그대로(새 권한 없음), `.github/workflows` 추가 없음.**
+- **테스트:** `VrrTest.v008()` 추가 — `diffBackup` 동일/추가·변경·삭제/이름·이전→이후/null/20개 상한/파싱 경로 왕복, `checkStale` 24시간 경계·미점검·시계 역행, `belowTopSetting`·`hzValue`, `clip` 이모지 경계, 마스킹 5종 추가와 시각·날짜·비율 보존, `force_pad_floor_fps` 선행 0, `rebooted` 오버플로, 1MiB 경계·`versionCode` 범위·비정상 `appRates`, 6개 언어 신규 키와 포맷. ReDoS 적대 입력 53종. **`VrrTest` 5,077검사.**
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. 백업 복원 Diff 미리보기 대화상자의 360dp·태블릿 가로 줄바꿈, 24시간 다시 확인 판정, What's New 배지 배치와 TalkBack 닫기 포커스 이동, 최고 미만 peak/min 안내 표시는 기기에서 확인이 필요합니다.
+- “최고 주사율 미만은 설정 키만으로 유지되지 않는다”는 제한과 165Hz 유휴 33Hz 관찰은 해외 기기·앱 보고이며 OPD2515에서 같다고 단정하지 않습니다.
+- `lastCheckAt`은 앱이 진단을 실제로 완료했을 때만 갱신됩니다. 앱을 열지 않으면 오래된 시각이 그대로 남고, 그 경우 카드가 “다시 확인 권장”을 표시합니다.
+
 ## 0.0.7 (2026-12-28)
 
 `v0.0.6` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 7). **쉬운 용어 설명(`?` 버튼·6개 언어)**, **맞춤 ADB 확인·복구 스크립트(복사 전용)**, **우선순위 자체 발굴(PRIORITY_MEMC 주의 표시)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**

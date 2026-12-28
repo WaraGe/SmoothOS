@@ -73,6 +73,8 @@ public class MainActivity extends Activity {
 
     // home
     private LinearLayout fresh, help, helpRows, viaPc, advice;
+    private LinearLayout whatsNew;
+    private Button whatsNewClose;
     private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
     private Button update, connect, adviceFix;
     private Ui.Row helpUsb, helpWifi;
@@ -108,7 +110,7 @@ public class MainActivity extends Activity {
     private LinearLayout smoothRebootBanner;
     private Switch smoothRebootNotice;
     // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
-    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty;
+    private TextView smoothDocFirst, smoothDocCounts, smoothDocEmpty, smoothDocLast, smoothSubTopNote;
     private Button smoothDocCopy, smoothAppSearchClear, smoothPresetClear;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
@@ -302,6 +304,19 @@ public class MainActivity extends Activity {
     // ---- home: what to do next, and when it runs ----
 
     private void home(LinearLayout in) {
+        // v0.0.8: a one-time What's New badge shown after an app update (first launch) until it is closed.
+        whatsNew = Ui.panel(this, in);
+        final TextView wnTitle = Ui.bold(this, Lang.s("s_whats_new_title"), 16, Ui.TEXT);
+        wnTitle.setAccessibilityHeading(true);
+        whatsNew.addView(wnTitle);
+        final TextView wnBody = Ui.text(this, Lang.s("s_whats_new_1") + "\n" + Lang.s("s_whats_new_2") + "\n" + Lang.s("s_whats_new_3"), 14, Ui.DIM);
+        whatsNew.addView(wnBody); Ui.gap(wnBody, 6);
+        final LinearLayout wnLine = Ui.actions(this, whatsNew);
+        whatsNewClose = Ui.button(this, wnLine, Lang.s("s_whats_new_close"), false);
+        whatsNewClose.setContentDescription(Lang.s("s_whats_new_close_desc"));
+        whatsNewClose.setOnClickListener(v -> dismissWhatsNew());
+        Ui.show(whatsNew, Link.prefs == null || Link.prefs.getInt("whatsNewSeen", 0) < Update.VERSION_CODE);
+
         fresh = Ui.panel(this, in);
         freshTitle = Ui.bold(this, "", 17, Ui.TEXT);
         freshTitle.setAccessibilityHeading(true);
@@ -444,6 +459,8 @@ public class MainActivity extends Activity {
         doc.addView(smoothDocFirst);
         Ui.gap(smoothDocFirst, 8);
         smoothDocCounts = Ui.note(this, doc, "", 2);
+        // v0.0.8: last Doctor/diagnostics check time, with a recheck hint after 24 hours or when never checked.
+        smoothDocLast = Ui.note(this, doc, "", 2);
         smoothDocFilter = Ui.choice(this, doc, DOC_FILTER, 14f, Lang.s("s_doc_all"), Lang.s("s_doc_action"));
         smoothDocFilter.setOnCheckedChangeListener((g, id) -> {
             if (id < DOC_FILTER || id > DOC_FILTER + 1) return;
@@ -579,6 +596,9 @@ public class MainActivity extends Activity {
         final TextView setTitle = Ui.bold(this, Lang.s("s_settings_title"), 14, Ui.TEXT);
         f2.addView(setTitle); Ui.gap(setTitle, 18);
         Ui.note(this, f2, Lang.s("s_settings_about"), 2);
+        // v0.0.8 self discovery (Kangmori/Hz120Switch): a cap below the panel maximum is not held by settings keys alone.
+        smoothSubTopNote = Ui.note(this, f2, Lang.s("s_subtop_note"), 4);
+        smoothSubTopNote.setVisibility(View.GONE);
         valPeak = field(f2, Lang.s("s_peak"), ColorOs.readSetting(this, Vrr.K_PEAK));
         valMin = field(f2, Lang.s("s_min"), ColorOs.readSetting(this, Vrr.K_MIN));
         valUser = field(f2, Lang.s("s_user"), ColorOs.readSetting(this, Vrr.K_USER));
@@ -1131,6 +1151,10 @@ public class MainActivity extends Activity {
         if (smoothDocFirst == null) return;
         final Vrr.Doctor d = ColorOs.doctor;
         if (d == null) return;
+        final long lastCheck = ColorOs.lastCheckAt(this);
+        final boolean stale = Vrr.checkStale(lastCheck, System.currentTimeMillis());
+        Ui.say(smoothDocLast, (lastCheck <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", ColorOs.time(lastCheck)))
+                + (stale ? " · " + Lang.s("s_doc_recheck") : ""));
         Ui.say(smoothDocFirst, Lang.f("s_doc_first", docFirstText(d)));
         int ok = 0, warn = 0, unk = 0;
         for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
@@ -1157,6 +1181,9 @@ public class MainActivity extends Activity {
         final Vrr.Doctor d = ColorOs.doctor;
         final StringBuilder b = new StringBuilder();
         b.append("SmoothOS 120Hz Doctor v").append(Update.VERSION).append('\n');
+        final long lastCheck = ColorOs.lastCheckAt(this);
+        b.append(lastCheck <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", ColorOs.time(lastCheck)))
+                .append(Vrr.checkStale(lastCheck, System.currentTimeMillis()) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
         if (d == null) return b.toString();
         b.append(Lang.f("s_doc_first", docFirstText(d))).append('\n');
         for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
@@ -1264,16 +1291,64 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, Lang.s("s_backup_bad") + b.error, Toast.LENGTH_LONG).show();
                 return;
             }
-            new Thread(() -> {
-                final ColorOs.Result r = ColorOs.importConfig(getApplicationContext(), b.config);
-                main.post(() -> {
-                    Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
-                    Ui.applyTheme(this);
-                    build();
-                    refresh();
-                });
-            }, "smoothos-import").start();
+            // v0.0.8: never overwrite straight away — show what Vrr.diffBackup finds in an opaque dialog first.
+            final Vrr.Diff diff = Vrr.diffBackup(ColorOs.export(this), b.config);
+            if (diff.noChange()) {
+                Ui.dialog(this, Lang.s("s_backup_diff_title"), Lang.s("s_backup_diff_none"), Lang.s("s_close"), null, null);
+                return;
+            }
+            Ui.dialog(this, Lang.s("s_backup_diff_title"), backupDiffText(diff), Lang.s("s_backup_diff_apply"),
+                    () -> applyBackup(b.config), Lang.s("s_cancel"));
         }, Lang.s("s_cancel"));
+    }
+
+    /** The preview text of a backup restore: counts, changed app presets and before → after of every setting. */
+    private static String backupDiffText(Vrr.Diff d) {
+        final StringBuilder b = new StringBuilder();
+        if (d.totalAppChanges() > 0) {
+            b.append(Lang.f("s_backup_diff_apps", d.appAdded, d.appChanged, d.appRemoved));
+            for (String note : d.appNotes) b.append('\n').append("  ").append(note);
+            if (d.appNotesOmitted > 0) b.append('\n').append("  ").append(Lang.f("s_backup_diff_more", d.appNotesOmitted));
+            b.append('\n');
+        }
+        if (!d.fields.isEmpty()) {
+            if (b.length() > 0) b.append('\n');
+            b.append(Lang.f("s_backup_diff_settings", d.fields.size()));
+            for (int i = 0; i < d.fields.size(); ++i)
+                b.append('\n').append("  ").append(d.fields.get(i)).append(": ").append(d.before.get(i)).append(" → ").append(d.after.get(i));
+            b.append('\n');
+        }
+        b.append('\n').append(Lang.s("s_backup_diff_caution"));
+        return b.toString();
+    }
+
+    /** Applies a validated backup after the preview was confirmed. */
+    private void applyBackup(Vrr.Config config) {
+        new Thread(() -> {
+            final ColorOs.Result r = ColorOs.importConfig(getApplicationContext(), config);
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+                Ui.applyTheme(this);
+                build();
+                refresh();
+            });
+        }, "smoothos-import").start();
+    }
+
+    /** Closes the What's New badge for this version, keeping TalkBack focus on a stable, always-visible view. */
+    private void dismissWhatsNew() {
+        if (Link.prefs != null) Link.prefs.edit().putInt("whatsNewSeen", Update.VERSION_CODE).apply();
+        if (whatsNew == null) return;
+        whatsNew.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        Ui.show(whatsNew, false);
+        if (state != null) {
+            state.setFocusable(true);
+            state.setFocusableInTouchMode(true);
+            state.requestFocus();
+            state.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
+        }
+        Toast.makeText(this, Lang.s("s_whats_new_closed"), Toast.LENGTH_SHORT).show();
     }
 
     /** Updates the SmoothOS page from cached state and the live broker status. Main thread, cheap. */
@@ -1381,6 +1456,11 @@ public class MainActivity extends Activity {
         for (int i = 0; i < LANG_VALUES.length; ++i) if (LANG_VALUES[i].equals(lc)) smoothLang.check(LANGS + i);
         final String floor = ColorOs.readSetting(this, Vrr.K_FORCE_PAD);
         smoothFloor.check(FLOOR + ("60".equals(floor) ? 1 : 0));
+        if (smoothSubTopNote != null) {
+            final boolean belowTop = Vrr.belowTopSetting(Vrr.hzValue(ColorOs.readSetting(this, Vrr.K_PEAK)),
+                    Vrr.hzValue(ColorOs.readSetting(this, Vrr.K_MIN)), ColorOs.maxHz);
+            Ui.show(smoothSubTopNote, belowTop);
+        }
         final int cool = Link.prefs.getInt("revoteCooldownSec", 20);
         for (int i = 0; i < COOLDOWN_SEC.length; ++i) if (COOLDOWN_SEC[i] == cool) smoothCooldown.check(COOLDOWNS + i);
         smoothAutoRevote.setChecked(Link.prefs.getBoolean("autoRevote", true));

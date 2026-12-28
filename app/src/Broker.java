@@ -59,6 +59,8 @@ public class Broker extends Binder {
     long lastRevoteAt, revoteWindowStart;
     int revotesInWindow, revotesTotal;
     float curHz, maxHz = 120f;
+    /** v0.0.8: the last display wake state update() read; auto re-vote only while the screen is really on. */
+    volatile boolean screenAwake;
 
     /** The trial engine in use, or null for the one in the app. Main thread, but for status(). */
     volatile Pack pack;
@@ -205,8 +207,10 @@ public class Broker extends Binder {
                 if (!f.getName().startsWith("assets/live/") || f.isDirectory()) continue;
                 // v0.0.7 audit: a directory-like entry (assets/live/) has an empty base name and would open DIR itself.
                 final String base = new File(f.getName()).getName();
-                if (base.isEmpty()) continue;
+                // v0.0.8 audit: also refuse "."/".." and anything that would resolve outside DIR.
+                if (base.isEmpty() || base.equals(".") || base.equals("..")) continue;
                 File to = new File(DIR, base);
+                if (!to.getCanonicalPath().startsWith(new File(DIR).getCanonicalPath() + File.separator)) continue;
                 to.delete();
                 try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
                     in.transferTo(out);
@@ -692,7 +696,9 @@ public class Broker extends Binder {
             }
         } catch (Throwable e) {
             message = "화면 정보를 읽지 못했습니다: " + cause(e);
+            screenAwake = false;
         }
+        screenAwake = awake;
         final String pkg = awake && mode != OFF ? front() : "";
         final boolean want = awake && (mode == ON || mode == GAMES && games.contains(pkg));
         if (want && !pkg.isEmpty() && !pkg.equals(foreground)) {
@@ -744,8 +750,9 @@ public class Broker extends Binder {
             }
         } catch (Throwable ignored) {
         }
+        if (cap < 0 || cap > 100) cap = -1;  // v0.0.8: a junk capacity file counts as unknown, never as a low battery
         final long now = System.currentTimeMillis();
-        if (!Vrr.shouldRevote(autoRevote, slot.active != null, true, curHz, maxHz, cap, charging, now,
+        if (!Vrr.shouldRevote(autoRevote, slot.active != null, screenAwake, curHz, maxHz, cap, charging, now,
                 lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec)) return;
         if (revoteWindowStart == 0 || now - revoteWindowStart > Vrr.VOTE_WINDOW_MS) {
             revoteWindowStart = now;
@@ -831,15 +838,27 @@ public class Broker extends Binder {
     /** The words of a system service, or "" after ten seconds or without the right to ask. Output is capped at 256 KiB. */
     static String ask(String... command) {
         java.lang.Process p = null;
+        final Object done = new Object();
+        final boolean[] over = {false};
         try {
             p = new ProcessBuilder(command).redirectErrorStream(true).start();
             p.getOutputStream().close();
             final java.lang.Process child = p;
             final Thread limit = new Thread(() -> {
-                SystemClock.sleep(10000);
+                synchronized (done) {
+                    final long until = SystemClock.elapsedRealtime() + 10000;
+                    for (long left = 10000; left > 0 && !over[0]; left = until - SystemClock.elapsedRealtime()) {
+                        try {
+                            done.wait(left);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    if (over[0]) return;
+                }
                 child.destroy();
                 if (child.isAlive()) child.destroyForcibly();
-            });
+            }, "fg-ask-limit");
             limit.setDaemon(true);
             limit.start();
             final java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
@@ -859,6 +878,12 @@ public class Broker extends Binder {
         } catch (Exception e) {
             if (p != null) p.destroyForcibly();
             return "";
+        } finally {
+            // v0.0.8 audit: let the watchdog end at once instead of sleeping for the full ten seconds.
+            synchronized (done) {
+                over[0] = true;
+                done.notifyAll();
+            }
         }
     }
 

@@ -7,8 +7,8 @@
 **SmoothOS** は Android 画面のフレーム間へ新しいフレームを挿入するアプリです。オープンソースの [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（エンジン 2）** をベースに、OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）** 向けに修正しました。ColorOS 17 の **TouchIdle (OTI)** ポリシーが最後のタッチから 2.5〜3.5 秒後にパネルは 120Hz のまま描画 (SW) だけ 60Hz へ落とす問題を、**非 root（純正）と一時 root（su）の 2 モード**でできる限り抑えます。
 
 - アプリ: **SmoothOS** · パッケージ: **`dev.warage.smoothos`** · リポジトリ: [WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 現在のバージョン **0.0.7**（versionCode 7）、エンジン **2** 同梱。
-- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.7.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
+- 現在のバージョン **0.0.8**（versionCode 8）、エンジン **2** 同梱。
+- [**ダウンロード**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.0.8.apk` + `.sha256`） · [変更履歴](CHANGELOG.md) · [ColorOS 17 技術メモ](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **実機では未検証です。** OPD2515 の純正・一時 root のどちらも実機確認はなく、コードと JVM 単体テストのみ通過しています。TouchIdle 解除、120Hz 投票、リフレッシュレート設定、自動再投票、ゲームアシスタント回避はすべて端末で確認してください。アプリ内にも同じ制限を表示します。
@@ -60,6 +60,9 @@
 - **やさしい用語説明と専用 ADB スクリプト（v0.0.7）：** 120Hz ページと Doctor の `TouchIdle`・`ADFR`・`oplusscreenmode`・`force_pad_floor_fps`・`PRIORITY_MEMC`・`mount --bind`・`timestats`・ソフトリブートの横にコンパクトな `?` ボタン（48dp）を置き、折りたたみ式の**やさしい用語説明**カードと合わせて純 `#FFFFFF`/`#000000` 不透明 `Ui.dialog` で 6 言語の**一行の要点 + 一行の注意**を表示します。CMD / PowerShell / Shell の 3 タブには**`[現在の状態確認 4 行をコピー]`**と**`[Doctor の要対処項目だけコピー]`**を追加 — **コピー専用（自動実行なし）**で、**非 root（純正）**と**一時 root (su)**を明確に区切った節に分け、パッケージ名・rateId・設定値は allowlist 検証します（注入文字を含む項目は丸ごと除外）。
 - **独自発掘（v0.0.7）：** [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) v2.0.0 と [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot) の優先度表から、`PRIORITY_MEMC`(70) が発熱(80)・切替アニメーション(90)・AOD(121)・指紋(130)に譲ること、海外アプリの 140 レベル強制ロック（`enterPSModeOnRateWithToken`）は発熱・AOD 保護を無視し「ロック成功表示でも実際は 60Hz」の例があることを確認し、投票案内・用語説明・文書に反映しました（SmoothOS は 140 レベルを使わず実際の有効モードで確認）。原理のみ参考、コードは未コピーです。
 - **v0.0.7 セキュリティ・パーサー・UI/UX 監査：** Doctor 設定行の `force_pad_floor_fps` 範囲（0〜120）と `peak=min=1` 分岐の pad 検査漏れを修正、マスクに URL 認証情報・AWS キー ID・PGP 秘密鍵ブロック・`pass=` を追加、`exportBackup(null)` 防御、`ColorOs` の `vote`/`softReboot`/`timestatsToggle`/`applySettings`/`restoreSettings`/`applyPeakOne`/`importConfig` に共有ビジールック追加・`readSetting` 未知キー拒否・`refreshDoctor` スナップショット、`Broker` の zip ディレクトリ項目スキップ・`revoke`/`moved()` プロセス整理・`curHz`/`maxHz` 汚染防止・`hud()` 短い行と `session` null 防御、`Update` の `why` 残留・非 443 ポート拒否・`install` busy 固着防止・`installed()` 例外除去・メモ切り詰め、`Shortcuts` バックオフ・タイルの投票失敗でアプリを開く、`MainActivity` 回転/幅変更での再構築と null パッケージ防御。
+- **バックアップ復元プレビュー・前回点検時刻・What's New（v0.0.8）：** JSON バックアップを復元する前に `Vrr.diffBackup(current, incoming)` で**追加・変更・削除されるアプリプリセットの件数と名前、変わる設定項目の変更前 → 変更後（`force_pad_floor_fps` など）**を計算し、純 `#FFFFFF`/`#000000` 不透明 `Ui.dialog` に表示して、確認してから適用します。変更がなければ「変更される項目はありません」と正直に伝えます。**120Hz Doctor** カードは診断が最後に完了した時刻を保存して表示し、未点検・時計の巻き戻り・24 時間経過時は「再確認を推奨」を付けます。更新後初回起動に閉じられる**1 回限りの What's New バッジ**（6 言語、TalkBack の閉じるボタンのフォーカス安全、純色）を表示します。
+- **独自発掘（v0.0.8、`web_search` 1 回 — 原理のみ参考、コード未コピー）：** [Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) は、最高未満（例: 90Hz）は `peak_refresh_rate`/`min_refresh_rate` 設定キーだけでは固定しにくく（メーカーの二次ページが上書き）、`oplusscreenmode` 12 でアプリ別に指定する必要があると記録しています。`Vrr.belowTopSetting()` がパネル最大（120Hz）未満の peak/min を検出すると、リフレッシュレート設定の折りたたみに 6 言語で「設定キーだけでは維持できない場合があります — アプリ別リフレッシュレートを使ってください」と表示します。[tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot) 1.1.1 のロック画面・標準設定の観察と 165Hz アイドル 33Hz の観察も文書の根拠として記録しました。
+- **v0.0.8 セキュリティ・パーサー・UI/UX 監査：** バックアップ JSON の上限を文書どおり 1MiB にし、任意 `versionCode`（1〜1000000）の検証と異常な `appRates` 値型の拒否、`Vrr.clip` のサロゲート境界ガード、`Vrr.rebooted` のオーバーフロー安全比較、`force_pad_floor_fps` 保存値の先頭 0 拒否、マスク強化（IPv6・携帯番号・Slack `xoxc`/`xoxd`・npm・Google OAuth）、`Broker` の自動再投票が実際の画面状態（`screenAwake`）に従う修正・異常な電池容量の無視・`unpack` の `..`/範囲外パス拒否・`ask` ウォッチドッグの早期終了、`Update.VERSION_CODE` の連携。**権限は 9 個のまま、`.github/workflows` 追加なし。**
 - **最高レート特殊値 1 戦略（v0.0.2、既定オフ）:** `peak_refresh_rate=1`、`min_refresh_rate=1` を一部の ColorOS 16/17 機種の最高レート特殊値として使うオプション（Kangmori/Hz120Switch）。オンにする前に元の値を保存し、オンにした後に実際の有効モードを読み、オフにするとこの 2 値だけ元に戻します。ColorOS 17 の `SettingsObserver` が `120.00001`/`0` に戻すことがある旨をアプリに明記しています。
 - **自動再投票:** 画面が点灯し補間中、現在のレートがパネル最大値の 75% を下回るとクールダウン後に再投票します。クールダウン 10/20/60/120 秒、電池 15% 未満（充電中を除く）、10 分に 8 回を超えると停止。検出と投票は `Broker`（adb シェル権限）内で動き、アプリが背面でも有効です。
 - **リフレッシュレート設定:**
@@ -91,7 +94,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.0.7.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-0.0.8.apk` を取得してインストール（Android 12 以上、arm64）。パッケージ名が元版と違うため並んでインストールできます。
 2. 補間を使うには、アプリの**接続**ページでこの端末に登録（Wi-Fi + ワイヤレスデバッグ）するか、同じ端末の adb で接続します（元 v0.25 と同じ）。
 3. **120Hz** ページで:
    - モードバッジ（一時 root/非 root）、TouchIdle、マウント状態、現在のレートを確認。
@@ -128,6 +131,7 @@ bash tools/test.sh
 - **v0.0.5 未検証:** 実際の表示 FPS 測定 UI（[測定開始]→[結果を見る]→[測定オフ]）と timestats `-enable`/`-disable` の出力、ホーム画面ショートカット、再起動後バナー（`boot_id` 比較）、新しい `fpsVerdict` 判定は OPD2515 実機で未確認です。
 - **v0.0.6 未検証:** 120Hz Doctor の 7 項目分類・`まずやること` ガイド・フィルター・マスク付きコピー、一覧検索とプリセット全消去、ADFR（`adfr`）表示は OPD2515 実機で未確認です。
 - **v0.0.7 未検証:** `?` 用語ボタン・折りたたみ用語カードの配置（360dp・タブレット横向き）、`[現在の状態確認 4 行をコピー]`・`[Doctor の要対処項目だけコピー]`のクリップボード内容と PowerShell/CMD での実行、`PRIORITY_MEMC` の譲り合い・140 レベル強制ロック注意表示は OPD2515/PC で未確認です。優先度表と「ロック成功でも 60Hz」は海外報告です。
+- **v0.0.8 未検証:** バックアップ復元 Diff プレビュー画面の 360dp・タブレット横向きの折り返し、前回点検時刻の表示と 24 時間判定、What's New バッジの配置と TalkBack で閉じた後のフォーカス移動、最高未満の peak/min 注意表示は OPD2515 で未確認です。最高未満固定の限界と 165Hz アイドル 33Hz は海外端末・アプリの報告です。
 - **非 root:** TouchIdle JSON 自体は切れません。`force_pad_floor_fps` はアイドル下限を最大 60Hz までしか上げられません。ColorOS 17 は `peak_refresh_rate` / `min_refresh_rate` を上書きする場合があります。
 - **一時 root:** 完全再起動で bind-mount が外れ純正に戻ります。ソフトリブート中は画面が 10〜20 秒消えることがあります。キーが 1 つでも欠ければ適用を拒否します。
 - **更新:** 認証なしの GitHub API 呼び出しは回数制限で 403 になる場合があります（アプリが理由を表示して再試行）。
@@ -139,13 +143,14 @@ bash tools/test.sh
 
 - **元版:** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（エンジン 2）。
 - **ライセンス:** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **出典表示例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）。同梱ソフトウェアは [THIRD_PARTY.md](THIRD_PARTY.md)。保証はありません。
-- **SmoothOS の改変:** パッケージ名 `local.fg.control` → `dev.warage.smoothos`、アプリ名 SmoothOS、0.0.7（versionCode 7）、新アイコン、ColorOS 17 TouchIdle 解除（キー確認・非破壊コピーパッチ・`nsenter -t 1 -m mount --bind`・ソフトリブート・ワンタップ `umount` 復元・診断）、非 root リフレッシュレート防御（120Hz 投票・クールダウン/電池/回数付き自動再投票・5 設定の読取/適用/復元・ゲームアシスタント案内）、6 言語 UI、純白/黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、診断マスク、設定バックアップ/復元 JSON、CMD/PowerShell/Shell コマンドヘルパー。
+- **SmoothOS の改変:** パッケージ名 `local.fg.control` → `dev.warage.smoothos`、アプリ名 SmoothOS、0.0.8（versionCode 8）、新アイコン、ColorOS 17 TouchIdle 解除（キー確認・非破壊コピーパッチ・`nsenter -t 1 -m mount --bind`・ソフトリブート・ワンタップ `umount` 復元・診断）、非 root リフレッシュレート防御（120Hz 投票・クールダウン/電池/回数付き自動再投票・5 設定の読取/適用/復元・ゲームアシスタント案内）、6 言語 UI、純白/黒テーマ、折りたたみ設定、WaraGe/SmoothOS 自動更新、診断マスク、設定バックアップ/復元 JSON、CMD/PowerShell/Shell コマンドヘルパー。
   - v0.0.2: 非 root アプリ別リフレッシュレート（`oplusscreenmode` 12）、実際の有効モード検証（`cmd display get-active-mode 0`）、`service call` 戻り値の解釈、最高レート特殊値 1 戦略、360dp のボタン縦並び、マスク/バックアップ JSON/更新タグ監査修正。
   - v0.0.3: クイック設定 120Hz 投票タイル（`SmoothOsTileService`）、対応リフレッシュレート自動検出と非対応チップの無効表示、`dumpsys display` 診断、文字サイズ上限・純色ダイアログ監査、マスク／パーサー強化。
   - v0.0.4: アプリ別リフレッシュレートのプリセット永続保存と 120Hz ページ上部のワンタップ再適用（アプリ別成功/拒否要約、全体投票警告）、バックアップ JSON の任意 `appRates` フィールド（最大 128 件検証）、SurfaceFlinger timestats 表示レート診断とコマンド 3 タブ補強、更新確認 5 秒再試行・失敗理由診断・リダイレクト allowlist・一時ファイル整理、ReDoS 線形化（引用符付き秘密値の正規表現・serviceResult）と回帰テスト、純白/黒パレット整理。
   - v0.0.5: 120Hz ページの実際の表示 FPS 測定 UI（timestats 開始・結果表示・オフ、投票・有効モード・実際の表示 FPS の三者対照・判定）、ホーム画面ショートカット 3 種、新しい権限なしで `boot_id` を比べる再起動後プリセット再適用バナー（既定オフ）、`exec`/`Broker.shell`/`ask` のストリーム・タイムアウト・stderr・ビジーロック監査修正、timestats 小数境界・JSON 1MB 上限・`force_pad_floor_fps` エクスポート正規化・`Update.follow` 切断リーク修正。
   - v0.0.6: 120Hz Doctor のワンタップ状態チェックカード（7 項目の信号・まずやること・すべて/要対処フィルター・マスク付きコピー）、アプリ別プリセット一覧の検索・全消去、ADFR 表示、時計の巻き戻り・サロゲート・マスク漏れ・診断ロック・broker 漏れの監査修正。
   - v0.0.7: やさしい用語説明（? ボタン・6 言語・一行要点+注意）、Doctor 要対処項目と状態確認 4 行の専用 ADB スクリプト（コピー専用・非 root/su 分離・allowlist 検証）、PRIORITY_MEMC 優先度注意、マスク/ロック/UI 監査修正。
+  - v0.0.8: バックアップ復元 Diff プレビュー・前回点検時刻・24 時間の再確認推奨・1 回限りの What's New バッジ、最高未満の設定キー注意、1MiB・versionCode 検証とマスク・broker・記録の監査修正。
 - **外部の参考:** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。これらのコードはシェーダーやエンジンに含まれていません。
 - **追加の参考資料 (v0.0.2):** [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)（ビルド別 `IOplusScreenMode` トランザクション表・`requestRefreshRateWithToken`・`setAppOverrideRefreshRate` 権限）、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)（`peak_refresh_rate`/`min_refresh_rate=1` 最高レート特殊値とアプリ別指定）。いずれのコードも含まれていません。 · [TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya)
 - **追加の参考資料 (v0.0.4):** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) の `dumpsys SurfaceFlinger --timestats` 検証手順（`displayRefreshRate`）、[TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) の SurfaceFlinger ベースのレート監視、[FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) の ColorOS 17 `oplusscreenmode` 無トークン投票・アプリ別指定の説明、上流 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（更新確認 5 秒再試行と失敗理由記録）。原理のみ参考でコードは複製していません。

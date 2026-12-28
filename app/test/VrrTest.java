@@ -394,8 +394,31 @@ public class VrrTest {
         yes(exported.contains("a\\nb\\\"c\\\\d\\u0001"), "control escaped in export: " + exported);
         no(Vrr.parseBackup(exported).ok, "bad theme still refused after roundtrip");
         final StringBuilder big = new StringBuilder(json);
-        while (big.length() <= 65536) big.append(' ');
+        while (big.length() <= Vrr.BACKUP_MAX) big.append(' ');
         no(Vrr.parseBackup(big.toString()).ok, "too long");
+        // v0.0.8: the documented limit is 1 MiB (1024 * 1024 chars): exactly at the limit still parses.
+        final StringBuilder atLimit = new StringBuilder(json);
+        while (atLimit.length() < Vrr.BACKUP_MAX) atLimit.append(' ');
+        is(atLimit.length(), Vrr.BACKUP_MAX);
+        yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
+        // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
+        yes(json.contains("\"versionCode\": 8"), "export writes versionCode 8: " + json.substring(0, 80));
+        yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 8,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 8", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 8", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 8", "\"versionCode\": " + badVc));
+            no(vb.ok, "bad versionCode refused: " + badVc);
+        }
+        // abnormal appRates values: nested object/array/null and a control character in the key are refused
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.x.y\": {\"a\": 3}}")).ok, "appRates object value refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.x.y\": [3]}")).ok, "appRates array value refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.x.y\": null}")).ok, "appRates null value refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.x.y\": true}")).ok, "appRates bool value refused");
+        no(Vrr.parseBackup(json.replace("\"appRates\": {}", "\"appRates\": {\"com.x.y\": 99999999999999999999}")).ok, "appRates overflow refused");
+        no(Vrr.parseBackup(json.replace("\"theme\": \"dark\",", "\"theme\": \"dark\", \"app\": \"SmoothOS\",")).ok, "duplicate via escape-free clone still refused");
 
         // v0.0.3 audit: U+2028/U+2029 escaped on export; Unicode whitespace outside JSON strings is refused.
         final Vrr.Config sep = new Vrr.Config();
@@ -759,6 +782,7 @@ public class VrrTest {
         // v0.0.5 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
+            yes(Lang.s("s_credit_text").contains("v0.0.8"), "credit version 0.0.8 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.7"), "credit version 0.0.7 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.6"), "v0.0.6 history kept in " + code);
             yes(Lang.s("s_credit_text").contains("v0.0.5"), "v0.0.5 history kept in " + code);
@@ -1467,12 +1491,168 @@ public class VrrTest {
         Lang.set("system");
     }
 
+    private static void v008() {
+        // --- backup restore diff preview: Vrr.diffBackup(current, incoming)
+        final Vrr.Config base = new Vrr.Config();
+        base.theme = "dark";
+        base.forcePadFloorFps = 60;
+        base.appRates.put("com.example.game", Vrr.RATE_120);
+        base.appRates.put("com.example.keep", Vrr.RATE_90);
+        final Vrr.Diff same = Vrr.diffBackup(base, base);
+        yes(same.noChange(), "identical configs have no diff");
+        is(same.fields.size(), 0);
+        is(same.totalAppChanges(), 0);
+        is(same.appNotes.size(), 0);
+        // null on either side is the default config, never an NPE
+        final Vrr.Diff fromDefaults = Vrr.diffBackup(null, base);
+        yes(!fromDefaults.noChange(), "null current vs base differs");
+        yes(fromDefaults.fields.contains("theme") && fromDefaults.fields.contains("forcePadFloorFps"), "defaults fields listed");
+        final int ti = fromDefaults.fields.indexOf("theme");
+        is(fromDefaults.before.get(ti), "system");
+        is(fromDefaults.after.get(ti), "dark");
+        is(fromDefaults.appAdded, 2);
+        is(fromDefaults.appChanged, 0);
+        is(fromDefaults.appRemoved, 0);
+        is(fromDefaults.appNotes.get(0), "+ com.example.game (120Hz)");
+        yes(fromDefaults.appNotes.get(1).endsWith("com.example.keep (90Hz)"), "added app note: " + fromDefaults.appNotes.get(1));
+        final Vrr.Diff toDefaults = Vrr.diffBackup(base, null);
+        is(toDefaults.appRemoved, 2);
+        yes(toDefaults.appNotes.get(0).startsWith("- com.example.game"), "removed app note: " + toDefaults.appNotes.get(0));
+        // change one app's rate, add one, remove one, keep one unchanged
+        final Vrr.Config next = new Vrr.Config();
+        next.theme = "light";
+        next.forcePadFloorFps = 0;
+        next.peakOne = true;
+        next.minRefreshRate = 60;
+        next.appRates.put("com.example.game", Vrr.RATE_90);
+        next.appRates.put("com.example.keep", Vrr.RATE_90);
+        next.appRates.put("com.example.new", Vrr.RATE_144);
+        final Vrr.Diff d = Vrr.diffBackup(base, next);
+        yes(!d.noChange(), "changed diff not empty");
+        is(d.appAdded, 1);
+        is(d.appChanged, 1);
+        is(d.appRemoved, 0);
+        is(d.totalAppChanges(), 2);
+        is(d.appNotes.size(), 2);
+        is(d.appNotes.get(0), "~ com.example.game (120Hz → 90Hz)");
+        is(d.appNotes.get(1), "+ com.example.new (144Hz)");
+        is(d.fields.contains("theme") ? d.after.get(d.fields.indexOf("theme")) : "", "light");
+        is(d.before.get(d.fields.indexOf("forcePadFloorFps")), "60");
+        is(d.after.get(d.fields.indexOf("forcePadFloorFps")), "0");
+        yes(d.fields.contains("peakOne") && d.fields.contains("minRefreshRate"), "peakOne and minRefreshRate listed");
+        no(d.fields.contains("userRefreshRate"), "unchanged field absent");
+        // 25 changed presets: 20 listed, 5 counted as omitted
+        final Vrr.Config manyA = new Vrr.Config(), manyB = new Vrr.Config();
+        for (int i = 0; i < 25; ++i) manyA.appRates.put("com.test.app" + i, i % 2 == 0 ? Vrr.RATE_120 : Vrr.RATE_90);
+        final Vrr.Diff capped = Vrr.diffBackup(manyA, manyB);
+        is(capped.appRemoved, 25);
+        is(capped.appNotes.size(), Vrr.DIFF_APPS_SHOWN);
+        is(capped.appNotesOmitted, 5);
+        // zipping to a parsed backup equals diff against the parsed config (the paste path)
+        final Vrr.Config parsed = Vrr.parseBackup(Vrr.exportBackup(next)).config;
+        final Vrr.Diff viaParse = Vrr.diffBackup(base, parsed);
+        is(viaParse.appAdded, 1);
+        is(viaParse.appChanged, 1);
+
+        // --- last-check staleness (24 hours, never checked, clock moved back)
+        final long now = 2_000_000_000_000L;
+        yes(Vrr.checkStale(0, now), "never checked is stale");
+        yes(Vrr.checkStale(-5, now), "negative timestamp is stale");
+        no(Vrr.checkStale(now - Vrr.CHECK_STALE_MS + 1, now), "just under 24 h is fresh");
+        yes(Vrr.checkStale(now - Vrr.CHECK_STALE_MS, now), "exactly 24 h is stale");
+        yes(Vrr.checkStale(now - Vrr.CHECK_STALE_MS - 1, now), "over 24 h is stale");
+        no(Vrr.checkStale(now, now), "checked now is fresh");
+        no(Vrr.checkStale(now + 1_000L, now), "1 s clock jitter is still fresh");
+        yes(Vrr.checkStale(now + 120_000L, now), "clock moved back by 2 min cannot vouch the age");
+
+        // --- below-top rate hint (v0.0.8 self discovery: Kangmori/Hz120Switch)
+        yes(Vrr.belowTopSetting(90, 0, 120f), "90 Hz cap on a 120 Hz panel is below top");
+        yes(Vrr.belowTopSetting(0, 60, 120f), "60 Hz floor on a 120 Hz panel is below top");
+        no(Vrr.belowTopSetting(120, 0, 120f), "120 Hz cap on a 120 Hz panel is not below top");
+        no(Vrr.belowTopSetting(0, 0, 120f), "unset is not below top");
+        no(Vrr.belowTopSetting(144, 0, 120f), "above the panel maximum is not flagged");
+        no(Vrr.belowTopSetting(90, 0, 0f), "unknown panel maximum is not flagged");
+        yes(Vrr.belowTopSetting(144, 0, 165f), "144 Hz on a 165 Hz panel is below top");
+        is(Vrr.hzValue("120"), 120);
+        is(Vrr.hzValue(" 60 "), 60);
+        is(Vrr.hzValue("0"), 0);
+        is(Vrr.hzValue("null"), -1);
+        is(Vrr.hzValue("?"), -1);
+        is(Vrr.hzValue("120.00001"), -1);
+        is(Vrr.hzValue("166"), -1);
+        is(Vrr.hzValue("999"), -1);
+        is(Vrr.hzValue("060"), -1);
+        is(Vrr.hzValue(null), -1);
+
+        // --- clip surrogate safety on boundaries
+        is(Vrr.clip("ab\uD83D\uDE00cd", 3), "ab…");  // cutting inside the emoji pair steps back
+        is(Vrr.clip("\uD83D\uDE00\uD83D\uDE00", 1), "…");
+        is(Vrr.clip("\uD83D\uDE00\uD83D\uDE00", 2), "\uD83D\uDE00…");
+        is(Vrr.clip("abc", 3), "abc");
+        is(Vrr.clip("abc", 0), "…");
+        is(Vrr.clip("", 0), "");
+        is(Vrr.clip(null, 5), "");
+        final String cutEmoji = Vrr.clip("x" + "\uD83D\uDE00".repeat(50), 31);
+        for (int i = 0; i < cutEmoji.length(); ++i) {
+            final char ch = cutEmoji.charAt(i);
+            if (Character.isHighSurrogate(ch)) yes(i + 1 < cutEmoji.length() && Character.isLowSurrogate(cutEmoji.charAt(i + 1)), "no lone high surrogate at " + i);
+            if (Character.isLowSurrogate(ch)) yes(i > 0 && Character.isHighSurrogate(cutEmoji.charAt(i - 1)), "no lone low surrogate at " + i);
+        }
+
+        // --- mask: v0.0.8 additions (IPv6, Slack xoxc/xoxd, npm, Google OAuth, Korean mobile numbers)
+        final String net = Vrr.mask("ipv6 2001:0db8:85a3:0000:0000:8a2e:0370:7334 local fe80::1 loop ::1\n"
+                + "xoxc-1234567890-abcdef xoxd-9876543210-zyxwvu npm_abcdefghijklmnopqrstuvwx ya29.a0AfH6SMBexample1234567890\n"
+                + "tel 010-1234-5678\n");
+        no(net.contains("2001:0db8:85a3"), "full IPv6 masked");
+        no(net.contains("fe80::1"), "compressed IPv6 masked");
+        no(net.contains("::1"), "loopback IPv6 masked");
+        no(net.contains("xoxc-1234567890") || net.contains("xoxd-9876543210"), "Slack xoxc/xoxd masked");
+        no(net.contains("npm_abcdefghijklmnopqrstuvwx"), "npm token masked");
+        no(net.contains("ya29.a0AfH6SMB"), "Google OAuth token masked");
+        no(net.contains("010-1234-5678"), "Korean mobile number masked");
+        yes(Vrr.mask("time 13:40:22 date 2026-12-28 ratio 16:9 label a:b").equals("time 13:40:22 date 2026-12-28 ratio 16:9 label a:b"), "times, dates and ratios untouched");
+        yes(Vrr.mask("adb shell \"service call oplusscreenmode 12 s16 com.example.game i32 3\"").contains("com.example.game"), "package name untouched");
+
+        // --- validStoredValue: no leading zeros on force_pad_floor_fps
+        no(Vrr.validStoredValue(Vrr.K_FORCE_PAD, "00"), "leading zero refused");
+        no(Vrr.validStoredValue(Vrr.K_FORCE_PAD, "060"), "padded 60 refused");
+        yes(Vrr.validStoredValue(Vrr.K_FORCE_PAD, "0") && Vrr.validStoredValue(Vrr.K_FORCE_PAD, "60") && Vrr.validStoredValue(Vrr.K_FORCE_PAD, "120"), "valid floor values kept");
+        no(Vrr.validStoredValue(Vrr.K_FORCE_PAD, "121"), "121 refused");
+
+        // --- reboot detection without Math.abs overflow
+        yes(Vrr.rebooted("", "", Long.MAX_VALUE, 1L), "extreme timestamp difference counts as reboot without overflow");
+        no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
+
+        // --- version and new UI strings in all six languages
+        is(Vrr.VERSION_CODE, 8);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 8"), "versionCode in export");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_doc_last_check", "s_doc_last_never", "s_doc_recheck", "s_doc_last_report",
+                    "s_whats_new_title", "s_whats_new_1", "s_whats_new_2", "s_whats_new_3", "s_whats_new_close",
+                    "s_whats_new_close_desc", "s_whats_new_closed", "s_backup_diff_title", "s_backup_diff_none",
+                    "s_backup_diff_apps", "s_backup_diff_more", "s_backup_diff_settings", "s_backup_diff_caution",
+                    "s_backup_diff_apply", "s_subtop_note"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
+            }
+            yes(Lang.s("s_whats_new_title").contains("0.0.8"), "what's new title names 0.0.8 in " + code);
+            yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
+            yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
+            yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
+            yes(Lang.f("s_backup_diff_more", 5).contains("5"), "diff more format " + code);
+        }
+        Lang.set("ko");
+        yes(Lang.s("s_backup_diff_none").contains("변경될 항목이 없습니다"), "honest no-change sentence");
+        Lang.set("system");
+    }
+
     private static void redos() {
         // v0.0.4 ReDoS audit: 100KB-200KB hostile inputs must stay linear (and never StackOverflow/burn the device).
         final String a200 = "a".repeat(200000);
         final String[] names = {"mask plain", "mask z=x", "mask PEM markers", "mask PEM unterminated", "mask ghp", "mask sk dashes",
                 "mask eyJ dots", "mask password quoted unclosed", "mask quoted repeated", "mask digits", "mask mac", "mask ip", "mask token records",
-                "mask long key", "mask repeated secret", "parseDumpsys TouchIdle", "parseDumpsys spaces", "parseDisplayDumpsys", "parseActiveMode id",
+                "mask long key", "mask repeated secret", "mask ipv6 colons", "mask phone dashes", "mask npm long", "parseDumpsys TouchIdle", "parseDumpsys spaces", "parseDisplayDumpsys", "parseActiveMode id",
                 "parseActiveMode refresh", "parseActiveMode big", "serviceResult prefixes", "serviceResult spaces", "serviceResult hex", "patch big string",
                 "parseBackup big", "parseBackup deep", "validPackage dotted", "validPackage long", "cmdSafe", "looksLikeInjection", "News app long",
                 "News engine long", "News engine spaces", "News app digits", "News many lines", "News tagVersion", "News newer digits", "News newer dotted",
@@ -1494,6 +1674,9 @@ public class VrrTest {
                 () -> Vrr.mask("token=" + "tokenoken".repeat(20000)),
                 () -> Vrr.mask("x".repeat(100000) + "secret=" + "y".repeat(100000)),
                 () -> Vrr.mask("secret".repeat(30000)),
+                () -> Vrr.mask("fe80:".repeat(40000)),
+                () -> Vrr.mask("010-1234-5678 ".repeat(20000)),
+                () -> Vrr.mask("npm_" + a200),
                 () -> Vrr.parseDumpsys("TouchIdle ".repeat(20000)),
                 () -> Vrr.parseDumpsys("TouchIdle switch:" + " ".repeat(100000) + "true hw: true sw: true\nTouchIdleBean{" + " ".repeat(100000) + "mEnable=true}"),
                 () -> Vrr.parseDisplayDumpsys("PRIORITY_X -> " + a200 + "\n" + "PRIORITY_Y -> ".repeat(20000)),
@@ -1588,6 +1771,7 @@ public class VrrTest {
         v005();
         v006();
         v007();
+        v008();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }
