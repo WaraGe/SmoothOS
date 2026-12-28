@@ -303,7 +303,11 @@ public class Live {
             if (layerX != hudX || layerY != hudY) {
                 layerX = hudX;
                 layerY = hudY;
-                t.setPosition(hud, hudX * (screenW / (float) W), hudY * (screenH / (float) H));
+                // v0.2.0 audit: Transaction.setPosition(SurfaceControl, float, float) is public API since 33 only
+                // (hidden before that). Call it reflectively like the other hidden transaction methods so the
+                // bytecode carries no API 33+ reference (minSdk 31).
+                SurfaceControl.Transaction.class.getMethod("setPosition", SurfaceControl.class, float.class, float.class)
+                        .invoke(t, hud, hudX * (screenW / (float) W), hudY * (screenH / (float) H));
                 any = true;
             }
         }

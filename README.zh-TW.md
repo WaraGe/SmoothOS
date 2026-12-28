@@ -4,11 +4,11 @@
 
 <img src="docs/icon.png" width="160" alt="SmoothOS 圖示">
 
-**SmoothOS** 是在 Android 螢幕兩張畫面之間插入新畫面的應用程式。它以開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（引擎 2）** 為基礎修改，針對 OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）**：ColorOS 17 的 **TouchIdle (OTI)** 政策會在最後一次觸控 2.5~3.5 秒後讓面板維持 120Hz、但繪製 (SW) 掉到 60Hz；SmoothOS 以**免 root（原廠）與臨時 root（su）兩種模式**盡量解決。
+**SmoothOS** 是在 Android 螢幕兩張畫面之間插入新畫面的應用程式。它以開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25（引擎 3，SmoothEngine 3）** 為基礎修改，針對 OPPO Pad Mini **OPD2515（ColorOS 17.0.1.201 CN01）**：ColorOS 17 的 **TouchIdle (OTI)** 政策會在最後一次觸控 2.5~3.5 秒後讓面板維持 120Hz、但繪製 (SW) 掉到 60Hz；SmoothOS 以**免 root（原廠）與臨時 root（su）兩種模式**盡量解決。
 
 - 應用程式：**SmoothOS** · 套件：**`dev.warage.smoothos`** · 儲存庫：[WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS)
-- 目前版本 **0.1.9**（versionCode 19），內建引擎 **2**。
-- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.1.9.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
+- 目前版本 **0.2.0**（versionCode 20），內建 **SmoothEngine 3**（上游 2026-12-28 引擎 3 原始碼）。
+- [**下載**](https://github.com/WaraGe/SmoothOS/releases/latest)（`SmoothOS-0.2.0.apk` + `.sha256`） · [更新紀錄](CHANGELOG.md) · [ColorOS 17 技術說明](docs/COLOROS.md)
 
 > [!IMPORTANT]
 > **尚未在實機驗證。** OPD2515 原廠與臨時 root 都還沒有實機測試，只通過程式碼與 JVM 單元測試。TouchIdle 解鎖、120Hz 投票、刷新率設定、自動重投與遊戲助手繞道都必須在裝置上確認。應用程式內也會顯示同樣的限制。
@@ -19,7 +19,7 @@
 
 | | 免 root（原廠）— 基本補幀 + 刷新率防護 | 臨時 root（su）— 完全關閉 TouchIdle |
 |---|---|---|
-| 補幀（原版 v0.25，引擎 2） | ✅ | ✅ |
+| 補幀（SmoothEngine 3，源自原版 v0.25 引擎 3） | ✅ | ✅ |
 | 120Hz 投票（`service call oplusscreenmode 4 i32 1 i32 3`） | ✅ 透過補幀助手（adb shell 權限） | ✅ |
 | 依應用程式指定刷新率（`service call oplusscreenmode 12 s16 <pkg> i32 <rateId>`，免 root） | ✅ 透過補幀助手執行，重開機後清除 | ✅ |
 | 實際啟用模式驗證（`cmd display get-active-mode 0`） | ✅ | ✅ |
@@ -95,6 +95,9 @@
 - **裝置序號 `[清除]` 精簡按鈕（v0.1.9）：** 在 120Hz 頁面摺疊的**檢查與還原命令**區域，裝置序號 (-s) 輸入框旁新增 **`[清除]`** 按鈕。僅當輸入框有值或已儲存有效序號（`adbSerial`）時顯示（`Vrr.hasSerialToClear`）；點擊後清空輸入框、儲存值與錯誤提示，並立即把三個命令分頁、4 行狀態檢查與 Doctor 需處理/逐列命令恢復為預設 `adb ...` 格式。輸入框佔行內剩餘寬度，360dp 下按鈕不會被裁切。
 - **`Vrr.sortApps` 排序鍵預先計算（v0.1.9）：** 把比較器中重複的標籤查詢、空白摺疊、小寫轉換與刷新率/安裝檢查改為每個套件只計算一次（Schwartzian transform）。與舊實作比較 40,000 例（10,000 個隨機集合 × 4 種排序）0 差異；PC JVM 上惡意輸入 `sortApps huge` 約 20ms→約 3ms（各 7 次最小值），VrrTest 120 種 ReDoS 輸入的最大值現在是 `mask keyword colon long` 約 40ms。
 - **自主發掘（v0.1.9，`web_search` 1 次——僅參考原理，未複製程式碼）＋ v0.1.9 稽核：** [qoqoqi/android-frame-interpolation Releases](https://github.com/qoqoqi/android-frame-interpolation/releases) 的 0.25 發佈（2026-12-27）於 2026-12-28 在應用程式版本與名稱不變的情況下，僅將發佈檔案替換為引擎 3。SmoothOS 0.1.9 基於含引擎 2 的 0.25 快照且不會自動取得上游檔案，因此在出處與授權加入提示（`s_upstream_engine_note`，6 種語言）：請單獨確認引擎編號。稽核修正了 Android 12/12L（minSdk 31）上會因 API 33 方法（`ByteArrayOutputStream.toString(Charset)`、`InputStream.transferTo/readAllBytes`、`Files.readString`）而當機的問題、`Broker.ask` 子程序洩漏，並補上 `Vrr.mask` 遺漏模式（New Relic、Grafana、SonarQube、RubyGems、Pinecone、Netlify、Azure AccountKey/Subscription-Key）。**權限仍為 9 個，未新增 `.github/workflows`。**
+- **內建引擎升級到上游引擎 3 原始碼 — SmoothEngine 3（v0.2.0）：** 直接採用上游 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) `engine-3` 分支（2026-12-28，同樣的 GPL-3.0-or-later + `LICENSE-EXCEPTION.md`）的補幀原始碼（`motion/mplan.py`、`motion/shaders/{mid,mix,near,pick,range}.comp`、`live/java/Plan.java`、`live/engine.txt` number 3），並把引擎顯示名稱整理為 **SmoothEngine 3**。移動物體周圍的碎片和細線減少，不同運動的邊界分開混合，快速轉動時明亮的細線更不容易被抹掉（上游 PC 遊戲影片 244 對比較：假輪廓相對 0.23 減少 176 對、增加 0 對，引擎 2 為 144/26；代價：爆炸場景重疊變糊、快速火花更模糊、GPU 每幀 +0.3~0.5ms（Retroid Pocket Duo 1080p））。沒有新開關，始終生效。上游作者與授權聲明（`THIRD_PARTY.md`、`assets/legal/`、應用程式內出處與授權）原樣保留。
+- **API 31 靜態檢查 · `Vrr.mask` 關鍵詞:值守衛（v0.2.0）：** 在 `tools/test.sh` 加入 `tools/api_check.py`，掃描原始碼禁用模式，並把編譯後的 `app`、`live` 類別的全部方法、欄位、類別參照與 Android `api-versions.xml` 對照（超過 API 31 或 Android 表中不存在的參照 0 個）。據此把 `live/Live.java` 中直接呼叫的 API 33 `SurfaceControl.Transaction.setPosition(SurfaceControl, float, float)` 像其他隱藏 API 一樣改為反射。`Vrr.mask` 的關鍵詞:值規則加入線性必要條件守衛（從每個 `:`/`=` 向前跳過空白與可選引號並檢查關鍵詞結尾），惡意輸入 `mask keyword colon long` 從約 31ms 降到約 2.5ms（與舊實作 27,310 例 0 差異）。
+- **SmoothEngine 顯示 · 稽核修正（v0.2.0）：** 出處與授權、診斷摘要、統一狀態報告如實顯示內建引擎（SmoothEngine N，內建編號）和正在使用的引擎（`Packs.builtinNumber`、`s_credit_engine`、`s_report_engine`、診斷 `- SmoothEngine:` 行）。稽核補上 `Vrr.mask` 遺漏模式（Supabase secret key `sb_secret_`、Neon `napi_`、Databricks PAT `dapi`+32 hex、Hugging Face org `api_org_`、Grafana 舊式 `eyJrIjoi`），並修正 `ColorOs.exec` 逾時清理時遺失中斷旗標的問題。**權限維持 9 個，不加入 `.github/workflows`。**
 - **狀態變化偵測 · 最近檢查變化紀錄（v0.0.9）：** 每次 `120Hz Doctor`·診斷完成後，在本機儲存主要快照（`boot_id`/開機時間、`TouchIdle mEnable`、`mount --bind`、`force_pad_floor_fps`、`peak_refresh_rate`、`min_refresh_rate`、實際啟用模式），**最多 16 筆**（`SharedPreferences`，不新增權限）。與上一筆紀錄相比出現鬆動或變更（`mEnable false → true`、mount 解除、`floor 60 → 0`、`peak 120 → 60`、啟用模式下降、偵測到重新開機）時，在 **120Hz 頁面最上方顯示如實的變更警告徽章**；可摺疊的 **最近檢查變化紀錄** 卡片依最新順序列出紀錄，並提供 **`[清空紀錄 (N 筆)]`**（不透明 `Ui.dialog` 顯示將刪除的數量）。相同狀態重複出現時只更新時間而不新增列；損壞的 JSON、異常欄位與 8KB 邊界截斷只保留完整項目安全復原（不會造成應用程式崩潰）。
 - **免 root（原廠）實戰檢查 3 項（v0.0.9）：** Doctor 卡片下方的摺疊說明用 6 種語言列出 ① 系統顯示設定（螢幕更新率「高」/「自動」——「標準/60Hz」下投票也不生效）② 在遊戲助手中登錄遊戲 ③ 全域 120Hz 投票與依應用程式指定的互斥（Doctor 第 6 列衝突提示）。依海外裝置與應用程式報告整理，應用如實說明未在 OPD2515 上全部確認。
 - **自主發現（v0.0.9，`web_search` 1 次——僅參考原理，未複製程式碼）：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) 的 CHANGELOG 0.23.5·0.24 記錄：OPD2515（Android 17）加入阻止低更新率請求的設定後回到 120Hz；30 秒內下降 6 次就退避 1~8 分鐘，因為「頻繁上下波動比停在 60Hz 更難看」。已反映：在自動重投摺疊中加入 6 種語言注意（`s_autorevote_caution`：頻繁切回可能比停在 60Hz 更顯抖動，限制每 10 分鐘 8 次並設冷卻——仍持續下降請加長冷卻）。來源記錄在 `docs/COLOROS.md`、`THIRD_PARTY.md` 與發行說明。
@@ -130,7 +133,7 @@
 
 ## 安裝與使用
 
-1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.1.9.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-0.2.0.apk` 安裝（Android 12+，arm64）。套件名稱與原版不同，可並存安裝。
 2. 要使用補幀，在應用程式的**連接**頁面於本機註冊（Wi-Fi + 無線偵錯）或用同一裝置的 adb 連線，方式同原版 v0.25。
 3. 在 **120Hz** 頁面：
    - 查看模式徽章（臨時 root / 免 root）、TouchIdle、掛載狀態與目前刷新率。
@@ -176,6 +179,7 @@ bash tools/test.sh
 - **v0.1.6 未驗證：** 事件時間軸（最多 12 筆·相同狀態不重複）、三個排序晶片、重新啟動橫幅說明在 360dp / 平板橫向的版面與 TalkBack，以及真機上是否正確記錄投票·自動重投·發熱暫停進入/恢復·啟用模式變化，仍需 OPD2515 實機確認。時間軸只記錄應用程式開啟或診斷執行時觀察到的轉換；相同狀態連續出現時只更新時間，超過 12 筆會丟棄最舊的。開機後重試提示來自海外 ColorOS 17 移植的觀察。
 - **v0.1.7 未驗證：** [清空事件（N 筆）] 按鈕與確認方塊在 360dp / 平板橫向的版面與 TalkBack，以及真機上實際清空（保留檢查紀錄、預設與設定）仍需 OPD2515 實機確認。`News.read` 最佳化僅以 35,438 個案例輸出等價比較與 JVM 計時為依據；新遮蓋規則（Teams Webhook、Square、Sentry、GitLab 部署權杖、Airtable PAT）尚未在真實裝置診斷文字上確認誤報或漏報。多裝置 `-s <序號>` 提示來自文件觀察。
 - **v0.1.8 未驗證：** 序號輸入框、錯誤提示與帶 `-s` 的命令在 360dp / 平板橫向的版面與 TalkBack，以及在 PC 上從多台裝置選擇目標並執行複製的命令仍需 OPD2515 / PC 確認。序號 allowlist、`withAdbSerial`、41,771 例 `maskBizNumbers` 等價比較與 6ms 計時皆為 PC JVM 結果，裝置 ART 效能未單獨測量。新遮蓋規則與 `overridePeakRefreshRateIfNeed` 提示基於合成輸入與文件觀察。
+- **v0.2.0 未驗證：** SmoothEngine 3（上游引擎 3 著色器與計畫）的實際畫質與 GPU 時間（上游 PC 測量每幀 +0.3~0.5ms）未在 OPD2515 上測量。`Vrr.mask` 守衛 27,310 例同等情况與約 31ms→約 2.5ms 是 PC JVM 結果，裝置 ART 速度未單獨測量。API 31 靜態檢查基於 android-35 `api-versions.xml` 對照編譯類別參照，未在 Android 12/12L 實機或模擬器執行。新遮蓋模式與 SmoothEngine 顯示基於合成輸入與 JVM 檢查。
 - **v0.1.9 未驗證：** 序號 `[清除]` 按鈕與單行版面在 360dp / 平板橫向的換行與 TalkBack，以及實際點擊行為尚未在 OPD2515 真機確認。`sortApps` 40,000 例等價性與約 20ms→約 3ms 是 PC JVM 結果，未單獨測量裝置 ART 速度。API 33 相容性修正依據程式碼、編譯與類別方法參照檢查，未在 Android 12/12L 真機或模擬器上執行。新遮罩模式與上游引擎 3 提示依據合成輸入與 Releases 頁面觀察。
 - **v0.0.9 未驗證：** 變更警告徽章、最近檢查變化紀錄卡片、清空紀錄確認框在 360dp/平板橫向的換行與 TalkBack，免 root 檢查 3 項與自動重投注意顯示，以及 8KB 邊界復原均未在 OPD2515 實機上確認。快照僅在應用完成診斷時記錄，免 root 或 dumpsys 失敗時 `mount`/`TouchIdle` 為未知並跳過比較。
 - **免 root：** 無法關閉 TouchIdle JSON 本身；`force_pad_floor_fps` 最多把閒置下限提到 60Hz；ColorOS 17 可能覆寫 `peak_refresh_rate` / `min_refresh_rate`。
@@ -187,7 +191,7 @@ bash tools/test.sh
 
 ## 出處與授權
 
-- **原版：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（引擎 2）。
+- **原版：** [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25**（2026-12-28 引擎 3，`engine-3` 分支）及原始碼。
 - **授權：** **GPL-3.0-or-later**（[LICENSE](LICENSE)）+ **署名例外**（[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)）；第三方軟體見 [THIRD_PARTY.md](THIRD_PARTY.md)。無任何擔保。
 - **SmoothOS 修改：** 套件名稱 `local.fg.control` → `dev.warage.smoothos`；應用程式名 SmoothOS；0.1.4（versionCode 14）；新啟動圖示；ColorOS 17 TouchIdle 解鎖（鍵檢查、非破壞副本修補、`nsenter -t 1 -m mount --bind`、軟重啟、一鍵 `umount` 還原、診斷）；免 root 刷新率防護（120Hz 投票、帶冷卻/電量/次數的自動重投、五項設定讀寫還原、遊戲助手說明）；六語介面；純黑白主題；摺疊設定；WaraGe/SmoothOS 自動更新；診斷遮蓋；設定備份/還原 JSON；CMD/PowerShell/Shell 命令助手。
   - v0.0.2：免 root 依應用程式刷新率（`oplusscreenmode` 12）、實際啟用模式驗證（`cmd display get-active-mode 0`）、`service call` 回傳值解讀、最高刷新率特殊值 1 策略、360dp 按鈕縱向排列、遮蓋/備份 JSON/更新標籤稽核修正。
@@ -206,6 +210,7 @@ bash tools/test.sh
   - v0.1.6：最近狀態轉換事件時間軸（本機最多 12 筆·相同狀態不重複·診斷卡片/報告/診斷摘要·Vrr.mask）、依應用程式預設排序晶片（名稱/刷新率/未安裝置底，Vrr.sortApps）、開機後重試提示（自主發掘）、Vrr.mask 必要條件守衛最佳化（最壞惡意輸入約 310ms→數十 ms，ReDoS 7.6s→1.3s）、稽核修正（exportBackup 主題·語言驗證，parseHistory/parseEvents schema 拒絕，Broker 電池備援世代競態）。
   - v0.1.7：最近狀態轉換事件 [清空事件（N 筆）]（顯示數量的不透明確認方塊，僅刪除 eventTimeline）、無正規表示式的線性 `News.read` 解析（2 萬行惡意輸入約 80ms→數 ms，35,438 個案例 0 差異）、Vrr.mask 新增（Square/Sentry/GitLab 部署權杖/Airtable PAT/Teams Webhook）、稽核修正（clipCodePoints 孤立代理項、事件基準 EV_LOCK、MainActivity 執行緒啟動防護）、多裝置 adb `-s <序號>` 提示（自主發掘）。
   - v0.1.8：檢查與還原命令摺疊區可選裝置序號 (-s) 輸入框（嚴格 allowlist，自動套用於三個分頁、狀態檢查、Doctor 需處理命令與逐列命令；無效值只顯示錯誤；Vrr.cleanSerial/withAdbSerial）、Vrr.mask 商業登記號線性掃描與字元存在/連續長度/電話形狀守衛（惡意輸入約 55ms→約 6~15ms，與舊實作 41,771 例 0 差異）、自主發掘（dsk66625 overridePeakRefreshRateIfNeed 提示）、稽核修正（looksLikeInjection 多換行、clip/clipCodePoints 孤立低代理項、Broker 執行緒啟動防護、ColorOs.clearPresets 空值防護、Vrr.mask glptt-/glsoat-·PlanetScale·Brevo xkeysib-）。
+  - v0.2.0：內建引擎升級到上游 2026-12-28 引擎 3 原始碼（SmoothEngine 3，保留 GPL-3.0-or-later + 署名例外），新增 API 31 靜態檢查（tools/api_check.py）並把 live 的 API 33 呼叫改為反射，Vrr.mask 關鍵詞:值線性守衛（惡意輸入約 31ms→約 2.5ms，27,310 例 0 差異），出處與授權/診斷/狀態報告顯示 SmoothEngine，稽核修正（Supabase secret key·Neon·Databricks PAT·Hugging Face org·Grafana eyJrIjoi 模式，ColorOs.exec 中斷旗標）。
   - v0.1.9：複製命令裝置序號 [清除] 精簡按鈕（Vrr.hasSerialToClear）、Vrr.sortApps 排序鍵預先計算（Schwartzian transform，與舊實作 40,000 例 0 差異，PC JVM 惡意輸入約 20ms→約 3ms）、自主發掘（qoqoqi 0.25 發佈檔案僅換為引擎 3）、稽核修正（Android 12/12L API 33 方法相容、Broker.ask 子程序洩漏、Vrr.mask New Relic·Grafana·SonarQube·RubyGems·Pinecone·Netlify·Azure AccountKey/Subscription-Key）。
   - v0.0.9: Doctor 狀態變化偵測·最近檢查變化紀錄（最多 16 筆·8KB 安全復原·清空紀錄）、免 root 實戰檢查 3 項、自動重投注意（自主發現），以及 JSON 解析·遮蓋·更新·broker 稽核修正。
 - **外部參考：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch)、[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)。其程式碼未進入著色器或引擎。
@@ -213,6 +218,7 @@ bash tools/test.sh
 - **更多參考（v0.0.4）：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) 的 `dumpsys SurfaceFlinger --timestats` 驗證步驟（`displayRefreshRate`）、[TingYuNya/SmoothNya](https://github.com/TingYuNya/SmoothNya) 的 SurfaceFlinger 刷新率監測、[FloppyPuff/Framely](https://github.com/FloppyPuff/Framely) 關於 ColorOS 17 `oplusscreenmode` 無權杖投票與依應用程式設定的說明、上游 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（更新檢查 5 秒重試與失敗原因記錄）。僅參考原理，未複製程式碼。
 - **更多參考（v0.0.5）：** [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) 的 timestats 實測（觸控中 120 fps → 鬆手 15 秒後 60 fps，此時傳送投票仍為 60）、[Lkxuii/refresh-rate-switch](https://github.com/Lkxuii/refresh-rate-switch) 的 `force_pad_floor_fps` 開關語意（0=50Hz，所有非 0 值=60Hz）與維持限制、[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) 不提供 60Hz 檔位的原因。僅參考原理，未複製程式碼。
 - **更多參考（v0.1.9）：** [qoqoqi/android-frame-interpolation Releases](https://github.com/qoqoqi/android-frame-interpolation/releases) v0.25（2026-12-27 發佈，2026-12-28 僅將發佈檔案換為引擎 3，應用程式版本與名稱不變）。
+- **更多參考（v0.2.0）：** [qoqoqi/android-frame-interpolation engine-3](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/engine-3) 與 [`engine-3` 原始碼分支](https://github.com/qoqoqi/android-frame-interpolation/tree/engine-3) — 依 GPL-3.0-or-later + `LICENSE-EXCEPTION.md` 反映 2026-12-28 引擎 3 原始碼（著色器與計畫）並顯示為 SmoothEngine 3。
 - **原始碼：** [github.com/WaraGe/SmoothOS](https://github.com/WaraGe/SmoothOS) · 原版 [github.com/qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)
 
 Android、OPPO、OPPO Pad Mini、ColorOS 等名稱是各自所有者的商標，本專案與其無關。

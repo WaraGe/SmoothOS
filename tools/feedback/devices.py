@@ -56,7 +56,7 @@ class Answer:
         app, device, android = find(r'^프레임 보간 (?:베타 )?(\d[\d.]*)', d), find(r'^기기: (.+?) \((.*)\)$', d), find(r'^Android ([\w.]+)', d)
         self.known = bool(app and device and android)
         self.app, self.device, self.chip, self.android = (app[0], plain(device[0]), plain(device[1]), android[0]) if self.known else ('', plain(row[DEVICE]) or '모름', '', '')
-        self.engine = int((find(r'^엔진 번호: (\d{1,6})', d) or find(r'엔진 (\d{1,6})', row[DEVICE]) or [0])[0])  # 0: before 0.24, which had none
+        self.engine = int((find(r'^(?:SmoothEngine |엔진 )번호: (\d{1,6})', d) or find(r'(?:SmoothEngine|엔진) (\d{1,6})', row[DEVICE]) or [0])[0])  # 0: before 0.24, which had none
         self.beta = bool(find(r'^프레임 보간 (베타) ', d))  # an app of its own with its own numbers: says nothing about the ordinary one
         self.seconds = self.fps = None
         if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps(?:.*쉰 시간 (\d+)초)?', d):  # app/src/Session.java

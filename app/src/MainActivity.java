@@ -1086,6 +1086,10 @@ public class MainActivity extends Activity {
         f8.addView(icon, il);
         smoothCredit = Ui.text(this, Lang.s("s_credit_text"), 13, Ui.TEXT);
         f8.addView(smoothCredit); Ui.gap(smoothCredit, 10);
+        // v0.2.0: the engine built into this app is named SmoothEngine N and stated here honestly (never hides upstream).
+        final TextView engineNote = Ui.note(this, f8, Lang.f("s_credit_engine", Packs.builtinNumber()), 0);
+        engineNote.setTextColor(Ui.TEXT);
+        Ui.note(this, f8, Lang.s("s_upstream_engine_note"), 4);
         smoothLegal = Ui.button(this, f8, Lang.s("s_credit_legal"), false);
         smoothLegal.setOnClickListener(v -> Ui.list(this, Lang.s("s_credit_fold"),
                 new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
@@ -1508,6 +1512,8 @@ public class MainActivity extends Activity {
     private Vrr.StatusIn reportInputs() {
         final Vrr.StatusIn in = new Vrr.StatusIn();
         in.version = Update.VERSION;
+        in.engine = Packs.number();
+        in.engineBuiltin = Packs.builtinNumber();
         in.doctor = ColorOs.doctor;
         in.lastCheckAt = ColorOs.lastCheckAt(this);
         in.history = ColorOs.historyEntries(this);
@@ -2279,7 +2285,7 @@ public class MainActivity extends Activity {
     private void engine(String used) {
         final Pack p = Packs.pack;
         final String about = p == null ? "" : t(p.korean, p.english);
-        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : t("엔진 ", "Engine ") + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
+        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
                 + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
                 + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
         engineNow.setTextColor(Packs.problem.isEmpty() ? Ui.DIM : Ui.WARN);
@@ -2400,6 +2406,8 @@ public class MainActivity extends Activity {
         in = Ui.fold(this, in, t("출처와 라이선스", "Credits and licenses"));
         Ui.gap(in, 10);
         Ui.note(this, in, Lang.s("s_credit_text"), 0);
+        // v0.2.0: the built-in engine (SmoothEngine N) and where it comes from, in the app's six languages.
+        Ui.note(this, in, Lang.f("s_credit_engine", Packs.builtinNumber()), 4);
         // v0.1.9 (self discovery, qoqoqi Releases): upstream v0.25 files were swapped to engine 3 without a version bump.
         Ui.note(this, in, Lang.s("s_upstream_engine_note"), 4);
         Ui.note(this, in, t("프레임 보간: qoqoqi\n소스가 공개된 앱입니다. 라이선스는 GPL-3.0-or-later이고, 출처를 밝히면 소스를 공개하지 않고도 쓸 수 있는 예외가 있습니다. 보증은 없습니다.", "Frame interpolation by qoqoqi\nThe source is open. The license is GPL-3.0-or-later, with an exception for use without publishing the source if you name where it comes from. There is no warranty."), 0);

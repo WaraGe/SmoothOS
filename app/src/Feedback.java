@@ -34,7 +34,7 @@ final class Feedback {
 
     /** The engine in the line about the device: its number, and its name if it is not one given out for everyone. */
     static String engine(int number, String name, boolean foreign, boolean trial) {
-        return "엔진 " + number + (foreign ? " (직접 만든 것 " + name + ")" : trial ? " (시험판 " + name + ")" : "");
+        return "SmoothEngine " + number + (foreign ? " (직접 만든 것 " + name + ")" : trial ? " (시험판 " + name + ")" : "");
     }
 
     /** Letters that need no escaping in an address. */

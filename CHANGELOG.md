@@ -1,5 +1,48 @@
 # 변경 내역
 
+## 0.2.0 (2026-12-28)
+
+`v0.1.9` 바로 위에 업데이트할 수 있는 마이너 버전입니다(versionCode 20). **내장 엔진을 상류 2026-12-28 엔진 3 소스로 실제 업데이트해 SmoothEngine 3으로 표시**, **API 31(minSdk 31) 정적 검사(`tools/api_check.py`) 추가와 live 코드 API 33 호출 수정**, **`Vrr.mask` 키워드:값 선형 가드(적대 입력 약 31ms → 약 2.5ms, 27,310건 0차이)**, **출처·라이선스/진단/통합 상태 보고서의 정직한 SmoothEngine 표시**, **보안·파서·UI/UX 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.
+
+### 새 기능
+
+- **내장 엔진 업데이트 — SmoothEngine 3 (v0.2.0):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation)은 2026-12-28에 `v0.25` 릴리스 파일을 엔진 3으로 바꾸고 소스를 **`engine-3` 브랜치**로 공개했습니다. 라이선스는 같은 **GPL-3.0-or-later + `LICENSE-EXCEPTION.md` 출처 표시 예외**이며, 두 라이선스 파일이 원본과 바이트 단위로 같음을 확인했습니다. SmoothOS 0.2.0은 그 소스 중 보간에 해당하는 `motion/mplan.py`, `motion/shaders/{mid,mix,near,pick,range}.comp`, `live/java/Plan.java`(패키지명만 `dev.warage.smoothos` 유지), `live/engine.txt`(number 3)를 그대로 반영했고 `docs/QUALITY_SEARCH.md`의 2026-12-28 엔진 3 설명도 들여왔습니다.
+  - 엔진 3 동작(상류 설명): 움직이는 물체를 지나쳐 배경끼리 잇는 틀린 긴 벡터를 덜 뽑고(`pick`), 앞뒤 그림의 주변에 없던 밝기를 만드는 벡터를 깎으며(`range.comp` 신규), 움직임이 갈리는 테두리에서만 벡터 넷의 그림을 섞고(`mix`·`mid`), 어두운 얼룩 방지 규칙을 둘레 16칸 중 절반 넘게 같이 움직이는 곳에서는 풀어(`near`) 빠르게 회전할 때 밝고 가는 것이 덜 지워집니다. 대가는 폭발처럼 앞뒤가 많이 다른 장면이 찢어지는 대신 겹쳐 흐려 보이고 빠른 불꽃이 흐리며, GPU 시간은 상류 측정 Retroid Pocket Duo 1080p에서 프레임당 +0.3~0.5ms입니다. 새 스위치는 없고 항상 적용됩니다. 상류 PC 게임 영상 244쌍 0.23 비교: 가짜 테두리 144/26(엔진 2) → 176/0(엔진 3), PSNR 198/12 → 205/4, 겹쳐 보임 96/25 → 45/58. AYN·레트로이드 전용판은 엔진 5(`engine-ayn-5`)로 따로 있습니다.
+  - 앱 내 엔진 표시 이름을 **`SmoothEngine`**(실제 번호 `SmoothEngine 3`, 시험/직접 만든 엔진은 괄호 표시)으로 정비했습니다(`Feedback.engine`, 앱 정보·실험실 엔진 줄, 진단 `- SmoothEngine: SmoothEngine 3 · 내장 엔진: SmoothEngine 3`, 통합 상태 보고서 `SmoothEngine: SmoothEngine 3 (내장 엔진 3)`).
+  - **상류 저작자·저장소·라이선스 고지는 삭제하거나 숨기지 않았습니다:** `THIRD_PARTY.md`, APK `assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}`, 앱의 **출처 · 라이선스**(SmoothOS 페이지 접기·앱 정보)에 qoqoqi/android-frame-interpolation v0.25(engine-3 소스) 기반·GPL-3.0-or-later·출처 표시 예외를 그대로 표시하고 `s_credit_text`·`s_credit_engine`·`s_upstream_engine_note`(6개 언어)로 안내합니다.
+  - `Packs.builtinNumber()` 추가: 사용 중인 엔진과 별개로 앱에 든 내장 엔진 번호(`assets/engine.txt`의 `number`)를 읽어 표시합니다.
+- **API 31(minSdk 31) 정적 검사 (v0.2.0):**
+  - `tools/api_check.py`를 새로 만들어 `tools/test.sh`에서 실행합니다. ① 주석·문자열을 제거한 소스에서 API 33+ 금지 패턴(`transferTo`, `readAllBytes`, `writeBytes`, `toString(StandardCharsets...)`, `Files.readString/writeString`, `String.repeat/isBlank/strip*/lines/indent/translateEscapes`, `Stream.toList`, `HexFormat`)을 항상 검사합니다. ② Android SDK의 `platforms/android-35/data/api-versions.xml`과 `android.jar`를 찾으면 `app/src`와 `live/java`·`live/*.java`를 `--release 11`로 컴파일하고 `javap`의 모든 메서드·필드·클래스 참조를 `api-versions.xml`과 대조합니다(상속 체인·인터페이스 따라 `since` 해석, API 31 초과 또는 Android 표에 없는 java/android 멤버 검출, Android가 `@CovariantReturnType(presentAfter=28)`으로 제공하는 `java.nio.*Buffer`의 `clear/rewind/flip/mark/reset/position/limit`만 공변 반환으로 인정, 자체 패키지 제외).
+  - 이 검사로 **실제 결함 1건 발견·수정:** `live/Live.java`의 `Transaction.setPosition(SurfaceControl, float, float)`은 public API가 **API 33**부터라(그 전에는 숨김 API) Android 12/12L에서 실행하면 `NoSuchMethodError`가 날 수 있었습니다. 파일의 다른 숨김 트랜잭션 메서드처럼 리플렉션 호출로 바꿨습니다. 앱·엔진 코드에서 API 31 초과 참조는 0개입니다(`javap` 참조 10,084개/103클래스 대조).
+- **`Vrr.mask` 키워드:값 규칙 선형 가드 (v0.2.0):**
+  - v0.1.9 최대 적대 입력 `mask keyword colon long`(약 31~45ms)의 원인인 일반 `keyword=value`/`keyword: value` 규칙에 **필요 조건 가드** `hasKeywordValueShape(low)`를 추가했습니다. 원문 소문자 문자열에서 모든 `:`/`=`를 거꾸로 훑어, 정규식과 같은 공백 집합(`isMaskWs`)과 선택적 따옴표를 건너뛴 끝 단어가 규칙 키워드(선택적 `[-_ ]` 구분을 모두 펼친 형태)로 끝나는지 마지막 글자별 표로 검사합니다. 공백 실행은 구분자마다 한 번만 지나므로 선형이며, 조건이 거짓이면 큰 정규식을 아예 건너뜁니다.
+  - **성능(PC JVM, 각 10회 최솟값):** `mask keyword colon long` 이전 구현 약 31.0ms → 새 구현 약 2.5ms(약 12배). **출력 동등성:** 이전 구현과 27,310건(무작위 키워드·구분자·따옴표·공백 조합, JSON/Authorization/Cookie, 적대 입력, 무작위 ASCII) 비교 0건 차이. `VrrTest` ReDoS 적대 입력은 120→128종(새 패턴·콜론만·공백/반복 키워드 적대 입력 포함), 최대 약 37ms(첫 호출 JIT 포함)·전체 약 0.9초.
+- **출처·라이선스/진단/보고서 표시 (v0.2.0):** SmoothOS 페이지 **출처 · 라이선스** 접기와 앱 정보에 `s_credit_engine` 안내(내장 SmoothEngine 번호·상류 출처·라이선스), `s_upstream_engine_note`를 엔진 3 내용으로 갱신, 진단 요약(`ColorOs.diagnoseLocked`)과 `Starter` 보고서(`SmoothEngine 번호: 3`), 통합 상태 보고서(`s_report_engine`, `StatusIn.engine/engineBuiltin`, `MainActivity.reportInputs`)에 표시합니다. 도구 파서 `tools/feedback/devices.py`도 `SmoothEngine 번호:`와 `SmoothEngine 3` 형식을 읽습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **`Vrr.mask` 누락 패턴:** Supabase 새 secret key `sb_secret_`, Neon `napi_`, Databricks PAT `dapi`+32 hex, Hugging Face org `api_org_`, Grafana 구형 서비스 토큰 `eyJrIjoi`…를 추가했습니다(원문 접두 문자열 가드, 런타임 조합 `cat(...)` 회귀 테스트, 짧은·다른 단어 유지 확인, 소스에 가짜 토큰 리터럴 없음).
+- **`ColorOs.exec` 인터럽트 플래그:** 타임아웃 정리 중 `InterruptedException`을 삼킬 때 `Thread.currentThread().interrupt()`로 인터럽트 상태를 복원합니다.
+- **전수 재점검 요약:** `Vrr.java`의 JSON 파서 엄격성(선행 0·비유한 숫자·단독 서로게이트·중복 키·뒤따르는 쓰레기·깊이 40·40자 초과 숫자 거부), `Vrr.clip`/`clipCodePoints` 서로게이트 경계, `Vrr.mask` 가드·백업/이력/이벤트 파싱, `ColorOs.java` 잠금(`AtomicBoolean`·`ROOT_LOCK`·`HIST_LOCK`·`EV_LOCK`)·NPE 가드, `Broker.java` 타임아웃·스레드 시작 가드, `Update.java` 리다이렉트 allowlist·버전, `MainActivity.java` 스레드/백업/복원, `Glossary.java`·`Shortcuts.java`·`SmoothOsTileService.java` 타일 연타 가드에서 이번 버전에 새로 고칠 결함은 위 항목 외에 발견되지 않았습니다.
+- **UI 원칙 유지:** 순수 `#FFFFFF`/`#000000` 단색 배경, 접이식(아코디언) 설정, 글꼴 배율 상한(본문/팝업 1.25×, 버튼/칩 1.2×), **권한 9개 그대로(신규 없음)**, 6개 언어(`ko`, `en`, `zh-CN`, `zh-TW`, `ja`, `th`), `.github/workflows` 추가 없음.
+- **버전:** `Vrr.VERSION_CODE = 20`, `Update.VERSION = 0.2.0`, `AndroidManifest.xml` versionCode 20 / versionName 0.2.0, `tools/test.sh` 기대값 20, README 6종·CHANGELOG·docs·`s_whats_new_*`·`s_credit_text` 최신화.
+
+### 테스트
+
+- `bash tools/test.sh` 전체 통과: `version 0.2.0 agrees in manifest, READMEs, CHANGELOG and Update.java`, `api check ok (minSdk 31)`(10,084개 참조/103클래스), 441개 다국어 문장 쌍, frame probe 등 모두 OK.
+- `VrrTest` **15,006검사** 통과 — 신규 `v020()`: 6개 언어 `s_credit_engine`·`s_report_engine`·`s_upstream_engine_note`·`s_credit_text`(v0.2.0·SmoothEngine 3·qoqoqi 출처 유지), 통합 보고서의 SmoothEngine 줄(내장/시험 구분, 필드 없으면 기존 형식), 모든 키워드 형태·유니코드 공백·줄바꿈·따옴표 마스킹, 적대 입력 무변경, 새 마스킹 패턴 5종(런타임 조합)과 짧은/단어 내부 유지. ReDoS 적대 입력 **128종**.
+- `Vrr.mask` 출력 동등성: 이전 구현과 **27,310건 비교 0건 차이**(임시 하네스 `/workspace/tmp/equiv`, 저장소 밖). 같은 입력에서 이전 구현 약 31.0ms → 새 구현 약 2.5ms(PC JVM, 각 10회 최솟값).
+- 상류 엔진 3 소스는 `engine-3` 브랜치에서 원문 그대로 받아 적용했고 `motion/mplan.py`와 `live/java/Plan.java`의 플랜 일치 검사(`tools/test.sh`의 plans 단계)를 통과했습니다. 셰이더는 `motion/android/build.py`(glslang + spirv-val)로 빌드합니다.
+- APK: `SmoothOS-0.2.0.apk` (876,212 bytes, 855 KiB), **기존 키스토어 재사용**, APK Signature Scheme v3 전용, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`. SHA-256 `9121ff46b10ac51abebe9ad6386f8949015b31dc57baab2b26a5914b96335295`. APK 안 `assets/engine.txt`는 `number 3`, `assets/live/range.spv` 포함, `assets/legal/{LICENSE,LICENSE-EXCEPTION.md,THIRD_PARTY.md}` 포함(v0.2.0), 권한 9개, versionCode 20 / versionName 0.2.0.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** SmoothEngine 3(상류 엔진 3 셰이더·플랜)의 실제 화질·GPU 시간(상류 PC 측정 +0.3~0.5ms/프레임)과 OPD2515에서의 보간 동작은 측정하지 않았습니다. 상류도 일반판 엔진 3 파일은 PC 시험만 했고 실제 게임·다른 기기 미확인이라고 밝힙니다.
+- `Vrr.mask` 가드 동등성 27,310건과 약 31ms→약 2.5ms는 PC JVM 결과이며 기기 ART 속도는 별도 측정하지 않았습니다.
+- API 31 정적 검사는 android-35 `api-versions.xml` 기준 컴파일 클래스 참조 대조이고 Android 12/12L 실기기·에뮬레이터에서 실행하지 않았습니다. 새 마스킹 패턴·SmoothEngine 표시(출처·라이선스 접기 추가 줄, 진단·보고서 줄)는 합성 입력·JVM 기준이며 360dp/태블릿 가로 배치와 TalkBack은 OPD2515에서 확인 전입니다.
+- AYN·레트로이드 전용 엔진 5(`engine-ayn-5`)는 반영하지 않았습니다(별도 전용판).
+
 ## 0.1.9 (2026-12-28)
 
 `v0.1.8` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 19). **확인 · 복구 명령의 기기 시리얼 `[지우기]` 컴팩트 버튼**, **`Vrr.sortApps` 정렬 키 사전 계산(Schwartzian transform, 적대 입력 `sortApps huge` 약 20ms → 약 3ms, 40,000건 비교 0차이)**, **자체 발굴 1건(qoqoqi 0.25 릴리스가 2026-12-28에 앱 버전은 그대로 두고 배포 파일만 엔진 3으로 교체)**, **Android 12/12L(minSdk 31)에서 API 33 메서드로 죽을 수 있던 호환성 버그와 보안·파서 심층 감사 수정**을 담았습니다. 새 권한은 없으며 권한 9개를 그대로 유지합니다.

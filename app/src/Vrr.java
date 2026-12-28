@@ -89,7 +89,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 19;
+    static final int VERSION_CODE = 20;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2524,6 +2524,8 @@ final class Vrr {
         String batterySource = "";
         /** v0.1.6: recent state-transition events (oldest first, at most EVENT_MAX). */
         List<Event> events;
+        /** v0.2.0: the SmoothEngine number in use and the one built into the app (0 = not given, line omitted). */
+        int engine, engineBuiltin;
     }
 
     /**
@@ -2535,6 +2537,8 @@ final class Vrr {
         final StringBuilder b = new StringBuilder();
         if (in == null) in = new StatusIn();
         b.append(Lang.f("s_report_title", clip(clean(in.version), 24))).append('\n');
+        if (in.engineBuiltin > 0)
+            b.append(Lang.f("s_report_engine", in.engine > 0 ? in.engine : in.engineBuiltin, in.engineBuiltin)).append('\n');
         if (in.device != null && !in.device.isEmpty())
             b.append(Lang.f("s_report_env", clip(clean(in.device), 160))).append('\n');
         final long last = in.lastCheckAt;
@@ -3113,11 +3117,18 @@ final class Vrr {
         // v0.1.9 audit: New Relic, Grafana, SonarQube, RubyGems, Pinecone and Netlify token prefixes.
         if (sc.tHas(t, "NRAK-")) t = t.replaceAll("\\bNRAK-[A-Z0-9]{20,}\\b", "[token]");
         if (sc.anyLow("glsa_", "squ_", "rubygems_", "pcsk_", "nfp_")) t = t.replaceAll("(?i)\\b(?:glsa|squ|rubygems|pcsk|nfp)_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        // v0.2.0 audit: more token prefixes (Supabase secret key, Neon, Databricks PAT, Hugging Face org token) and
+        // Grafana's older service-account token (base64 JSON starting eyJrIjoi).
+        if (sc.tHas(t, "sb_secret_")) t = t.replaceAll("\\bsb_secret_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "napi_")) t = t.replaceAll("\\bnapi_[A-Za-z0-9_-]{20,}\\b", "[token]");
+        if (sc.tHas(t, "dapi") && digit) t = t.replaceAll("\\bdapi[0-9a-f]{32}\\b", "[token]");
+        if (sc.tHas(t, "api_org_")) t = t.replaceAll("\\bapi_org_[A-Za-z0-9]{20,}\\b", "[token]");
+        if (sc.tHas(t, "eyJrIjoi")) t = t.replaceAll("\\beyJrIjoi[A-Za-z0-9+/=_-]{20,}", "[token]");
         if (digit && dashes > 0 && digitRun >= 5) t = maskBizNumbers(t);
         if (colons > 0 && sc.lowHas("authorization")) t = t.replaceAll("(?i)\\b(?:proxy-)?authorization" + WS + "*:" + WS + "*[^\\r\\n]+", "Authorization: [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
         if (colons > 0 && sc.lowHas("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
-        if ((colons > 0 || eq) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
+        if ((colons > 0 || eq) && hasKeywordValueShape(low) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
         if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
         if (digit && digitRun >= 15) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         if (hexRun >= 24) t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
@@ -3199,6 +3210,78 @@ final class Vrr {
         }
         if (b == null) return t;
         return b.append(t, last, n).toString();
+    }
+
+    /**
+     * v0.2.0: the keyword + optional quote + whitespace + ':'/'=' + whitespace + value rule as one linear scan.
+     * Necessary condition for the big regex below: walking back from every ':'/'=' over the regex's own whitespace
+     * class and an optional quote, the word before it must end with one of that rule's keywords (the optional
+     * [-_ ] separators expanded). The lookback stops at the first non-space character, so the run of spaces before
+     * each separator is walked once (linear); the keyword list is grouped by its last letter. On the hostile
+     * {@code "a"*100000 + "key" + "b"*100 + ":" + "c"*100000} input no separator is preceded by a keyword, so
+     * the regex is skipped entirely (was the last ~40 ms ReDoS input). It can only return false when no match is
+     * possible.
+     */
+    private static final String[][] KW_BY_LAST = keywordSuffixes();
+
+    private static String[][] keywordSuffixes() {
+        final java.util.TreeSet<String> set = new java.util.TreeSet<>();
+        final String[] seps = {"", "-", "_", " "};
+        for (String s : seps) {
+            for (String t : new String[]{"value", "val"}) set.add("token" + s + t);
+            for (String t : new String[]{"key", "value", "val"}) set.add("secret" + s + t);
+            for (String st : new String[]{"api", "access", "private", "account", "subscription"}) set.add(st + s + "key");
+            set.add("session" + s + "id");
+            set.add("serial" + s + "no");
+            set.add("serial" + s + "number");
+            set.add("android" + s + "id");
+            set.add("wifi" + s + "name");
+            set.add("wifi" + s + "ssid");
+            set.add("wifi" + s + "mac");
+        }
+        for (String k : new String[]{"token", "secret", "password", "passwd", "pwd", "passcode", "passphrase", "pass",
+                "sessionid", "cookie", "authorization", "credential", "credentials", "serial", "imei", "meid",
+                "androidid", "iccid", "ssid", "bssid", "wifi", "signature"}) set.add(k);
+        final String[][] by = new String[128][];
+        for (int c = 0; c < 128; ++c) {
+            int n = 0;
+            for (String k : set) if (k.charAt(k.length() - 1) == c) ++n;
+            if (n == 0) continue;
+            final String[] a = new String[n];
+            int i = 0;
+            for (String k : set) if (k.charAt(k.length() - 1) == c) a[i++] = k;
+            by[c] = a;
+        }
+        return by;
+    }
+
+    /** The whitespace class the masking regex uses (Java \\s plus the Unicode spaces in WS). */
+    private static boolean isMaskWs(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == '\f'
+                || c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000;
+    }
+
+    private static boolean hasKeywordValueShape(String low) {
+        final int n = low.length();
+        for (int i = 0; i < n; ++i) {
+            final char c = low.charAt(i);
+            if (c != ':' && c != '=') continue;
+            int j = i - 1;
+            while (j >= 0 && isMaskWs(low.charAt(j))) --j;
+            if (j < 0) continue;
+            final char q = low.charAt(j);
+            if (q == '"' || q == '\'') --j;
+            if (j < 0) continue;
+            final char last = low.charAt(j);
+            if (last >= 128) continue;
+            final String[] kws = KW_BY_LAST[last];
+            if (kws == null) continue;
+            for (String kw : kws) {
+                final int st = j - kw.length() + 1;
+                if (st >= 0 && low.regionMatches(st, kw, 0, kw.length())) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean asciiDigit(char c) {

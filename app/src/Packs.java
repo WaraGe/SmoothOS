@@ -136,6 +136,11 @@ final class Packs {
         return p == null ? number : p.number;
     }
 
+    /** v0.2.0: the number of the engine built into the app (assets/engine.txt), whatever engine is in use. */
+    static int builtinNumber() {
+        return number;
+    }
+
     /** For the first line of a report: which engine, without having to unpack the diagnostics. */
     static String label() {
         final Pack p = pack;
