@@ -393,7 +393,9 @@ final class Packs {
         final Fs disk = files(c);
         // v0.2.2 audit: a temp file left behind by an interrupted take() (process killed between write and rename) is
         // removed here instead of staying in the files directory for good.
-        if (disk.exists(NEXT)) disk.delete(NEXT);
+        // v0.3.7 audit: not while a take() is running — its engine-new.dll is written outside the lock and deleting
+        // it here made the following move fail (a second load() comes from Link.send() on its own thread).
+        if (!busy && disk.exists(NEXT)) disk.delete(NEXT);
         if (!stateLoaded) {
             stateLoaded = true;
             if (Link.prefs != null) {
@@ -607,6 +609,10 @@ final class Packs {
             d.write(NEXT, p.dll);
             synchronized (Packs.class) {
                 final Pack was = pack;
+                // v0.3.7 audit: custom engines may have been turned off while the download ran. customOff() skipped its
+                // drop() while this take was busy, so never install a foreign engine now.
+                if (!p.maker.isEmpty() && !custom())
+                    throw new IOException(t("직접 만든 엔진 허용이 꺼져 있어 넣지 않았습니다.", "Custom engines are off, so it was not put in."));
                 boolean movedOld = false;
                 try {
                     if (was != null && !was.id.equals(p.id)) {
@@ -642,6 +648,12 @@ final class Packs {
                 // engine-before.dll still on disk is an orphan from an earlier failed restore; it must not later
                 // look like the engine before the new one.
                 if (before == null && d.exists(BEFORE_FILE)) d.delete(BEFORE_FILE);
+                // v0.3.7 audit: a foreign backup brought in by this take while custom engines were turned off mid-take
+                // goes here just as customOff() would remove it.
+                if (before != null && !before.maker.isEmpty() && !custom()) {
+                    before = null;
+                    if (d.exists(BEFORE_FILE)) d.delete(BEFORE_FILE);
+                }
                 clearState(c);  // a new engine is in place: an old damaged / failed-rollback state no longer applies
                 // v0.3.3 audit: clear the recovery notice only when an engine really went in (a failed take that kept
                 // the engine in place no longer wipes it).
@@ -671,6 +683,9 @@ final class Packs {
             // v0.2.2 audit: a temp file that was not renamed into place (failed move, wrong number, refused engine) is
             // removed instead of leaking in the files directory.
             if (d.exists(NEXT)) d.delete(NEXT);
+            // v0.3.7 audit: customOff() skips drop() while busy; if custom engines were turned off mid-take and a
+            // foreign engine is still in use, take it out now instead of leaving it running with custom engines off.
+            if (!custom() && foreign()) drop(c, "");
         }
     }
 

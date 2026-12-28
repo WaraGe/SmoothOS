@@ -37,6 +37,10 @@ import java.util.zip.ZipOutputStream;
  * kept and retried, an unusable backup dropped once, a move failure kept for the next load, loading a sound
  * engine.dll and removing a leftover temp file, a vanished engine, an overtaken engine retired quietly, and
  * customOff keeping an official backup while dropping a foreign one / a foreign engine in use.
+ * v0.3.7 adds the take / drop / dropFailed paths (145 checks): installing from the built-in engine and on top of an
+ * existing one, restoring the old engine after a failed move, a failed restore state, leftover engine-new.dll
+ * cleanup, orphan engine-before.dll cleanup, the unknown-maker asking flow and trust(), going back and recording
+ * left / failed engines, recovery after a failed drop restore, late dropFailed reports and the busy guards.
  */
 public class PacksFsTest {
     private static int checks, failed;
@@ -162,6 +166,11 @@ public class PacksFsTest {
     /** An engine of this app's maker (signed with the throwaway test key that the fake engine.cer names). */
     private static byte[] official(byte[] engineTxt, PrivateKey appKey) throws Exception {
         return dll(signed(zip(about("test-eng", "테스트 엔진", "test engine", engineTxt)), appKey));
+    }
+
+    /** Another official engine with its own name (a different content id) for take / drop scenarios. */
+    private static byte[] officialNamed(String name, byte[] engineTxt, PrivateKey appKey) throws Exception {
+        return dll(signed(zip(about(name, "테스트 엔진", "test engine", engineTxt)), appKey));
     }
 
     /** A custom engine: signed with another key and carrying its maker's public key in maker.txt. */
@@ -292,6 +301,8 @@ public class PacksFsTest {
     static final class FakeFs implements Packs.Fs {
         final Map<String, byte[]> files = new HashMap<>();
         boolean failReadBefore, failMove;
+        /** v0.3.7: fail only specific moves ("from>to"), so a rollback move can succeed while the new one fails. */
+        final Set<String> failMoves = new HashSet<>();
 
         void put(String n, byte[] d) {
             files.put(n, d.clone());
@@ -323,7 +334,7 @@ public class PacksFsTest {
 
         @Override
         public void move(String from, String to) throws IOException {
-            if (failMove) throw new IOException("EXDEV");
+            if (failMove || failMoves.contains(from + ">" + to)) throw new IOException("EXDEV " + from + ">" + to);
             final byte[] d = files.remove(from);
             if (d == null) throw new IOException("missing " + from);
             files.put(to, d);
@@ -357,6 +368,9 @@ public class PacksFsTest {
         final KeyPair other = g.generateKeyPair();
         final int num = Pack.engineNumber(new String(engineTxt, StandardCharsets.UTF_8));
         final byte[] dllOk = official(engineTxt, appKey);
+        final String higher = new String(engineTxt, StandardCharsets.UTF_8).replaceFirst("(?m)^number \\d+", "number " + (num + 1));
+        final byte[] dllOk2 = officialNamed("test-eng2", higher.getBytes(StandardCharsets.UTF_8), appKey);
+        final int num2 = num + 1;
         final byte[] dllForeign = foreign(engineTxt, other);
         final String maker = Pack.any(Pack.inside(dllForeign), appPub).maker;
         final AssetManager assets = new AssetManager();
@@ -495,6 +509,182 @@ public class PacksFsTest {
         is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "nothing on disk is the built-in engine");
         is(r.fs.files.size(), 0, "the built-in engine writes no file");
         is(Packs.problem, "", "no problem with the built-in engine");
+
+        // 12) v0.3.7 take: a new official engine from the built-in one, then a newer one keeps the old as engine-before.dll
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "take from the built-in engine leaves state OK");
+        yes(Packs.pack != null && Packs.pack.number == num && Packs.pack.name.equals("test-eng"), "the taken engine is in use");
+        yes(r.fs.exists("engine.dll") && !r.fs.exists("engine-new.dll") && !r.fs.exists("engine-before.dll"), "take leaves only engine.dll");
+        is(Packs.before(), "", "no previous engine when taking from the built-in one");
+        is(Link.engineCalls, 1, "broker resynced after take");
+        is(Link.sendCalls, 1, "screen told after take");
+        is(Packs.problem, "", "no problem after a good take");
+        Packs.take(ctx, 0, () -> dllOk2);
+        yes(Packs.pack != null && Packs.pack.number == num2, "the newer engine is in use after the second take");
+        is(Packs.before(), "test-eng", "the previous engine stays as before");
+        yes(r.fs.exists("engine.dll") && r.fs.exists("engine-before.dll") && !r.fs.exists("engine-new.dll"), "the old engine is moved to engine-before.dll");
+        is(Link.engineCalls, 2, "broker resynced after the second take");
+        is(Link.sendCalls, 2, "screen told after the second take");
+
+        // 13) take from the built-in engine removes an orphan engine-before.dll left by an earlier failed restore
+        r = new Rig(ctx);
+        r.fs.put("engine-before.dll", dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        yes(Packs.pack != null && Packs.pack.number == num2, "take with an orphan backup installs the new engine");
+        no(r.fs.exists("engine-before.dll"), "orphan engine-before.dll is deleted when there is no engine before");
+        is(Packs.before(), "", "no before after the orphan cleanup");
+
+        // 14) take: a failed move of the new engine restores the old engine file
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        r.fs.failMoves.add("engine-new.dll>engine.dll");
+        Packs.take(ctx, 0, () -> dllOk2);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "a restored failed take keeps state OK");
+        yes(Packs.pack != null && Packs.pack.number == num, "the old engine is still in use after the restored failure");
+        is(Packs.before(), "", "a restored failure points at no previous engine (the old backup was replaced)");
+        yes(r.fs.exists("engine.dll") && !r.fs.exists("engine-before.dll") && !r.fs.exists("engine-new.dll"), "the old engine.dll is back and no temp or backup is left");
+        yes(java.util.Arrays.equals(r.fs.files.get("engine.dll"), dllOk), "the restored engine.dll is exactly the old engine");
+        is(Link.engineCalls, 1, "no broker resync for a take that was cleanly rolled back");
+        is(Link.sendCalls, 1, "no screen message for a take that was cleanly rolled back");
+        yes(Packs.problem.contains("EXDEV"), "the problem states the failed move");
+
+        // 15) take: a failed move and a failed restore -> honest rollback-failed state, backup kept, broker resynced
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        r.fs.failMoves.add("engine-new.dll>engine.dll");
+        r.fs.failMoves.add("engine-before.dll>engine.dll");
+        Packs.take(ctx, 0, () -> dllOk2);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_ROLLBACK_FAILED, "failed take restore -> ENGINE_ROLLBACK_FAILED");
+        yes(Packs.stateDetail().contains("EXDEV"), "the take rollback detail carries the restore error");
+        yes(Packs.pack == null, "no engine in use after the failed take restore");
+        yes(r.fs.exists("engine-before.dll") && !r.fs.exists("engine.dll") && !r.fs.exists("engine-new.dll"), "the backup stays and the temp file is removed after the failed restore");
+        is(r.prefs.getInt("engineState", -1), Vrr.ENGINE_ROLLBACK_FAILED, "the rollback-failed state is persisted after take");
+        is(Link.engineCalls, 2, "broker told to go back to the built-in engine");
+        is(Link.sendCalls, 1, "screen not told as a new engine when the restore failed");
+        yes(Packs.problem.contains("EXDEV"), "the problem explains the failed take restore");
+
+        // 16) take: a wrong number or a provider error cleans a leftover engine-new.dll and keeps the old engine
+        r = new Rig(ctx);
+        r.fs.put("engine-new.dll", new byte[]{9, 9});
+        Packs.take(ctx, num + 5, () -> dllOk);
+        yes(Packs.pack == null && !r.fs.exists("engine.dll"), "an engine with another number is not installed");
+        no(r.fs.exists("engine-new.dll"), "a leftover engine-new.dll is removed after a refused take");
+        yes(Packs.problem.contains("번호"), "the problem says the number differed");
+        Packs.take(ctx, 0, () -> {
+            throw new IOException("net down");
+        });
+        yes(Packs.problem.contains("net down"), "a provider failure is reported honestly");
+        no(r.fs.exists("engine-new.dll"), "no temp file is left after a provider failure");
+        is(Link.engineCalls, 0, "no broker call for failed takes");
+
+        // 17) take: a custom engine from a new maker asks first (Unknown -> asking), then trust() installs it
+        r = new Rig(ctx);
+        r.prefs.edit().putBoolean("custom", true).apply();
+        Packs.take(ctx, 0, () -> dllForeign);
+        yes(Packs.asking != null && maker.equals(Packs.asking.maker), "an unknown maker is held in Packs.asking");
+        yes(Packs.pack == null && !r.fs.exists("engine.dll") && !r.fs.exists("engine-new.dll"), "nothing is installed while asking");
+        is(Packs.problem, "", "no problem while asking the user");
+        is(Link.engineCalls, 0, "broker untouched while asking");
+        final Pack asked = Packs.asking;
+        Packs.asking = null;
+        Packs.trust(ctx, asked);
+        yes(Packs.pack != null && Packs.foreign(), "a trusted custom engine is in use after trust()");
+        yes(r.fs.exists("engine.dll") && !r.fs.exists("engine-new.dll"), "the custom engine file is installed");
+        yes(Packs.asking == null, "asking stays clear after trust()");
+        is(Link.engineCalls, 1, "broker resynced after installing the custom engine");
+        is(Link.sendCalls, 1, "screen told after installing the custom engine");
+
+        // 18) drop: goes back to the previous engine and forgets the one that was dropped
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "drop to the previous engine keeps state OK");
+        yes(Packs.pack != null && Packs.pack.number == num, "the previous engine is in use after drop");
+        is(Packs.before(), "", "no engine before after going back");
+        yes(r.fs.exists("engine.dll") && !r.fs.exists("engine-before.dll") && !r.fs.exists("engine-new.dll"), "only the previous engine.dll remains after drop");
+        yes(java.util.Arrays.equals(r.fs.files.get("engine.dll"), dllOk), "engine.dll is the previous engine after drop");
+        is(r.prefs.getInt("engineLeft", 0), num2, "an engine left by hand is remembered as left");
+        is(r.prefs.getInt("engineFailed", 0), 0, "not marked failed when the user chose to go back");
+        is(Packs.problem, "", "no problem for a user-chosen drop");
+        is(Link.engineCalls, 3, "broker resynced after drop");
+        is(Link.sendCalls, 3, "screen told after drop");
+
+        // 19) drop with a failure reason records FAILED and explains it honestly
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        Packs.drop(ctx, "kept stopping");
+        is(r.prefs.getInt("engineFailed", 0), num2, "a failed engine is recorded as failed");
+        yes(Packs.problem.contains("kept stopping") && Packs.problem.length() > 20, "the problem explains why the engine was dropped");
+        yes(Packs.pack != null && Packs.pack.number == num, "the previous engine is restored after a failed engine drop");
+
+        // 20) drop: a failed restore keeps engine-before.dll, records ENGINE_ROLLBACK_FAILED, and the next load recovers it
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        r.fs.failMoves.add("engine-before.dll>engine.dll");
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_ROLLBACK_FAILED, "drop restore failure -> ENGINE_ROLLBACK_FAILED");
+        yes(Packs.stateDetail().contains("EXDEV"), "the drop rollback detail carries the restore error");
+        yes(Packs.pack == null, "no engine in use after the failed drop restore");
+        yes(r.fs.exists("engine-before.dll") && !r.fs.exists("engine.dll"), "the backup is kept and no engine.dll remains after the failed drop restore");
+        is(r.prefs.getInt("engineState", -1), Vrr.ENGINE_ROLLBACK_FAILED, "the rollback-failed state is persisted after drop");
+        final int callsAfterDrop = Link.engineCalls;
+        r.fs.failMoves.clear();
+        Packs.load(ctx);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "the next load recovers the backup kept by the failed drop");
+        yes(Packs.pack != null && Packs.pack.number == num && r.fs.exists("engine.dll") && !r.fs.exists("engine-before.dll"), "the backup is moved back to engine.dll by load");
+        yes(Packs.recovered.contains("test-eng"), "the recovery notice is set after the drop recovery");
+        is(Link.engineCalls, callsAfterDrop + 1, "broker resynced when load recovered the engine");
+
+        // 21) drop with no previous engine removes an orphan engine-before.dll
+        r = new Rig(ctx);
+        r.fs.put("engine.dll", dllOk);
+        Packs.load(ctx);
+        yes(Packs.pack != null && Packs.before().isEmpty(), "setup: engine.dll in use with no before");
+        r.fs.put("engine-before.dll", dllOk2);
+        Packs.drop(ctx, "");
+        yes(Packs.pack == null, "drop with no before goes to the built-in engine");
+        no(r.fs.exists("engine.dll"), "engine.dll is deleted by drop");
+        no(r.fs.exists("engine-before.dll"), "the orphan engine-before.dll is deleted by drop");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "state OK after dropping to the built-in engine");
+        is(Packs.problem, "", "no problem after a clean drop to the built-in engine");
+
+        // 22) dropFailed: a late report for another engine does nothing; a matching id drops that engine
+        r = new Rig(ctx);
+        r.fs.put("engine.dll", dllOk);
+        Packs.load(ctx);
+        final String usedId = Packs.pack.id;
+        Packs.dropFailed(ctx, "another-engine-id", "late");
+        yes(Packs.pack != null && r.fs.exists("engine.dll"), "dropFailed ignores a report for another engine");
+        is(Link.engineCalls, 0, "no broker resync for an ignored late report");
+        Packs.dropFailed(ctx, usedId, "kept stopping");
+        yes(Packs.pack == null && !r.fs.exists("engine.dll"), "dropFailed drops the engine whose id matches");
+        is(r.prefs.getInt("engineFailed", 0), num, "dropFailed records the failed engine number");
+        is(Link.engineCalls, 1, "broker resynced after dropFailed dropped the engine");
+
+        // 23) busy: take and drop do nothing while another engine change is in progress
+        r = new Rig(ctx);
+        r.fs.put("engine.dll", dllOk);
+        Packs.load(ctx);
+        Packs.busy = true;
+        Packs.take(ctx, 0, () -> dllOk2);
+        Packs.drop(ctx, "");
+        yes(Packs.pack != null && Packs.pack.number == num && r.fs.exists("engine.dll"), "take and drop are ignored while busy");
+        is(Link.engineCalls, 0, "no broker call while busy");
+        Packs.busy = false;
+
+        // 24) load: keeps engine-new.dll of an in-flight take while busy, removes it when idle (v0.3.7 audit)
+        r = new Rig(ctx);
+        r.fs.put("engine-new.dll", new byte[]{4, 5, 6});
+        Packs.busy = true;
+        Packs.load(ctx);
+        yes(r.fs.exists("engine-new.dll"), "load keeps engine-new.dll while a take is in flight");
+        Packs.busy = false;
+        Packs.load(ctx);
+        no(r.fs.exists("engine-new.dll"), "load removes a leftover engine-new.dll when idle");
 
         if (failed > 0) throw new AssertionError(failed + " of " + checks + " checks failed");
         System.out.println("PacksFsTest ok (" + checks + " checks on the real Packs code over FakeFs)");

@@ -187,7 +187,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 36;
+    static final int VERSION_CODE = 37;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2553,6 +2553,37 @@ final class Vrr {
         if (s == null || s.isEmpty()) return;
         if (b.length() > 0) b.append(" · ");
         b.append(s);
+    }
+
+    /**
+     * v0.3.7: the stable base of an accordion key — an explicit lower-case key when the caller gives one, otherwise a
+     * hash of the title (FNV-1a, 8 hex digits). The title itself is not stored so the key stays short and safe in
+     * saved instance state; an item added or hidden elsewhere on the page never shifts this base.
+     */
+    static String foldBase(String explicitKey, String title) {
+        if (explicitKey != null && explicitKey.matches("[a-z0-9_]{1,32}")) return explicitKey;
+        final String t = title == null ? "" : title;
+        int h = 0x811c9dc5;
+        for (int i = 0; i < t.length(); ++i) {
+            h ^= t.charAt(i);
+            h *= 0x01000193;
+        }
+        return String.format(java.util.Locale.ROOT, "t%08x", h);
+    }
+
+    /**
+     * v0.3.7: a stable accordion key: screen + base + occurrence ordinal (0 for the first accordion with that base).
+     * v0.3.6 used the build order alone (MainActivity:3), so adding or hiding one accordion opened the wrong one.
+     */
+    static String foldKey(String screen, String base, int ordinal) {
+        final String cls = screen != null && screen.matches("[A-Za-z]{1,40}") ? screen : "Screen";
+        final String b = base != null && base.matches("[a-z0-9_]{1,32}|t[0-9a-f]{8}") ? base : "t00000000";
+        return cls + ":" + b + ":" + Math.max(0, Math.min(999, ordinal));
+    }
+
+    /** v0.3.7: accepts the stable key form, and the old build-order form of v0.3.6 (harmless, just never matches now). */
+    static boolean validFoldKey(String k) {
+        return k != null && k.matches("[A-Za-z]{1,40}:(?:[a-z0-9_]{1,32}:|t[0-9a-f]{8}:)?[0-9]{1,3}");
     }
 
     static boolean thermalPaused(boolean enabled, boolean wasPaused, float tempC) {

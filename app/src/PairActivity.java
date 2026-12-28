@@ -92,7 +92,7 @@ public class PairActivity extends Activity {
         open = Ui.button(this, before, t("설정 열고 코드 넣기", "Open settings and enter the code"), true);
         open.setOnClickListener(v -> begin());
 
-        final LinearLayout by = Ui.fold(this, before, t("알림으로 안 될 때", "If the notification does not work"));
+        final LinearLayout by = Ui.fold(this, before, "notify", t("알림으로 안 될 때", "If the notification does not work"));
         found = Ui.note(this, by, "", 10);
         code = field(by, t("6자리 코드", "6-digit code"), 6);
         port = field(by, t("포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", "Port (the number after : in 'IP address & Port' in the code window)"), 5);

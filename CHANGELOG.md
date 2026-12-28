@@ -1,5 +1,58 @@
 # 변경 내역
 
+## 0.3.7 (2026-12-29)
+
+`v0.3.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 37). 히어로의 **'재부팅 후 재적용 필요 N개' 배지 원탭 → 프리셋 다시 적용**, **아코디언 안정 키(화면+제목 해시+순번)와 페이지별 전체 펼치기/접기**, **`Packs.take`/`drop`까지 `FakeFs` JVM 회귀 테스트 확장(145검사)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0%)와 기존 기능은 그대로이며, **권한 9개 유지**·기존 서명키 v3-only·`.github/workflows` 추가 없음.
+
+### ① '재부팅 후 재적용 필요 N개' 배지 원탭 → 프리셋 다시 적용 (`Ui.statusBadgeAction`, `MainActivity.reapplyFromBadge`)
+
+- **48dp 터치 영역:** 재적용이 실제로 필요할 때(`ColorOs.presetsNeedReapply > 0`)만 상태 배지를 `clickable`·`focusable`로 바꾸고 최소 높이 48dp·리플·포커스 링을 입힙니다(`Ui.statusBadgeAction`, 태그로 마지막 상태를 기억해 1초 새로고침마다 리플을 다시 만들지 않음). 필요 없을 때는 다시 평범한 비클릭 필로 돌아갑니다.
+- **정직한 확인·결과:** 전역 120Hz 투표가 켜져 있으면 먼저 확인 창(`s_preset_vote_q`·`s_app_vote_blocks`)을 띄우고, 시작 시트에 실제 대상 개수를 보여 주는 토스트(`s_badge_reapply_start`, 6개 언어), 끝나면 기존 결과 토스트(`s_preset_reapplied`: 성공·거부·확인 불가·실패)를 그대로 보여 줍니다. 저장 프리셋이 없거나 작업 중이면 각각 `s_preset_none`·`s_working`을 안내합니다.
+- **접근성:** 재적용 가능할 때 `contentDescription`에 배지 문구와 동작 설명(`s_badge_reapply_action`: 두 번 탭하여 저장한 앱 프리셋을 다시 적용)을 함께 넣습니다. 다시 적용이 끝나 필요 개수가 0이 되면 배지가 사라집니다.
+
+### ② 아코디언 안정 키 + 전체 펼치기/접기 (`Vrr.foldBase`/`foldKey`/`validFoldKey`, `Ui.fold`/`foldsBar`/`foldsAll`, `MainActivity`, `PairActivity`)
+
+- **안정 키:** v0.3.6의 빌드 순번 키(`MainActivity:3`)를 **화면 + 안정 키 + 순번**으로 바꿨습니다. 26개 아코디언 모두 언어와 무관한 명시 키(`doc`·`details`·`backup`·`picture`·`trials`·`dll`·`checks`·`credits` 등)를 쓰고, 명시 키가 없으면 제목 FNV-1a 해시(`t` + 8 hex)를 씁니다. 같은 키가 두 번 나오면 순번(0, 1, …)으로 구분합니다. 항목을 추가하거나 숨겨도 다른 아코디언이 잘못 열리지 않습니다.
+- **저장 형식:** `Ui.foldsRestore`는 새 형식(`Screen:base:0`, `Screen:t1a2b3c4d:12`)과 v0.3.6의 옛 형식(`Screen:3`)을 함께 검증합니다(옛 키는 일치하는 항목이 없어 안전하게 무시). 회전·다크모드/언어 전환·`onConfigurationChanged` 재구성·프로세스 재시작에서 펼침 상태가 유지됩니다.
+- **전체 펼치기/전체 접기:** 각 페이지(홈·120Hz·화질·실험실·연결·앱 정보) 첫 아코디언 위에 48dp 높이의 '전체 펼치기'·'전체 접기' 반반 행(`Ui.foldsBar`)을 두었습니다. 누르면 그 페이지의 아코디언만 전부 열거나 닫습니다(`Ui.foldsAll` — 본문의 부모 체인으로 페이지를 판별). 새 문자열 `s_fold_all_open`·`s_fold_all_close` 6개 언어.
+
+### ③ `Packs.take`/`drop`까지 `FakeFs` 회귀 테스트 확장 + 동시성 감사 (`Packs.java`, `PacksFsTest.java`)
+
+- **실제 코드 경로 145검사:** 메모리 `FakeFs`에 특정 이동만 실패시키는 `failMoves`("from>to")를 추가하고, `Packs.take`·`drop`·`dropFailed`를 JVM에서 그대로 실행합니다.
+  - `take`: 내장 엔진에서 공식 엔진 설치 → 더 새 엔진 설치 시 이전 엔진이 `engine-before.dll`로 이동, 고아 `engine-before.dll` 정리, 실패한 이동 뒤 되돌리기 복원 성공(이전 `engine.dll` 바이트 그대로), 이동·복원 모두 실패 시 `ENGINE_ROLLBACK_FAILED`·백업 보존·`engine-new.dll` 정리·브로커 재동기화, 번호 불일치·제공자 오류 시 `engine-new.dll` 잔존 정리, 새 서명의 직접 만든 엔진은 `Packs.asking`으로 먼저 묻고 `trust()`로 설치.
+  - `drop`/`dropFailed`: 직전 엔진으로 복귀(남긴 엔진은 `engineLeft`, 멈춘 엔진은 `engineFailed`), 실패 사유 문구, 복원 실패 시 `ENGINE_ROLLBACK_FAILED`·`engine-before.dll` 보존 → 다음 `load`가 복구, 이전 엔진이 없을 때 고아 `engine-before.dll` 삭제, 다른 id의 늦은 보고 무시·일치하는 id만 제거, `busy` 중 `take`/`drop` 무시.
+  - 테스트 전용 RSA 키·자체 서명 인증서만 사용(앱 서명 키와 무관).
+- **심층 감사 수정(동시성):**
+  - `Packs.load`가 `busy` 중에는 `engine-new.dll`을 지우지 않습니다. v0.3.6까지는 `Link.send()` 스레드의 `load()`가 진행 중인 `take()`의 임시 파일을 삭제해 이어지는 이동이 실패할 수 있었습니다.
+  - `take`는 다운로드 중 직접 만든 엔진 허용이 꺼지면 설치 직전에 다시 확인하고(`custom()`), 남아 있던 외부 백업·사용 중인 외부 엔진을 `customOff` 규칙대로 정리합니다(`finally`에서 `busy=false` 뒤 확인).
+
+### ④ 해외 ColorOS 17 동향 · `reference-skills/README.md` 5종 심층 감사
+
+- **해외 동향(원리·관찰만 참고, 코드 미복사):**
+  - [xizt159/LTPO-X-COS](https://github.com/xizt159/LTPO-X-COS)(ColorOS 16/17, OnePlus 15 검증): v1.0.5(2026-12-23) 이후 2026-12-28 커밋 #42·#43까지 "surface rate cap"·"unlock watchdog/boost" 수정. 설정의 '지원 앱'에서 앱별 적응형 상한(시스템/60/90/120/144/165Hz)·배터리 절약 시 60Hz 상한·기본 최대 60~165(지원 시 185)Hz를 다룹니다. 명시한 앱·표면 주사율은 기본 최대를 넘을 수 있고 **열·생체·시스템 안전 제한은 그대로**라는 설명이 우리의 `PRIORITY_MEMC`(70) 투표 < 고온(80)·AOD(121) 안내와 같은 원리입니다.
+  - [salokrwhite/ColorX-120fps-165Hz](https://github.com/salokrwhite/ColorX-120fps-165Hz)(OnePlus 15 LSPosed, 2026-12-24): `OplusRefreshRatePolicyImpl#forceMaxRefreshRateSettings`·`adjustRefreshForDefaultMax`·`SettingsObserver#onRefreshRateSettingChange`·`OplusRefreshRateConfigs#getDefaultRateId`를 훅해 165Hz 선택을 전역에 적용합니다. ColorOS 17이 화이트리스트 밖 앱의 165Hz를 120Hz로 되돌리는 정책을 후킹으로 우회한다는 점이 [dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)의 `service call oplusscreenmode 4 i32 1 i32 7` 투표(우선순위 70, 고온 80·AOD 121 보존, 런타임 전용·재부팅 초기화, 배터리 5~10% 추가, 터치 후 약 2.5초에 60Hz로 내려감)와 같은 그림을 보여 줍니다.
+  - [Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock) 세부(2026-12-24): OTI가 두 전략으로 동작한다는 설명 — **SW는 렌더 주사율만 낮추고(패널은 120Hz 유지), HW는 패널 모드를 60Hz로 바꿉니다.** 부팅 때 `touch_idle`·`touch_frame_change`를 둘 다 끄고(`post-fs-data` bind-mount), 떨어지기 전에 투표해도 이미 60Hz로 내려간 뒤에는 투표로 되돌릴 수 없다고 기록합니다. SmoothOS가 `touch_idle`·`hw_enable`·`sw_enable`·`touch_frame_change` 네 키를 모두 끄는 이유를 뒷받침합니다.
+  - OShin v17.1.3955(2026-12-27 갱신): ColorOS 17 적응·OriginOS 7 트랙 추가. 시스템 프레임워크의 '최고 주사율 잠금 해제·고정'과 '오디오 재생 시 강제 하향 해제'를 제공합니다(v0.2.9에서 기록한 동영상 30/60Hz 잠금·고온 제한 안내와 같은 계열).
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation): v0.3.6 이후 새 커밋·릴리스·댓글 없음(최신 커밋 `2eb63c9` 2026-12-27, 엔진 3 `engine-3`·`engine-ayn-5` 2026-12-28 07:21 UTC 유지, PR #68·#66 댓글 0개).
+- **참고 스킬 5종 심층 감사(변경·저장소 전체):** ① `ponytail` — 아코디언 키 계산을 `Vrr.foldBase`/`foldKey` 순수 함수 한 곳에 두고 Ui 26개 호출처가 공유, `Packs.load`의 busy 가드·`take` 재확인은 공유 경로에서 한 번만 수정, 각 분기마다 JVM 단언 추가. ② `security-audit-skill` — `Packs` 엔진 파일 라이프사이클(진행 중 take의 임시 파일·롤백・복구·`custom(false)` 경합)과 아코디언 저장 키 검증(문자·길이·형식 allowlist) 점검, 새 권한·전송 0. ③ `impeccable` — 전체 펼치기/접기 행은 상자 없이 48dp 평면 버튼 두 개, 상태 배지도 단색 반전 필 유지(그라데이션 0%, 중첩 박스 0). ④ `taste-skill` — 바꿀 수 있는 상태(재적용 필요)를 첫 화면에서 바로 누르게 하고, 버튼이 바꾸는 값(개수)을 토스트에 붙여 표시. ⑤ `ECC` — plan → test → implement → verify: `VrrTest v037`·`PacksFsTest` 회귀 고정 후 릴리스.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 37`, `Update.VERSION = "0.3.7"`, `AndroidManifest.xml` versionCode 37 / versionName 0.3.7, `tools/test.sh` 기대값 37.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **18,519검사**(v0.3.6 18,393 → `v037()` 126검사 추가), `PacksFsTest` **145검사**(62 → 145), `api_check` minSdk 31 초과 0개, 6개 언어 검사 OK.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.7 블록, 6개 언어 새 소식·출처 텍스트 갱신. 용량 표기는 `KB`/`MB`/`GB`만. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only, `.github/workflows` 추가 없음.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 배지 원탭 재적용(48dp 터치·확인 창·시작/결과 토스트), 아코디언 안정 키와 페이지별 전체 펼치기/접기, `Packs.take`/`drop` FakeFs 확장·동시성 수정은 `VrrTest v037`·`PacksFsTest` JVM 검사·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다. v0.3.6의 옛 순번 키로 저장된 펼침 상태는 새 키와 일치하지 않아 업데이트 후 한 번은 닫힌 상태로 시작합니다.
+- 참고 스킬 5종은 외부 저장소 설치 없이 `reference-skills/README.md` 원칙만 적용했습니다.
+
+### 다음 버전(v0.3.8) 개선 후보
+
+1. **실기기 피드백 후속:** OPD2515에서 배지 원탭 재적용·전체 펼치기/접기·아코디언 키 유지와 360dp/태블릿·큰 글꼴·TalkBack 배치를 직접 확인하고, 재적용 필요 개수 계산이 1초마다 `appRates` 맵을 새로 만들지 않도록 프리퍼런스 1회 순회·부팅 ID 캐시로 다듬기.
+2. **배터리·절전 상한과 LTPO-X-COS식 앱별 정책 참고:** 절전 중 자동 재투표를 멈추는 현재 동작에 더해, 절전 중 최고 주사율 상한을 안내할지 검토하고 `custom(false)` mid-take 경합의 남은 대기 경로(`customOff`가 busy일 때 재시도)를 정리.
+3. **`Packs` 상태·업로드 마감:** `drop` 중 `engine.dll` 삭제 결과를 `Fs.delete`가 돌려주도록 해 실패를 정직하게 보고하고, `Link.engine()` 업로드 실패 시 다음 연결에서 자동 재시도 상태를 진단에 표시.
+
 ## 0.3.6 (2026-12-28)
 
 `v0.3.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 36). 42sp 히어로 아래 **실제 상태만** 보여 주는 상태 배지(재부팅 후 재적용 필요 N개 · 발열 일시 중단 · 절전 중 · 배터리 15% 미만), **아코디언 펼침 상태 유지**(`Ui.foldsSave`/`foldsRestore`, `onSaveInstanceState`), **TalkBack·게임패드** 탭 선택 알림과 페이지 창 제목, **`Packs.Fs` 최소 파일 연산 인터페이스 + `FakeFs` JVM 승격 회귀 테스트(`PacksFsTest`)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0% · 1.5/1.25dp 스펙큘러 림 · 상단 렌즈 · 1.07× 확대 · 스프링 스냅 · 햅틱)와 기능 100% 보존, 권한 9개 그대로, `.github/workflows` 추가 없음.

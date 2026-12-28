@@ -185,6 +185,31 @@ final class Ui {
         return t;
     }
 
+    /**
+     * v0.3.7: turns the hero status pill into a one-tap action while something can be done (the re-apply badge), with
+     * a 48 dp touch height, ripple and focus ring; back to a plain non-clickable pill when nothing is to be done. The
+     * tag remembers the last state so the one-second refresh does not rebuild the ripple every time.
+     */
+    static void statusBadgeAction(TextView t, boolean on) {
+        final Boolean was = (Boolean) t.getTag();
+        if (was != null && was == on) return;
+        t.setTag(on);
+        t.setClickable(on);
+        t.setFocusable(on);
+        final Context a = t.getContext();
+        if (on) {
+            t.setMinHeight(dp(a, 48));
+            t.setMinimumHeight(dp(a, 48));
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setBackground(press(a, TEXT, TEXT, Glass.PILL_RADIUS));
+        } else {
+            t.setMinHeight(0);
+            t.setMinimumHeight(0);
+            t.setGravity(Gravity.TOP | Gravity.START);
+            t.setBackground(shape(a, TEXT, Glass.PILL_RADIUS, 0));
+        }
+    }
+
     /** A 1 dp hairline that sets a flat section or row off from the one before it. */
     static View divider(Context a, LinearLayout into, float aboveDp) {
         final View line = new View(a);
@@ -477,16 +502,33 @@ final class Ui {
     }
 
     /**
-     * v0.3.6: which accordions are open. Each fold gets its key in build order (`foldSeq`, reset by foldsReset() at the
-     * start of MainActivity.build()), and the open ones are kept here across rotation, theme/language rebuilds and
-     * saved with the activity's instance state (foldsSave/foldsRestore), so an open section never closes by itself.
+     * v0.3.6: which accordions are open. v0.3.7: each fold's key is its screen + stable base (explicit key, or a hash
+     * of the title) + occurrence ordinal (Vrr.foldKey), so adding or hiding an accordion never shifts another one's
+     * key. The open ones are kept here across rotation, theme/language rebuilds and saved with the activity's instance
+     * state (foldsSave/foldsRestore), so an open section never closes by itself.
      */
     private static final java.util.Set<String> foldsOpen = new java.util.HashSet<>();
-    private static int foldSeq;
+    private static final java.util.Map<String, Integer> foldCounts = new java.util.HashMap<>();
+    private static final java.util.List<Fold> folds = new java.util.ArrayList<>();
     private static String foldClass;
 
+    /** One accordion of the current build: its stable key and the views the all-open / all-closed control acts on. */
+    private static final class Fold {
+        final String key, title;
+        final Button head;
+        final LinearLayout body;
+
+        Fold(String key, String title, Button head, LinearLayout body) {
+            this.key = key;
+            this.title = title;
+            this.head = head;
+            this.body = body;
+        }
+    }
+
     static void foldsReset() {
-        foldSeq = 0;
+        foldCounts.clear();
+        folds.clear();
         foldClass = null;
     }
 
@@ -497,7 +539,66 @@ final class Ui {
     static void foldsRestore(java.util.ArrayList<String> saved) {
         foldsOpen.clear();
         if (saved == null) return;
-        for (String k : saved) if (k != null && k.matches("[A-Za-z]{1,40}:[0-9]{1,3}")) foldsOpen.add(k);
+        for (String k : saved) if (Vrr.validFoldKey(k)) foldsOpen.add(k);
+    }
+
+    /** Opens or closes one accordion and keeps its key in the remembered open set. */
+    private static void foldSet(Fold f, boolean open) {
+        if (open) foldsOpen.add(f.key); else foldsOpen.remove(f.key);
+        foldShow(f.head, f.body, f.title, open);
+    }
+
+    /** Whether `v` sits inside `root` (an accordion body under the page that asked for the control). */
+    private static boolean inside(View v, View root) {
+        if (root == null) return true;
+        for (android.view.ViewParent p = v.getParent(); p != null; p = p.getParent()) if (p == root) return true;
+        return false;
+    }
+
+    /** v0.3.7: opens or closes every accordion on one page (the page passed to foldsBar). */
+    static void foldsAll(View pageRoot, boolean open) {
+        for (Fold f : folds) if (inside(f.body, pageRoot)) foldSet(f, open);
+    }
+
+    /**
+     * v0.3.7: a compact row at the top of a page's accordions — "Expand all" and "Collapse all", each half the
+     * width, 48 dp high, flat with the usual ripple and focus ring. QA and long pages can open or fold everything on
+     * that page (and only that page) at once.
+     */
+    static void foldsBar(Activity a, LinearLayout page) {
+        final LinearLayout row = line(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final Button open = foldAction(a, Lang.s("s_fold_all_open"));
+        final Button close = foldAction(a, Lang.s("s_fold_all_close"));
+        open.setOnClickListener(v -> foldsAll(page, true));
+        close.setOnClickListener(v -> foldsAll(page, false));
+        final LinearLayout.LayoutParams o = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        final LinearLayout.LayoutParams c = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        c.leftMargin = dp(a, Glass.GAP_IN);
+        row.addView(open, o);
+        row.addView(close, c);
+        final LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rl.topMargin = dp(a, Glass.GAP_IN);
+        page.addView(row, rl);
+    }
+
+    private static Button foldAction(Context a, String s) {
+        final Button b = new Button(a);
+        b.setText(s);
+        b.setAllCaps(false);
+        size(b, 14, 1.2f);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(a, 8), dp(a, 8), dp(a, 8), dp(a, 8));
+        b.setMinHeight(dp(a, 48));
+        b.setMinimumHeight(dp(a, 48));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setSingleLine(false);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setTextColor(DIM);
+        b.setBackground(press(a, 0, 0, Glass.PILL_RADIUS));
+        return b;
     }
 
     /** Opens or closes an accordion row and keeps its title/state description (TalkBack) in step. */
@@ -513,6 +614,14 @@ final class Ui {
      * body; add its views there.
      */
     static LinearLayout fold(Context a, LinearLayout into, String title) {
+        return fold(a, into, null, title);
+    }
+
+    /**
+     * v0.3.7: the same accordion with an explicit stable key (language-independent; e.g. "details", "backup"). The
+     * key survives rebuilds, reordering and newly added accordions; without one the title hash is the base.
+     */
+    static LinearLayout fold(Context a, LinearLayout into, String key, String title) {
         divider(a, into, Glass.GAP_OUT);
         final Button head = new Button(a);
         head.setAllCaps(false);
@@ -538,16 +647,17 @@ final class Ui {
         final String cls = a.getClass().getSimpleName();  // one counter per screen (MainActivity / PairActivity)
         if (!cls.equals(foldClass)) {
             foldClass = cls;
-            foldSeq = 0;
+            foldCounts.clear();
         }
-        final String key = cls + ":" + (foldSeq++);
-        final boolean startOpen = foldsOpen.contains(key);
+        final String base = Vrr.foldBase(key, title);
+        final int ordinal = foldCounts.containsKey(base) ? foldCounts.get(base) : 0;
+        foldCounts.put(base, ordinal + 1);
+        final String foldKey = Vrr.foldKey(cls, base, ordinal);
+        final Fold f = new Fold(foldKey, title, head, body);
+        folds.add(f);
+        final boolean startOpen = foldsOpen.contains(foldKey);
         foldShow(head, body, title, startOpen);
-        head.setOnClickListener(v -> {
-            final boolean open = body.getVisibility() != View.VISIBLE;
-            if (open) foldsOpen.add(key); else foldsOpen.remove(key);
-            foldShow(head, body, title, open);
-        });
+        head.setOnClickListener(v -> foldSet(f, body.getVisibility() != View.VISIBLE));
         final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bl.topMargin = dp(a, Glass.GAP_IN);
         into.addView(body, bl);

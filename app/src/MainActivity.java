@@ -260,6 +260,7 @@ public class MainActivity extends Activity {
         // auto-pause, Android power saving, battery under the 15 % re-vote floor). No placeholder green light.
         heroBadges = Ui.statusBadge(this, "");
         heroBadges.setVisibility(View.GONE);
+        heroBadges.setOnClickListener(v -> reapplyFromBadge());  // v0.3.7: one-tap re-apply while clickable (statusBadgeAction)
         now.addView(heroBadges);
         Ui.gap(heroBadges, Glass.GAP_IN);
         now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, wide ? 18 : 14)));
@@ -444,7 +445,8 @@ public class MainActivity extends Activity {
         });
 
         // SmoothOS: every long group is folded so the page does not grow tall.
-        final LinearLayout foldWhen = Ui.fold(this, in, t("언제 켤까요", "When to turn on"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout foldWhen = Ui.fold(this, in, "when", t("언제 켤까요", "When to turn on"));
         Ui.gap(foldWhen, 10);
         mode = Ui.choice(this, foldWhen, MODE, t("끄기", "Off"), t("고른 게임만", "Chosen games"), t("항상 켜기", "Always on"));
         modeAbout = Ui.note(this, foldWhen, "", 8);
@@ -463,7 +465,7 @@ public class MainActivity extends Activity {
         l.leftMargin = Ui.dp(this, 16);
         line.addView(icons, l);
 
-        final LinearLayout foldPlay = Ui.fold(this, in, t("게임하는 동안", "While you play"));
+        final LinearLayout foldPlay = Ui.fold(this, in, "play", t("게임하는 동안", "While you play"));
         Ui.gap(foldPlay, 10);
         final TextView what = Ui.bold(this, t("프레임 표시창", "Frame rate window"), 16, Ui.TEXT);
         foldPlay.addView(what);
@@ -530,7 +532,8 @@ public class MainActivity extends Activity {
         smoothHistBadge.addView(smoothHistBadgeText);
         smoothHistBadge.setVisibility(View.GONE);
         // v0.0.6: 120Hz Doctor - honest traffic-light checklist in a flat 1 dp divider accordion.
-        final LinearLayout doc = Ui.fold(this, in, Lang.s("s_doc_title"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout doc = Ui.fold(this, in, "doc", Lang.s("s_doc_title"));
         // v0.1.2: compact monochrome summary badges at the top of the card (확인됨 / 주의 / 미확인 counts). Tapping
         // 주의 selects [조치 필요], tapping 확인됨 or 미확인 returns to [전체], so the badges and the filter agree.
         final LinearLayout badges = new LinearLayout(this);
@@ -603,14 +606,14 @@ public class MainActivity extends Activity {
         smoothDocEmpty.setVisibility(View.GONE);
         smoothDocFilter.check(DOC_FILTER + docFilterSel);  // v0.1.2: after the rows exist (see above)
         // v0.0.9: no-root (stock) practical checklist — the three places no-root users most often get stuck.
-        final LinearLayout nrFold = Ui.fold(this, in, Lang.s("s_noroot_fold"));
+        final LinearLayout nrFold = Ui.fold(this, in, "noroot", Lang.s("s_noroot_fold"));
         Ui.gap(nrFold, 10);
         Ui.note(this, nrFold, Lang.s("s_noroot_intro"), 4);
         Ui.note(this, nrFold, Lang.s("s_noroot_check_1"), 8);
         Ui.note(this, nrFold, Lang.s("s_noroot_check_2"), 8);
         Ui.note(this, nrFold, Lang.s("s_noroot_check_3"), 8);
         // v0.0.9: recent check history (max 16 snapshots, local only) with a count-checked clear button.
-        final LinearLayout histFold = Ui.fold(this, in, Lang.s("s_hist_fold"));
+        final LinearLayout histFold = Ui.fold(this, in, "hist", Lang.s("s_hist_fold"));
         Ui.gap(histFold, 10);
         Ui.note(this, histFold, Lang.s("s_hist_about"), 4);
         smoothHistList = Ui.text(this, "", 13, Ui.TEXT);
@@ -620,7 +623,7 @@ public class MainActivity extends Activity {
         smoothHistClear = Ui.button(this, histFold, Lang.f("s_hist_clear", 0), false);
         smoothHistClear.setOnClickListener(v -> confirmClearHistory());
         // v0.0.7: collapsible plain-language glossary card (one-line core + one-line caveat, 6 languages).
-        final LinearLayout gloss = Ui.fold(this, in, Lang.s("s_glossary_fold"));
+        final LinearLayout gloss = Ui.fold(this, in, "glossary", Lang.s("s_glossary_fold"));
         Ui.gap(gloss, 10);
         for (String id : Glossary.IDS) addTerm(gloss, id);
         // v0.0.4: one-tap re-apply of the saved per-app refresh-rate presets (ColorOS clears them on reboot).
@@ -650,7 +653,7 @@ public class MainActivity extends Activity {
         });
         smoothRebootBanner.setVisibility(View.GONE);
         // v0.3.5: detail status lines are kept in one accordion, each under a 1 dp hairline row.
-        final LinearLayout st = Ui.fold(this, in, Lang.s("s_details_fold"));
+        final LinearLayout st = Ui.fold(this, in, "details", Lang.s("s_details_fold"));
         smoothBadge = Ui.bold(this, "", 16, Ui.TEXT);
         smoothBadge.setAccessibilityHeading(true);
         st.addView(smoothBadge);
@@ -683,7 +686,7 @@ public class MainActivity extends Activity {
         smoothReread.setOnClickListener(v -> reread());
 
         // 1) TouchIdle unlock (temporary root)
-        final LinearLayout f1 = Ui.fold(this, in, Lang.s("s_touch_fold"));
+        final LinearLayout f1 = Ui.fold(this, in, "touch", Lang.s("s_touch_fold"));
         Ui.gap(f1, 10);
         Ui.note(this, f1, Lang.s("s_touch_how"), 4);
         addTerm(f1, "soft_reboot");
@@ -701,7 +704,7 @@ public class MainActivity extends Activity {
         smoothReboot.setOnClickListener(v -> confirm(Lang.s("s_reboot_q"), Lang.s("s_reboot_msg"), () -> act(() -> ColorOs.softReboot())));
 
         // 2) Refresh-rate defence (no root too)
-        final LinearLayout f2 = Ui.fold(this, in, Lang.s("s_defence_fold"));
+        final LinearLayout f2 = Ui.fold(this, in, "defence", Lang.s("s_defence_fold"));
         Ui.gap(f2, 10);
         Ui.note(this, f2, Lang.s("s_defence_how"), 4);
         final LinearLayout f2line = Ui.actions(this, f2);
@@ -819,7 +822,7 @@ public class MainActivity extends Activity {
         });
 
         // 2b) Per-app refresh rate (ColorOS 17 oplusscreenmode transaction 12, no root)
-        final LinearLayout f2b = Ui.fold(this, in, Lang.s("s_app_fold"));
+        final LinearLayout f2b = Ui.fold(this, in, "app", Lang.s("s_app_fold"));
         Ui.gap(f2b, 10);
         Ui.note(this, f2b, Lang.s("s_app_how"), 4);
         addTerm(f2b, "oplusscreenmode");
@@ -929,7 +932,7 @@ public class MainActivity extends Activity {
 
         // 2c) Real displayed FPS measurement (v0.0.5): timestats on -> read & clear -> off, compared with the vote
         //     and cmd display get-active-mode so "vote sent" / "mode active" / "fps really shown" sit side by side.
-        final LinearLayout f2c = Ui.fold(this, in, Lang.s("s_fps_fold"));
+        final LinearLayout f2c = Ui.fold(this, in, "fps", Lang.s("s_fps_fold"));
         Ui.gap(f2c, 10);
         Ui.note(this, f2c, Lang.s("s_fps_about"), 4);
         addTerm(f2c, "timestats");
@@ -954,14 +957,14 @@ public class MainActivity extends Activity {
         smoothFpsResult = Ui.note(this, f2c, "", 8);
 
         // 3) Game Assistant whitelist guide
-        final LinearLayout f3 = Ui.fold(this, in, Lang.s("s_game_fold"));
+        final LinearLayout f3 = Ui.fold(this, in, "game", Lang.s("s_game_fold"));
         Ui.gap(f3, 10);
         Ui.note(this, f3, Lang.s("s_game_how"), 4);
         smoothGameOpen = Ui.button(this, f3, Lang.s("s_game_open"), false);
         smoothGameOpen.setOnClickListener(v -> openGameAssistant());
 
         // 4) Diagnostics
-        final LinearLayout f4 = Ui.fold(this, in, Lang.s("s_diag_fold"));
+        final LinearLayout f4 = Ui.fold(this, in, "diag", Lang.s("s_diag_fold"));
         Ui.gap(f4, 10);
         Ui.note(this, f4, Lang.s("s_diag_about"), 4);
         smoothDiagCopy = Ui.button(this, f4, Lang.s("s_diag_copy"), true);
@@ -989,7 +992,7 @@ public class MainActivity extends Activity {
         smoothDiagEventsClear.setOnClickListener(v -> confirmClearEvents());
 
         // 5) Commands: Windows CMD (findstr, quote-safe) / PowerShell / Shell
-        final LinearLayout f5 = Ui.fold(this, in, Lang.s("s_cmd_fold"));
+        final LinearLayout f5 = Ui.fold(this, in, "cmd", Lang.s("s_cmd_fold"));
         Ui.gap(f5, 10);
         Ui.note(this, f5, Lang.s("s_cmd_about"), 4);
         // v0.1.7 self discovery (dsk66625 README): with several devices on one PC, adb needs -s <serial>.
@@ -1066,7 +1069,7 @@ public class MainActivity extends Activity {
         Ui.note(this, f5, Lang.s("s_cmd_safe_about"), 4);
 
         // 6) Settings backup / restore JSON
-        final LinearLayout f6 = Ui.fold(this, in, Lang.s("s_backup_fold"));
+        final LinearLayout f6 = Ui.fold(this, in, "backup", Lang.s("s_backup_fold"));
         Ui.gap(f6, 10);
         Ui.note(this, f6, Lang.s("s_backup_about"), 4);
         final LinearLayout f6line = Ui.actions(this, f6);
@@ -1078,7 +1081,7 @@ public class MainActivity extends Activity {
         smoothBackupPaste.setOnClickListener(v -> pasteBackup());
 
         // 7) Theme / language / update popup
-        final LinearLayout f7 = Ui.fold(this, in, Lang.s("s_look_fold"));
+        final LinearLayout f7 = Ui.fold(this, in, "look", Lang.s("s_look_fold"));
         Ui.gap(f7, 10);
         final TextView themeLabel = Ui.bold(this, Lang.s("s_theme"), 14, Ui.TEXT);
         f7.addView(themeLabel); Ui.gap(themeLabel, 8);
@@ -1121,7 +1124,7 @@ public class MainActivity extends Activity {
         smoothUpd = Ui.note(this, f7, "", 6);
 
         // 8) Credits and license
-        final LinearLayout f8 = Ui.fold(this, in, Lang.s("s_credit_fold"));
+        final LinearLayout f8 = Ui.fold(this, in, "credit_list", Lang.s("s_credit_fold"));
         Ui.gap(f8, 10);
         final ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.smoothos_icon);
@@ -1666,6 +1669,30 @@ public class MainActivity extends Activity {
         else go.run();
     }
 
+    /**
+     * v0.3.7: one-tap action of the "재부팅 후 재적용 필요 N개" hero badge. Same rules as the page button (asks first
+     * when the global 120 Hz vote is on), with an honest start toast that says how many are being re-applied and the
+     * existing result toast with the real accepted / refused / unreadable / failed counts afterwards.
+     */
+    private void reapplyFromBadge() {
+        final int n = ColorOs.appRates(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_preset_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int need = ColorOs.presetsNeedReapply(this);
+        final Runnable go = () -> {
+            if (acting || ColorOs.busy) {
+                Toast.makeText(this, Lang.s("s_working"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(this, Lang.f("s_badge_reapply_start", need > 0 ? need : n), Toast.LENGTH_SHORT).show();
+            act(() -> ColorOs.reapplyPresets(getApplicationContext()));
+        };
+        if (ColorOs.voteOn(this)) confirm(Lang.s("s_preset_vote_q"), Lang.s("s_app_vote_blocks"), go);
+        else go.run();
+    }
+
     /** Runs a ColorOS action off the main thread and shows its result. */
     private void act(java.util.concurrent.Callable<ColorOs.Result> work) {
         if (acting || ColorOs.busy) {
@@ -2194,7 +2221,8 @@ public class MainActivity extends Activity {
         gpuLine.setBackground(Ui.press(this, 0, Ui.GLASS, Glass.PILL_RADIUS));
         gpuLine.setContentDescription(gpuDesc(gpuShown));
         gpuLine.setOnClickListener(v -> Ui.dialog(this, Glossary.name("smoothengine"), Glossary.body("smoothengine"), Lang.s("s_close"), null, null));
-        final LinearLayout fold = Ui.fold(this, in, t("화질과 지연 설정", "Picture and latency settings"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout fold = Ui.fold(this, in, "picture", t("화질과 지연 설정", "Picture and latency settings"));
         Ui.gap(fold, 10);
         list(0, fold);
         // v0.2.3 (self discovery, upstream 0.25 / Engine 2 note): capture-blocked windows (a browser's secret mode,
@@ -2332,7 +2360,8 @@ public class MainActivity extends Activity {
     private void lab(LinearLayout in) {
         Ui.heading(this, in, t("실험실", "Lab"));
         Ui.note(this, in, t("아직 시험하고 있는 기능입니다. 처음에는 모두 꺼져 있습니다. 게임에 따라 더 나빠질 수도 있으니, 이상하면 끄세요.", "Features still being tested. All are off at first. Some games may look worse with them, so turn them off if something looks wrong."), 4);
-        final LinearLayout foldLab = Ui.fold(this, in, t("실험 기능", "Lab features"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout foldLab = Ui.fold(this, in, "lab", t("실험 기능", "Lab features"));
         Ui.gap(foldLab, 10);
         list(1, foldLab);
         leave = Ui.button(this, foldLab, t("실험 기능 모두 끄기", "Turn all of these off"), false);
@@ -2341,10 +2370,10 @@ public class MainActivity extends Activity {
             refresh();
         });
 
-        final LinearLayout foldTrials = Ui.fold(this, in, t("시험 엔진", "Trial engines"));
+        final LinearLayout foldTrials = Ui.fold(this, in, "trials", t("시험 엔진", "Trial engines"));
         Ui.gap(foldTrials, 10);
         trials = toggle(foldTrials, t("시험 엔진도 받기", "Offer trial engines too"), t("모두에게 내기 전에 먼저 써 보는 엔진입니다. 켜 두면 ‘업데이트 확인’에서 함께 알려 줍니다. 이상하면 ‘앱 정보’에서 되돌릴 수 있습니다.", "Engines to try before everyone gets them. While this is on, ‘Check for updates’ offers them as well. If something is wrong, go back under ‘About’."), "trials", false);
-        final LinearLayout foldDll = Ui.fold(this, in, t("엔진 DLL", "Engine DLL"));
+        final LinearLayout foldDll = Ui.fold(this, in, "dll", t("엔진 DLL", "Engine DLL"));
         Ui.gap(foldDll, 10);
         custom = Ui.toggle(this, foldDll, t("직접 만든 엔진 허용", "Allow custom engines"), t("소스를 고쳐 직접 빌드한 엔진이나, 다른 사람이 만든 엔진을 DLL 파일로 넣을 수 있습니다. 만드는 방법은 GitHub의 docs/CUSTOM_ENGINE.md에 있습니다. 끄면 그 엔진을 빼고 믿기로 한 서명도 모두 잊습니다.", "Lets you put in an engine you built from the changed source, or one somebody else made, as a DLL. docs/CUSTOM_ENGINE.md on GitHub says how to make one. Turning this off takes it out and forgets every signature you trusted."), false);
         custom.setOnCheckedChangeListener((v, on) -> {
@@ -2444,7 +2473,8 @@ public class MainActivity extends Activity {
         reconnect = Ui.button(this, in, t("지금 연결", "Connect now"), true);
         reconnect.setOnClickListener(v -> recover());
         pcFallback = Ui.note(this, in, t("와이파이가 없으면 USB로 Windows PC에 연결하고 설치도구의 ‘지금 USB로 연결’을 누르세요.", "Without Wi-Fi, connect to a Windows PC over USB and press ‘Connect over USB now’ in the installer."), 6);
-        final LinearLayout foldNeed = Ui.fold(this, in, t("연결 점검 항목", "Connection checks"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout foldNeed = Ui.fold(this, in, "checks", t("연결 점검 항목", "Connection checks"));
         Ui.gap(foldNeed, 10);
         final LinearLayout list = Ui.column(this);
         foldNeed.addView(list);
@@ -2459,7 +2489,7 @@ public class MainActivity extends Activity {
         });
 
         Ui.section(this, in, t("등록과 권한", "Registration and permissions"));
-        final LinearLayout more = Ui.fold(this, in, t("앱이 가진 권한 보기", "See what the app may do"));
+        final LinearLayout more = Ui.fold(this, in, "rights", t("앱이 가진 권한 보기", "See what the app may do"));
         rights = Ui.text(this, "", 14, Ui.TEXT);
         more.addView(rights);
         Ui.gap(rights, 12);
@@ -2517,7 +2547,8 @@ public class MainActivity extends Activity {
             refresh();
         });
         Ui.note(this, in, t("누를 때만 GitHub에서 새 앱과 새 엔진이 있는지 확인합니다. 엔진은 보간과 기능을 담은 부분이라, 앱을 다시 설치하지 않고 바꿀 수 있습니다. 기기 정보나 사용 기록은 보내지 않습니다.", "Looks on GitHub for a new app and a new engine only when you press it. The engine holds the interpolation and the features, and can be replaced without installing the app again. No device details or usage data are sent."), 8);
-        final LinearLayout foldFeed = Ui.fold(this, in, t("의견 보내기", "Send feedback"));
+        Ui.foldsBar(this, in);  // v0.3.7: expand all / collapse all for this page
+        final LinearLayout foldFeed = Ui.fold(this, in, "feedback", t("의견 보내기", "Send feedback"));
         Ui.gap(foldFeed, 10);
         if (!Feedback.FORM.isEmpty()) {
             Ui.note(this, in, t("'로그인 없이 보내기'는 내용을 채운 구글 설문지를 엽니다. 잘 된다는 답도 도움이 됩니다. 답은 만든 사람만 봅니다.", "'Send without signing in' opens a Google form with the details filled in. The form is in Korean, but you can write in English. Hearing that it works helps too. Only the maker of the app sees the answers."), 4);
@@ -2532,7 +2563,7 @@ public class MainActivity extends Activity {
 
     /** What this app is built on, inside the app too: whoever only has the APK should not have to look for it on GitHub. */
     private void credits(LinearLayout in) {
-        in = Ui.fold(this, in, t("출처와 라이선스", "Credits and licenses"));
+        in = Ui.fold(this, in, "credits", t("출처와 라이선스", "Credits and licenses"));
         Ui.gap(in, 10);
         Ui.note(this, in, Lang.s("s_credit_text"), 0);
         // v0.2.0: the built-in engine (SmoothEngine N) and where it comes from, in the app's six languages.
@@ -2880,11 +2911,18 @@ public class MainActivity extends Activity {
         // v0.3.6: only real states become badges — a recorded reboot lost the saved presets, thermal auto-pause is
         // on, Android power saving is on, or the battery is under the 15 % automatic re-vote floor while not charging.
         final ColorOs.BatteryInfo batteryInfo = ColorOs.readBatteryInfo(this);
-        final String badges = Vrr.heroBadges(ColorOs.presetsNeedReapply(this),
+        final int needReapply = ColorOs.presetsNeedReapply(this);
+        final String badges = Vrr.heroBadges(needReapply,
                 ColorOs.thermalPausedNow(this, Link.prefs.getBoolean("thermalPause", false), batteryC),
                 batteryInfo.powerSave, batteryInfo.level, batteryInfo.charging);
         Ui.show(heroBadges, !badges.isEmpty());
         if (!badges.isEmpty()) Ui.say(heroBadges, badges);
+        // v0.3.7: the pill is one-tap re-apply while a re-apply is really needed; otherwise it stays a plain pill.
+        final boolean badgeAction = needReapply > 0;
+        Ui.statusBadgeAction(heroBadges, badgeAction);
+        final String badgeDesc = !badges.isEmpty() && badgeAction ? badges + "\n" + Lang.s("s_badge_reapply_action") : null;
+        final CharSequence wasDesc = heroBadges.getContentDescription();
+        if (badgeDesc == null ? wasDesc != null : !badgeDesc.contentEquals(wasDesc)) heroBadges.setContentDescription(badgeDesc);
         heroCta.setText(live ? Lang.s("s_hero_apply") : recoveryButton(recovery));
         final boolean ctaOn = live ? !ColorOs.busy && !acting : recovery != RecoveryStep.BUSY && !Starter.busy;
         heroCta.setEnabled(ctaOn);
