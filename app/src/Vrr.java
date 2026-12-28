@@ -54,7 +54,15 @@ final class Vrr {
     static final String[] SETTING_KEYS = {K_FORCE_PAD, K_PEAK, K_MIN, K_USER, K_OPLUS};
 
     static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6,
-            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9, OP_TIMESTATS = 10;
+            OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9, OP_TIMESTATS = 10,
+            /** v0.0.5: one-tap displayed-FPS measurement — timestats on, read & clear, off. */
+            OP_TIMESTATS_ENABLE = 11, OP_TIMESTATS_DISABLE = 12;
+
+    /** Upper bound for the stock JSON read from the device (patch/inspect stay linear and bounded). */
+    static final int CONFIG_MAX = 1024 * 1024;
+
+    /** App-shortcut extras this app accepts (anything else is ignored). */
+    static final String SC_SMOOTH = "smooth", SC_REAPPLY = "reapply", SC_DIAG = "diag";
 
     /** Whitespace as dumpsys and service output can carry it: ASCII plus Unicode spaces (NBSP, ideographic space). */
     private static final String WS = "[\\s\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
@@ -329,6 +337,7 @@ final class Vrr {
     static Patch inspect(String text) {
         final Patch p = new Patch();
         if (text == null || text.isEmpty()) return fail(p, "empty");
+        if (text.length() > CONFIG_MAX) return fail(p, "too_long");
         final Node root;
         try {
             root = parse(text);
@@ -359,6 +368,7 @@ final class Vrr {
     static Patch patch(String original) {
         final Patch p = new Patch();
         if (original == null || original.isEmpty()) return fail(p, "empty");
+        if (original.length() > CONFIG_MAX) return fail(p, "too_long");
         final Node root;
         try {
             root = parse(original);
@@ -673,6 +683,16 @@ final class Vrr {
                 "/system/bin/dumpsys SurfaceFlinger --timestats -dump -clear 2>/dev/null | /system/bin/grep -m 4 -i 'displayRefreshRate' || true"};
     }
 
+    /** argv that turns SurfaceFlinger timestats on (v0.0.5 measurement start). No shell, constant text. */
+    static String[] timestatsEnableArgv() {
+        return new String[]{"/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-enable"};
+    }
+
+    /** argv that turns SurfaceFlinger timestats off (v0.0.5 measurement stop). No shell, constant text. */
+    static String[] timestatsDisableArgv() {
+        return new String[]{"/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable"};
+    }
+
     /** What `dumpsys SurfaceFlinger --timestats -dump -clear` says the display really presented. */
     static final class Timestats {
         boolean parsed;
@@ -690,8 +710,9 @@ final class Vrr {
         final String s = clean(out.length() > 64 * 1024 ? out.substring(0, 64 * 1024) : out);
         if (s.isEmpty()) return t;
         t.raw = clip(s, 200);
+        // v0.0.5 audit: 1-6 decimals and a digit/dot boundary so "120.1234567" is skipped instead of read as 120.1234.
         final java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "displayRefreshRate" + WS + "*[=:]" + WS + "*(\\d{1,4}(?:\\.\\d{1,4})?)" + WS + "*(?:fps|Hz)?").matcher(s);
+                "displayRefreshRate" + WS + "*[=:]" + WS + "*(\\d{1,4}(?:\\.\\d{1,6})?)(?![0-9.])" + WS + "*(?:fps|Hz)?").matcher(s);
         while (m.find()) {
             final float hz = parseHz(m.group(1));
             if (hz > 0f && hz <= 1000f) {
@@ -701,6 +722,62 @@ final class Vrr {
             }
         }
         return t;
+    }
+
+    // ------------------------------------------------------------------ displayed-FPS measurement verdict (v0.0.5)
+
+    static final int FPS_UNKNOWN = 0, FPS_MATCH = 1, FPS_LOWER = 2, FPS_DIFF = 3, FPS_TOP = 4, FPS_LOW = 5;
+
+    /**
+     * Compares the fps SurfaceFlinger really presented with the display's active mode and the panel maximum.
+     * MATCH: within 3 Hz of the active mode. LOWER: well below the active mode (below 75%) — what TouchIdle's
+     * software strategy looks like: the panel mode stays 120 Hz while drawing drops to 60 (or a still screen).
+     * DIFF: below the active mode but not by that much. TOP/LOW: no active mode to compare, judged against the
+     * panel maximum (90% or more = TOP). UNKNOWN: the measurement is not a sane rate.
+     */
+    static int fpsVerdict(float shownFps, float activeHz, float panelMaxHz) {
+        if (Float.isNaN(shownFps) || shownFps <= 0f || shownFps > 1000f) return FPS_UNKNOWN;
+        if (!Float.isNaN(activeHz) && activeHz > 0f && activeHz <= 1000f) {
+            if (Math.abs(shownFps - activeHz) <= 3f) return FPS_MATCH;
+            if (shownFps < activeHz * 0.75f) return FPS_LOWER;
+            return FPS_DIFF;
+        }
+        if (!Float.isNaN(panelMaxHz) && panelMaxHz > 0f && panelMaxHz <= 1000f) {
+            return shownFps >= panelMaxHz * 0.9f ? FPS_TOP : FPS_LOW;
+        }
+        return FPS_UNKNOWN;
+    }
+
+    // ------------------------------------------------------------------ reboot detection & shortcuts (v0.0.5)
+
+    /** A kernel boot id is a UUID-like hex string (8-64 characters of hex and dashes). */
+    static boolean validBootId(String s) {
+        return s != null && s.length() >= 8 && s.length() <= 64 && s.matches("[0-9a-fA-F-]+");
+    }
+
+    /**
+     * Whether the device rebooted since the last look, using no extra permission: the kernel boot id from
+     * /proc/sys/kernel/random/boot_id when both reads are valid, otherwise the boot wall-clock stamp
+     * (System.currentTimeMillis() - SystemClock.elapsedRealtime()) with one minute of clock-jitter tolerance.
+     */
+    static boolean rebooted(String prevBootId, String curBootId, long prevStamp, long curStamp) {
+        if (validBootId(prevBootId) && validBootId(curBootId)) return !prevBootId.equalsIgnoreCase(curBootId);
+        if (prevStamp > 0 && curStamp > 0 && Math.abs(curStamp - prevStamp) > 60_000L) return true;
+        return false;
+    }
+
+    /** Whitelists an app-shortcut extra ("smooth", "reapply", "diag"); anything else becomes "". */
+    static String shortcutOf(String extra) {
+        if (SC_SMOOTH.equals(extra) || SC_REAPPLY.equals(extra) || SC_DIAG.equals(extra)) return extra;
+        return "";
+    }
+
+    /**
+     * force_pad_floor_fps is a switch, not a number: 0 = 50 Hz floor, any non-zero value = 60 Hz floor
+     * (Lkxuii/refresh-rate-switch measurement). Used when exporting settings so a backup always round-trips.
+     */
+    static int normalizeFloor(int raw) {
+        return raw <= 0 ? 0 : 60;
     }
 
     /** ColorOS's rate ladder as (Hz -> rateId): 165=7, 144=4, 120=3, 90=1 (highest first). 60 is not offered. */

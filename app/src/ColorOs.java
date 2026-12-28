@@ -54,8 +54,28 @@ final class ColorOs {
     static volatile Vrr.ActiveMode activeMode = new Vrr.ActiveMode();
     static volatile Vrr.DisplayDump displayDump = new Vrr.DisplayDump();
     static volatile Vrr.Timestats timestats = new Vrr.Timestats();
+    /** Why the last timestats read failed (shown next to the measurement result). */
+    static volatile String timestatsNote = "";
+    static volatile long timestatsAt, timestatsStartedAt;
+    /** v0.0.5: the in-app reboot banner after a reboot (no extra permission, in-app only). */
+    static volatile boolean rebootBanner;
+    static volatile int rebootPresetCount;
     static volatile long lastActionAt;
     static volatile String lastProblem = "";
+
+    /** One busy flag for every ColorOS action; compareAndSet closes the check-then-set race between taps/threads. */
+    private static final java.util.concurrent.atomic.AtomicBoolean LOCK = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static boolean acquire() {
+        if (!LOCK.compareAndSet(false, true)) return false;
+        busy = true;
+        return true;
+    }
+
+    private static void release() {
+        busy = false;
+        LOCK.set(false);
+    }
 
     static final class R {
         final int code;
@@ -82,10 +102,25 @@ final class ColorOs {
 
     // ------------------------------------------------------------------ processes
 
+    /** Bounded, thread-safe sink for a child's output (the reader thread writes while the caller may read on timeout). */
+    private static final class Sink {
+        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        synchronized void write(byte[] b, int off, int len) {
+            final int room = 512 * 1024 - out.size();
+            if (room > 0) out.write(b, off, Math.min(len, room));
+        }
+
+        synchronized String text() {
+            return out.toString(StandardCharsets.UTF_8);
+        }
+    }
+
     static R exec(String[] argv, String stdin, int timeoutSec) {
+        Process p = null;
         try {
-            final Process p = new ProcessBuilder(argv).start();
-            final ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
+            p = new ProcessBuilder(argv).start();
+            final Sink out = new Sink(), err = new Sink();
             final Thread ro = reader(p.getInputStream(), out), re = reader(p.getErrorStream(), err);
             try (OutputStream os = p.getOutputStream()) {
                 if (stdin != null) os.write(stdin.getBytes(StandardCharsets.UTF_8));
@@ -94,29 +129,33 @@ final class ColorOs {
             }
             final boolean done = p.waitFor(Math.max(1, timeoutSec), TimeUnit.SECONDS);
             if (!done) {
+                // v0.0.5 audit: really end a hung child (destroy, wait, then forcibly) so no process is left behind.
                 p.destroy();
                 try {
-                    p.waitFor(2, TimeUnit.SECONDS);
+                    if (!p.waitFor(1, TimeUnit.SECONDS)) p.destroyForcibly();
                 } catch (InterruptedException ignored) {
+                    p.destroyForcibly();
                 }
-                return new R(-1, out.toString(StandardCharsets.UTF_8), "timeout");
+                return new R(-1, out.text(), "timeout");
             }
             ro.join(1000);
             re.join(1000);
-            return new R(p.exitValue(), out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+            return new R(p.exitValue(), out.text(), err.text());
         } catch (IOException e) {
             return new R(-2, "", e.getClass().getSimpleName() + ": " + e.getMessage());
         } catch (InterruptedException e) {
+            // v0.0.5 audit: an interrupted wait must not leave the child running.
+            if (p != null) p.destroyForcibly();
             Thread.currentThread().interrupt();
             return new R(-3, "", "interrupted");
         }
     }
 
-    private static Thread reader(InputStream in, ByteArrayOutputStream to) {
+    private static Thread reader(InputStream in, Sink to) {
         final Thread t = new Thread(() -> {
             final byte[] b = new byte[8192];
             try (InputStream s = in) {
-                for (int n; (n = s.read(b)) > 0; ) if (to.size() < 512 * 1024) to.write(b, 0, n);
+                for (int n; (n = s.read(b)) > 0; ) to.write(b, 0, n);
             } catch (IOException ignored) {
             }
         });
@@ -148,7 +187,9 @@ final class ColorOs {
             final DisplayManager dm = c.getSystemService(DisplayManager.class);
             final Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
             if (d == null) return;
-            hz = d.getRefreshRate();
+            // v0.0.5 audit: a NaN/absurd rate must not poison maxHz through Math.max.
+            final float cur = d.getRefreshRate();
+            hz = cur > 0f && !Float.isNaN(cur) && cur <= 1000f ? cur : 0f;
             float mx = 0;
             final Display.Mode[] modes = d.getSupportedModes();
             if (modes != null) {
@@ -157,8 +198,10 @@ final class ColorOs {
                 for (Display.Mode m : modes) {
                     if (m == null) continue;
                     final float r = m.getRefreshRate();
-                    if (r > 0f && !Float.isNaN(r) && r <= 1000f) rates[n++] = r;
-                    mx = Math.max(mx, r);
+                    if (r > 0f && !Float.isNaN(r) && r <= 1000f) {
+                        rates[n++] = r;
+                        mx = Math.max(mx, r);
+                    }
                 }
                 supportedHZ = java.util.Arrays.copyOf(rates, n);
             }
@@ -243,21 +286,160 @@ final class ColorOs {
         return m;
     }
 
-    /** SurfaceFlinger timestats (`displayRefreshRate`) through the helper or su (v0.0.4). */
+    private static final String TIMESTATS_DUMP_SCRIPT =
+            "/system/bin/dumpsys SurfaceFlinger --timestats -dump -clear 2>/dev/null | /system/bin/grep -m 4 -i displayRefreshRate || true";
+
+    /** SurfaceFlinger timestats (`displayRefreshRate`) through the helper or su (v0.0.4), with the honest reason if not. */
     static Vrr.Timestats readTimestats() {
         String out = "";
+        String why = "";
+        boolean tried = false;
         if (Link.alive()) {
+            tried = true;
             final Bundle b = Link.shell(Vrr.OP_TIMESTATS, null, null);
-            if (b != null && b.getInt("exit", -1) == 0) out = b.getString("out", "");
+            if (b != null) {
+                if (b.getInt("exit", -1) == 0) out = b.getString("out", "");
+                else why = (b.getString("out", "") + " " + b.getString("err", "")).trim();
+            }
         }
         if (out.trim().isEmpty() && checkRoot(false)) {
-            final String script = "/system/bin/dumpsys SurfaceFlinger --timestats -dump -clear 2>/dev/null | /system/bin/grep -m 4 -i displayRefreshRate || true";
-            final R r = su(script, null, 15);
+            tried = true;
+            final R r = su(TIMESTATS_DUMP_SCRIPT, null, 15);
             if (r.ok() && !r.out.isEmpty()) out = r.out;
+            else if (!r.ok()) why = r.text();
         }
         final Vrr.Timestats t = Vrr.parseTimestats(out);
         timestats = t;
+        timestatsAt = System.currentTimeMillis();
+        timestatsNote = t.parsed ? "" : !tried ? Lang.s("s_fps_need") : !why.isEmpty() ? Lang.s("s_fps_fail") + why : Lang.s("s_fps_off");
         return t;
+    }
+
+    private static String argvLine(String[] argv) {
+        final StringBuilder cmd = new StringBuilder();
+        for (String a : argv) {
+            if (cmd.length() > 0) cmd.append(' ');
+            cmd.append(Vrr.shQuote(a));
+        }
+        return cmd.toString();
+    }
+
+    /** v0.0.5: turns timestats on/off through the helper (adb shell) or su, or says honestly why it could not. */
+    private static Result timestatsToggle(boolean on) {
+        final String[] argv = on ? Vrr.timestatsEnableArgv() : Vrr.timestatsDisableArgv();
+        final String okMessage = Lang.s(on ? "s_fps_started" : "s_fps_stopped");
+        String why = "";
+        boolean tried = false;
+        if (Link.alive()) {
+            tried = true;
+            final Bundle b = Link.shell(on ? Vrr.OP_TIMESTATS_ENABLE : Vrr.OP_TIMESTATS_DISABLE, null, null);
+            if (b != null) {
+                if (b.getInt("exit", -1) == 0) {
+                    if (on) timestatsStartedAt = System.currentTimeMillis();
+                    return new Result(true, okMessage, false);
+                }
+                why = (b.getString("out", "") + " " + b.getString("err", "")).trim();
+            }
+        }
+        if (checkRoot(false)) {
+            tried = true;
+            final R r = su(argvLine(argv), null, 10);
+            if (r.ok()) {
+                if (on) timestatsStartedAt = System.currentTimeMillis();
+                return new Result(true, okMessage, false);
+            }
+            why = r.text();
+        }
+        return new Result(false, !tried ? Lang.s("s_fps_need") : why.isEmpty() ? Lang.s("s_fps_fail") + "dumpsys" : Lang.s("s_fps_fail") + why, false);
+    }
+
+    static Result timestatsEnable() {
+        return timestatsToggle(true);
+    }
+
+    static Result timestatsDisable() {
+        return timestatsToggle(false);
+    }
+
+    static String verdictText(int verdict, float activeHz, float maxHz) {
+        switch (verdict) {
+            case Vrr.FPS_MATCH: return Lang.s("s_fps_match");
+            case Vrr.FPS_LOWER: return Lang.f("s_fps_lower", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
+            case Vrr.FPS_DIFF: return Lang.f("s_fps_diff", String.format(java.util.Locale.ROOT, "%.0f Hz", activeHz));
+            case Vrr.FPS_TOP: return Lang.s("s_fps_top");
+            case Vrr.FPS_LOW: return Lang.f("s_fps_low", String.format(java.util.Locale.ROOT, "%.0f Hz", maxHz));
+            default: return Lang.s("s_fps_unknown_v");
+        }
+    }
+
+    /**
+     * v0.0.5: one measured timestats read — dump & clear, then compare displayed fps with the active mode and
+     * the panel maximum. Returns the honest verdict text (or why the read failed) and updates the cached state.
+     */
+    static Result measureTimestats() {
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            final Vrr.ActiveMode m = readActiveMode();
+            final Vrr.Timestats t = readTimestats();
+            if (!t.parsed) {
+                final String note = timestatsNote.isEmpty() ? Lang.s("s_fps_off") : timestatsNote;
+                return new Result(false, note, false);
+            }
+            final float activeHz = m.parsed ? m.hz : -1f;
+            final int verdict = Vrr.fpsVerdict(t.displayRate, activeHz, maxHz);
+            final String shown = String.format(java.util.Locale.ROOT, "%.2f fps", t.displayRate);
+            final String msg = Lang.f("s_fps_measured", shown, verdictText(verdict, activeHz, maxHz))
+                    + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown"));
+            return new Result(true, msg, false);
+        } finally {
+            release();
+        }
+    }
+
+    // ------------------------------------------------------------------ reboot detection (v0.0.5, no permission)
+
+    /** The kernel boot id, a plain proc file readable without any permission; "" when it cannot be read. */
+    static String bootId() {
+        try (InputStream in = new java.io.FileInputStream("/proc/sys/kernel/random/boot_id")) {
+            final byte[] b = new byte[128];
+            final int n = in.read(b);
+            if (n > 0) {
+                final String s = new String(b, 0, n, StandardCharsets.UTF_8).trim();
+                if (Vrr.validBootId(s)) return s;
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * Compares the boot id (and, as a fallback, the boot wall-clock stamp) with the last app start. No permission is
+     * added and no boot receiver is used: the banner is shown in-app when the user opens SmoothOS. Updates the
+     * stored boot id/stamp and returns how many saved presets to offer re-applying (0 when nothing should show).
+     */
+    static int checkReboot(Context c, long nowWall, long nowElapsed, String curBootId) {
+        final SharedPreferences p = prefs(c);
+        final String prevId = p.getString("bootId", "");
+        final long prevStamp = p.getLong("bootStamp", 0);
+        final long curStamp = nowWall - nowElapsed;
+        final String validCur = Vrr.validBootId(curBootId) ? curBootId : "";
+        final boolean did = Vrr.rebooted(prevId, validCur, prevStamp, curStamp);
+        final int presets = appRates(c).size();
+        final boolean optIn = p.getBoolean("rebootNotice", false);
+        final String curKey = validCur.isEmpty() ? String.valueOf(curStamp) : validCur;
+        final boolean shown = did && optIn && presets > 0 && !curKey.equals(p.getString("rebootNoticeDone", ""));
+        p.edit().putString("bootId", validCur).putLong("bootStamp", curStamp).putString("bootKey", curKey).apply();
+        rebootBanner = shown;
+        rebootPresetCount = presets;
+        return shown ? presets : 0;
+    }
+
+    /** Hides the reboot banner until the next reboot. */
+    static void clearRebootBanner(Context c) {
+        rebootBanner = false;
+        rebootPresetCount = 0;
+        prefs(c).edit().putString("rebootNoticeDone", prefs(c).getString("bootKey", "")).apply();
     }
 
     static String readSetting(Context c, String key) {
@@ -319,7 +501,7 @@ final class ColorOs {
 
     /** Validates and patches the live stock file, bind-mounts it, verifies the read-back, then soft reboots. */
     static Result apply(Context c) {
-        busy = true;
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         lastProblem = "";
         try {
             if (!checkRoot(true)) return new Result(false, Lang.s("s_root_missing"), false);
@@ -348,13 +530,13 @@ final class ColorOs {
             if (!reboot.ok()) return new Result(true, Lang.s("s_apply_ok") + " " + Lang.ko("(소프트 리부팅 실패: ") + reboot.text() + ")", false);
             return new Result(true, Lang.s("s_apply_ok"), false);
         } finally {
-            busy = false;
+            release();
         }
     }
 
     /** Unmounts the bind mount in PID 1's namespace, verifies it is gone, then soft reboots. */
     static Result restore(Context c) {
-        busy = true;
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         lastProblem = "";
         try {
             if (!checkRoot(true)) return new Result(false, Lang.s("s_root_missing"), false);
@@ -367,7 +549,7 @@ final class ColorOs {
             if (!reboot.ok()) return new Result(true, Lang.s("s_restore_ok") + " " + Lang.ko("(소프트 리부팅 실패: ") + reboot.text() + ")", false);
             return new Result(true, Lang.s("s_restore_ok"), false);
         } finally {
-            busy = false;
+            release();
         }
     }
 
@@ -386,8 +568,9 @@ final class ColorOs {
             if (b != null) {
                 final int exit = b.getInt("exit", -1);
                 if (exit == 0) {
-                    noteVote();
-                    return recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
+                    final Result r = recordVote(c, on, Vrr.serviceResult(b.getString("out", "")));
+                    if (r.ok) noteVote();
+                    return r;
                 }
                 why = b.getString("out", "") + " " + b.getString("err", "");
             }
@@ -395,8 +578,9 @@ final class ColorOs {
         if (checkRoot(false)) {
             final R r = su(on ? Vrr.VOTE_ON : Vrr.VOTE_OFF, null, 10);
             if (r.ok()) {
-                noteVote();
-                return recordVote(c, on, Vrr.serviceResult(r.out));
+                final Result done = recordVote(c, on, Vrr.serviceResult(r.out));
+                if (done.ok) noteVote();
+                return done;
             }
             why = r.text();
         }
@@ -516,16 +700,27 @@ final class ColorOs {
      * or su, then reads `cmd display get-active-mode 0` to say what the display is really running.
      */
     static Result appRate(Context c, String pkg, int rateId) {
-        busy = true;
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         try {
-            if (!Vrr.validPackage(pkg)) return new Result(false, Lang.s("s_invalid_package") + pkg, false);
-            if (!Vrr.validRateId(rateId)) return new Result(false, Lang.s("s_app_rate_bad") + rateId, false);
-            final Sent s = callAppRate(c, pkg, rateId);
-            if (!s.sent) return new Result(false, s.why, false);
-            return appRateResult(c, pkg, rateId, s.accepted);
+            return appRateLocked(c, pkg, rateId);
         } finally {
-            busy = false;
+            release();
         }
+    }
+
+    private static Result appRateLocked(Context c, String pkg, int rateId) {
+        if (!Vrr.validPackage(pkg)) return new Result(false, Lang.s("s_invalid_package") + pkg, false);
+        if (!Vrr.validRateId(rateId)) return new Result(false, Lang.s("s_app_rate_bad") + rateId, false);
+        final Sent s = callAppRate(c, pkg, rateId);
+        if (!s.sent) return new Result(false, s.why, false);
+        return appRateResult(c, pkg, rateId, s.accepted);
+    }
+
+    /** Adds one package line to the result text, at most 20 details so the message stays readable. */
+    private static void badLine(StringBuilder b, int[] n, String pkg, String why) {
+        if (n[0]++ >= 20) return;
+        b.append('\n').append(pkg).append(": ").append(why);
+        if (n[0] == 20) b.append("\n…");
     }
 
     /**
@@ -535,25 +730,26 @@ final class ColorOs {
      * is on, the result repeats the known interference warning.
      */
     static Result reapplyPresets(Context c) {
-        busy = true;
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         lastProblem = "";
         try {
             final Map<String, Integer> saved = appRates(c);
             if (saved.isEmpty()) return new Result(false, Lang.s("s_preset_none"), false);
             int ok = 0, rejected = 0, unknown = 0, failed = 0;
             final StringBuilder bad = new StringBuilder();
+            final int[] lines = {0};
             for (Map.Entry<String, Integer> e : saved.entrySet()) {
                 final String pkg = e.getKey();
                 final int id = e.getValue();
                 final Sent r = callAppRate(c, pkg, id);
                 if (!r.sent) {
                     ++failed;
-                    bad.append('\n').append(pkg).append(": ").append(r.why);
+                    badLine(bad, lines, pkg, r.why);
                 } else if (Boolean.TRUE.equals(r.accepted)) {
                     ++ok;
                 } else if (Boolean.FALSE.equals(r.accepted)) {
                     ++rejected;
-                    bad.append('\n').append(pkg).append(": ").append(Lang.s("s_request_rejected"));
+                    badLine(bad, lines, pkg, Lang.s("s_request_rejected"));
                 } else {
                     ++unknown;
                 }
@@ -565,7 +761,7 @@ final class ColorOs {
             if (voteOn(c)) msg.append('\n').append(Lang.s("s_app_vote_blocks"));
             return new Result(ok + unknown > 0 && rejected == 0 && failed == 0, msg.toString(), false);
         } finally {
-            busy = false;
+            release();
         }
     }
 
@@ -582,24 +778,31 @@ final class ColorOs {
         return new Result(!Boolean.FALSE.equals(accepted), b.toString(), false);
     }
 
-    /** Applies one rate to several packages, then reports the actual active mode once. */
+    /** Applies one rate to several packages, then reports the actual active mode once. Holds the busy lock once. */
     static Result appRates(Context c, java.util.Collection<String> pkgs, int rateId) {
         if (pkgs.isEmpty()) return new Result(false, Lang.s("s_app_no_target"), false);
-        int ok = 0;
-        final StringBuilder bad = new StringBuilder();
-        for (String pkg : pkgs) {
-            final Result r = appRate(c, pkg, rateId);
-            if (r.ok) ++ok;
-            else bad.append('\n').append(pkg).append(": ").append(r.message);
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        try {
+            int ok = 0;
+            final StringBuilder bad = new StringBuilder();
+            final int[] lines = {0};
+            for (String pkg : pkgs) {
+                if (pkg == null) continue;
+                final Result r = appRateLocked(c, pkg, rateId);
+                if (r.ok) ++ok;
+                else badLine(bad, lines, pkg, r.message);
+            }
+            final Vrr.ActiveMode m = readActiveMode();
+            final String summary = rateId == Vrr.RATE_OFF ? Lang.f("s_app_cleared", ok) : Lang.f("s_app_applied", ok, Vrr.rateHz(rateId) + "Hz");
+            final String msg = summary + (bad.length() > 0 ? "\n" + Lang.s("s_app_rate_bad") + bad : "")
+                    + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown"));
+            return new Result(ok > 0 && bad.length() == 0, msg, false);
+        } finally {
+            release();
         }
-        final Vrr.ActiveMode m = readActiveMode();
-        final String summary = rateId == Vrr.RATE_OFF ? Lang.f("s_app_cleared", ok) : Lang.f("s_app_applied", ok, Vrr.rateHz(rateId) + "Hz");
-        final String msg = summary + (bad.length() > 0 ? "\n" + Lang.s("s_app_rate_bad") + bad : "")
-                + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown"));
-        return new Result(ok > 0 && bad.length() == 0, msg, false);
     }
 
-    private static void noteVote() {
+    private static synchronized void noteVote() {
         final long now = System.currentTimeMillis();
         if (voteWindowStart == 0 || now - voteWindowStart > Vrr.VOTE_WINDOW_MS) {
             voteWindowStart = now;
@@ -775,8 +978,14 @@ final class ColorOs {
         }
         final Vrr.Timestats ts = readTimestats();
         b.append(Lang.ko("- SurfaceFlinger timestats 표시 주사율: "))
-                .append(ts.parsed ? String.format(java.util.Locale.ROOT, "%.2f fps", ts.displayRate) : Lang.ko("확인 불가(timestats 꺼짐 또는 응답 없음)"))
+                .append(ts.parsed ? String.format(java.util.Locale.ROOT, "%.2f fps", ts.displayRate)
+                        : Lang.ko("확인 불가(") + (timestatsNote.isEmpty() ? Lang.ko("timestats 꺼짐 또는 응답 없음") : timestatsNote) + ")")
                 .append("\n");
+        if (ts.parsed) {
+            final int verdict = Vrr.fpsVerdict(ts.displayRate, active.parsed ? active.hz : -1f, maxHz);
+            b.append(Lang.ko("- 실제 표시 FPS 판정: ")).append(verdictKo(verdict)).append("\n");
+        }
+        b.append(Lang.ko("- 재부팅 후 프리셋 안내(인앱, 권한 추가 없음): ")).append(p.getBoolean("rebootNotice", false) ? Lang.ko("켜짐") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- 업데이트 확인: ")).append(Update.checked.isEmpty() ? Lang.ko("아직 안 함") : Update.checked)
                 .append(Update.why.isEmpty() ? "" : " (" + Update.why + ")").append("\n");
         b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
@@ -836,6 +1045,18 @@ final class ColorOs {
         return masked;
     }
 
+    /** Korean diagnostics wording of a Vrr.fpsVerdict value (diagnostics stay Korean, like the rest). */
+    private static String verdictKo(int verdict) {
+        switch (verdict) {
+            case Vrr.FPS_MATCH: return Lang.ko("활성 모드와 일치");
+            case Vrr.FPS_LOWER: return Lang.ko("활성 모드보다 낮음(TouchIdle SW 강등·정지 화면 의심)");
+            case Vrr.FPS_DIFF: return Lang.ko("활성 모드와 다름");
+            case Vrr.FPS_TOP: return Lang.ko("최대 주사율에 가까움");
+            case Vrr.FPS_LOW: return Lang.ko("최대 주사율보다 낮음");
+            default: return Lang.ko("판정 불가");
+        }
+    }
+
     static String time(long ms) {
         if (ms <= 0) return Lang.s("s_unknown");
         return DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms));
@@ -854,7 +1075,9 @@ final class ColorOs {
         cfg.autoRevote = p.getBoolean("autoRevote", true);
         cfg.peakOne = p.getBoolean("peakOne", false);
         cfg.revoteCooldownSec = Math.max(5, Math.min(600, p.getInt("revoteCooldownSec", 20)));
-        cfg.forcePadFloorFps = intOr(readSetting(c, Vrr.K_FORCE_PAD), 0);
+        // v0.0.5 audit: force_pad_floor_fps is a switch (any non-zero = 60 Hz floor), so export 0/60 only —
+        // otherwise a device value like 30 exported a backup its own parser refused.
+        cfg.forcePadFloorFps = Vrr.normalizeFloor(intOr(readSetting(c, Vrr.K_FORCE_PAD), 0));
         cfg.peakRefreshRate = intOr(readSetting(c, Vrr.K_PEAK), 0);
         cfg.minRefreshRate = intOr(readSetting(c, Vrr.K_MIN), 0);
         cfg.userRefreshRate = intOr(readSetting(c, Vrr.K_USER), 0);

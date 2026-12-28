@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -101,6 +102,12 @@ public class MainActivity extends Activity {
     private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothModes, smoothActual, smoothNote, smoothResult, smoothKeys,
             smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn,
             smoothPresetNote;
+    // v0.0.5: displayed-FPS measurement, in-app reboot banner and its opt-in setting
+    private TextView smoothFpsVote, smoothFpsActive, smoothFpsShown, smoothFpsResult, smoothRebootText;
+    private Button smoothFpsStart, smoothFpsRead, smoothFpsStop, smoothRebootApply, smoothRebootClose;
+    private LinearLayout smoothRebootBanner;
+    private Switch smoothRebootNotice;
+    private boolean acting, rereading, copyDiagAfterReread;
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
@@ -414,6 +421,24 @@ public class MainActivity extends Activity {
         smoothPresetReapply = Ui.button(this, in, Lang.f("s_preset_reapply", 0), true);
         smoothPresetReapply.setOnClickListener(v -> reapplyPresets());
         smoothPresetNote = Ui.note(this, in, "", 4);
+        // v0.0.5: in-app banner after a reboot (no extra permission, no boot receiver): one-tap re-apply or close.
+        smoothRebootBanner = Ui.panel(this, in);
+        smoothRebootText = Ui.bold(this, "", 15, Ui.TEXT);
+        smoothRebootBanner.addView(smoothRebootText);
+        final LinearLayout rbLine = Ui.actions(this, smoothRebootBanner);
+        smoothRebootApply = Ui.button(this, rbLine, Lang.s("s_reboot_apply"), true);
+        smoothRebootApply.setOnClickListener(v -> {
+            ColorOs.clearRebootBanner(this);
+            reapplyPresets();
+            refreshSmooth();
+        });
+        smoothRebootClose = Ui.button(this, rbLine, Lang.s("s_close"), false);
+        Ui.sep(smoothRebootClose, 8);
+        smoothRebootClose.setOnClickListener(v -> {
+            ColorOs.clearRebootBanner(this);
+            refreshSmooth();
+        });
+        smoothRebootBanner.setVisibility(View.GONE);
         smoothBadge = Ui.bold(this, "", 17, Ui.TEXT);
         smoothBadge.setAccessibilityHeading(true);
         in.addView(smoothBadge);
@@ -588,6 +613,31 @@ public class MainActivity extends Activity {
         smoothAppClear.setOnClickListener(v -> runAppRates(true));
         smoothAppResult = Ui.note(this, f2b, "", 8);
 
+        // 2c) Real displayed FPS measurement (v0.0.5): timestats on -> read & clear -> off, compared with the vote
+        //     and cmd display get-active-mode so "vote sent" / "mode active" / "fps really shown" sit side by side.
+        final LinearLayout f2c = Ui.fold(this, in, Lang.s("s_fps_fold"));
+        Ui.gap(f2c, 10);
+        Ui.note(this, f2c, Lang.s("s_fps_about"), 4);
+        smoothFpsVote = Ui.text(this, "", 14, Ui.TEXT);
+        f2c.addView(smoothFpsVote); Ui.gap(smoothFpsVote, 12);
+        smoothFpsActive = Ui.text(this, "", 14, Ui.TEXT);
+        f2c.addView(smoothFpsActive); Ui.gap(smoothFpsActive, 4);
+        smoothFpsShown = Ui.text(this, "", 14, Ui.TEXT);
+        smoothFpsShown.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        f2c.addView(smoothFpsShown); Ui.gap(smoothFpsShown, 4);
+        Ui.note(this, f2c, Lang.s("s_fps_hint"), 4);
+        final LinearLayout f2cline = Ui.actions(this, f2c);
+        Ui.gap(f2cline, 10);
+        smoothFpsStart = Ui.button(this, f2cline, Lang.s("s_fps_start"), true);
+        smoothFpsStart.setOnClickListener(v -> act(() -> ColorOs.timestatsEnable()));
+        smoothFpsRead = Ui.button(this, f2cline, Lang.s("s_fps_read"), true);
+        Ui.sep(smoothFpsRead, 8);
+        smoothFpsRead.setOnClickListener(v -> act(() -> ColorOs.measureTimestats()));
+        smoothFpsStop = Ui.button(this, f2cline, Lang.s("s_fps_stop"), false);
+        Ui.sep(smoothFpsStop, 8);
+        smoothFpsStop.setOnClickListener(v -> act(() -> ColorOs.timestatsDisable()));
+        smoothFpsResult = Ui.note(this, f2c, "", 8);
+
         // 3) Game Assistant whitelist guide
         final LinearLayout f3 = Ui.fold(this, in, Lang.s("s_game_fold"));
         Ui.gap(f3, 10);
@@ -670,6 +720,12 @@ public class MainActivity extends Activity {
         smoothUpdatePopup.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
             Update.setPopup(this, on);
+        });
+        smoothRebootNotice = Ui.toggle(this, f7, Lang.s("s_reboot_notice"), Lang.s("s_reboot_notice_about"), Link.prefs.getBoolean("rebootNotice", false));
+        smoothRebootNotice.setOnCheckedChangeListener((v, on) -> {
+            if (smoothFilling) return;
+            Link.prefs.edit().putBoolean("rebootNotice", on).apply();
+            refreshSmooth();
         });
         smoothUpdateCheck = Ui.button(this, f7, Lang.s("s_update_check"), false);
         smoothUpdateCheck.setOnClickListener(v -> {
@@ -798,10 +854,11 @@ public class MainActivity extends Activity {
 
     /** Runs a ColorOS action off the main thread and shows its result. */
     private void act(java.util.concurrent.Callable<ColorOs.Result> work) {
-        if (ColorOs.busy) {
+        if (acting || ColorOs.busy) {
             Toast.makeText(this, Lang.s("s_working"), Toast.LENGTH_SHORT).show();
             return;
         }
+        acting = true;
         smoothMessage = Lang.s("s_working");
         refreshSmooth();
         new Thread(() -> {
@@ -813,6 +870,7 @@ public class MainActivity extends Activity {
             }
             final ColorOs.Result got = r;
             main.post(() -> {
+                acting = false;
                 smoothMessage = got.message;
                 if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", got.message).apply();
                 Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
@@ -822,12 +880,20 @@ public class MainActivity extends Activity {
     }
 
     private void reread() {
+        if (rereading || ColorOs.busy) return;
+        rereading = true;
         smoothMessage = Lang.s("s_reading");
         refreshSmooth();
         new Thread(() -> {
             ColorOs.diagnose(getApplicationContext());
             main.post(() -> {
+                rereading = false;
                 smoothMessage = "";
+                if (copyDiagAfterReread) {
+                    copyDiagAfterReread = false;
+                    if (ColorOs.diag == null || ColorOs.diag.isEmpty()) Toast.makeText(this, Lang.s("s_diag_none"), Toast.LENGTH_LONG).show();
+                    else copy(Lang.s("s_diag_copied"), ColorOs.diag);
+                }
                 refresh();
             });
         }, "smoothos-diag").start();
@@ -917,6 +983,34 @@ public class MainActivity extends Activity {
             Ui.say(smoothPresetNote, presets == 0 ? Lang.s("s_preset_empty")
                     : ColorOs.voteOn(this) ? Lang.s("s_app_vote_blocks") : Lang.f("s_preset_saved", presets));
             smoothPresetNote.setTextColor(ColorOs.voteOn(this) && presets > 0 ? Ui.WARN : Ui.DIM);
+            Shortcuts.sync(this, presets);
+        }
+        if (smoothRebootBanner != null) {
+            final boolean showBanner = ColorOs.rebootBanner && ColorOs.rebootPresetCount > 0;
+            Ui.show(smoothRebootBanner, showBanner);
+            if (showBanner) Ui.say(smoothRebootText, Lang.f("s_reboot_banner", ColorOs.rebootPresetCount));
+        }
+        if (smoothFpsVote != null) {
+            final boolean voted = ColorOs.voteOn(this);
+            Ui.say(smoothFpsVote, Lang.s("s_fps_vote") + ": " + Lang.s(voted ? "s_fps_vote_on" : "s_fps_vote_off"));
+            final Vrr.ActiveMode am = ColorOs.activeMode;
+            final boolean hasActive = am != null && am.parsed;
+            Ui.say(smoothFpsActive, Lang.s("s_fps_active") + ": " + (hasActive ? am.text() : Lang.s("s_unknown")));
+            final Vrr.Timestats ts = ColorOs.timestats;
+            final String shownTxt;
+            if (ts != null && ts.parsed) {
+                final float activeHz = hasActive ? am.hz : -1f;
+                final int verdict = Vrr.fpsVerdict(ts.displayRate, activeHz, ColorOs.maxHz);
+                shownTxt = String.format(Locale.ROOT, "%.2f fps", ts.displayRate) + " · " + ColorOs.verdictText(verdict, activeHz, ColorOs.maxHz);
+            } else {
+                shownTxt = ColorOs.timestatsNote != null && !ColorOs.timestatsNote.isEmpty() ? ColorOs.timestatsNote : Lang.s("s_fps_none");
+            }
+            Ui.say(smoothFpsShown, Lang.s("s_fps_shown") + ": " + shownTxt);
+            final boolean ready = !ColorOs.busy && !acting;
+            for (Button b : new Button[]{smoothFpsStart, smoothFpsRead, smoothFpsStop}) {
+                b.setEnabled(ready);
+                b.setAlpha(ready ? 1f : .45f);
+            }
         }
         final Vrr.ActiveMode active = ColorOs.activeMode;
         final String actual = active != null && active.parsed ? active.text() : Lang.s("s_unknown");
@@ -936,8 +1030,10 @@ public class MainActivity extends Activity {
         if (!smoothMessage.isEmpty()) {
             Ui.say(smoothResult, smoothMessage);
             Ui.say(smoothAppResult, smoothMessage);
+            Ui.say(smoothFpsResult, smoothMessage);
         } else {
             Ui.say(smoothAppResult, "");
+            Ui.say(smoothFpsResult, "");
         }
         fillAppList(Link.games());
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
@@ -953,6 +1049,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < COOLDOWN_SEC.length; ++i) if (COOLDOWN_SEC[i] == cool) smoothCooldown.check(COOLDOWNS + i);
         smoothAutoRevote.setChecked(Link.prefs.getBoolean("autoRevote", true));
         smoothUpdatePopup.setChecked(Update.popupOn(this));
+        smoothRebootNotice.setChecked(Link.prefs.getBoolean("rebootNotice", false));
         smoothPeakOne.setChecked(Link.prefs.getBoolean("peakOne", false));
         smoothFilling = false;
         smoothCmdTab.check(CMD_TABS + smoothCmdSel);
@@ -1418,9 +1515,42 @@ public class MainActivity extends Activity {
      * (Starter.wakeEnroll), never by the intent itself.
      */
     private void wake(Intent i) {
+        if (i == null) return;
+        final String sc = Vrr.shortcutOf(i.getStringExtra(Shortcuts.EXTRA));
+        i.removeExtra(Shortcuts.EXTRA);
+        if (!sc.isEmpty()) wakeShortcut(sc);
         if (!i.hasExtra("enroll")) return;
         i.removeExtra("enroll");
         Starter.wakeEnroll(getApplicationContext());
+    }
+
+    /**
+     * App shortcut targets (v0.0.5). MainActivity is exported, so the extra is whitelisted (Vrr.shortcutOf) and
+     * every target is either navigation or asks the user first.
+     */
+    private void wakeShortcut(String sc) {
+        if (Vrr.SC_DIAG.equals(sc)) {
+            go(SMOOTH);
+            if (ColorOs.diag == null || ColorOs.diag.isEmpty()) {
+                copyDiagAfterReread = true;
+                reread();
+            } else {
+                copy(Lang.s("s_diag_copied"), ColorOs.diag);
+            }
+            return;
+        }
+        if (Vrr.SC_REAPPLY.equals(sc)) {
+            go(SMOOTH);
+            final int n = ColorOs.appRates(this).size();
+            if (n == 0) {
+                Toast.makeText(this, Lang.s("s_preset_none"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            Ui.dialog(this, Lang.s("s_sc_reapply_q"), Lang.f("s_reboot_banner", n), Lang.s("s_ok"),
+                    () -> act(() -> ColorOs.reapplyPresets(getApplicationContext())), Lang.s("s_cancel"));
+            return;
+        }
+        if (Vrr.SC_SMOOTH.equals(sc)) go(SMOOTH);
     }
 
     private Switch toggle(LinearLayout into, String s, String about, String key, boolean on) {
@@ -1446,6 +1576,7 @@ public class MainActivity extends Activity {
             smoothStarted = true;
             new Thread(() -> {
                 ColorOs.checkRoot(true);
+                ColorOs.checkReboot(getApplicationContext(), System.currentTimeMillis(), SystemClock.elapsedRealtime(), ColorOs.bootId());
                 ColorOs.diagnose(getApplicationContext());
                 main.post(this::refresh);
             }, "smoothos-init").start();

@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.0.5 (2026-12-28)
+
+`v0.0.4` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 5). **실제 표시 FPS 측정 UI**, **홈 화면 앱 바로가기**, **새 권한 없이 앱 실행 시 재부팅 감지 → 프리셋 재적용 배너(기본 OFF)**, 해외 실측 반영과 **보안·파서·리소스 심층 감사**를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**
+
+### 새 기능
+
+- **실제 표시 FPS 측정 UI (`SurfaceFlinger --timestats` 원탭 측정, v0.0.5):**
+  - 120Hz 페이지에 **실제 표시 FPS 측정 (SurfaceFlinger timestats)** 접기를 추가했습니다. **`[측정 시작]`**(`dumpsys SurfaceFlinger --timestats -enable`, 고정 argv·셸 없음) → **`[측정 결과 보기]`**(`-dump -clear` 파싱, 카운터 초기화) → **`[측정 끄기]`**(`-disable`).
+  - **투표 상태 · 활성 모드(get-active-mode) · 실제 표시 FPS(timestats)** 세 가지를 한눈에 나란히 보여 주고, 표시 fps를 활성 모드(±3 Hz)와 비교해 `일치 / 활성 모드보다 낮음(TouchIdle SW 강등·정지 화면 의심) / 다름 / 최대 주사율에 가까움 / 최대 주사율보다 낮음 / 판정 불가`로 판정합니다(`Vrr.fpsVerdict`).
+  - 보간 도우미·su가 없거나 timestats가 꺼져 있거나 응답이 없으면 크래시 없이 그 이유(`s_fps_need`, `s_fps_off`, `s_fps_fail`)를 표시합니다. 브로커 op `OP_TIMESTATS_ENABLE(11)`·`OP_TIMESTATS_DISABLE(12)` 추가.
+  - 해외 실측 안내: TouchIdle은 마지막 터치 2.5~3.5초 뒤 60Hz로 내리고, 그 뒤에는 투표를 보내도 60 fps로 남으며(`Macyear/oplus_vrr_120hz-lock`), 그 경계에서 터치 직후/4초 이상 후를 각각 측정해 비교하라고 화면에 적었습니다.
+- **홈 화면 앱 바로가기 (동적, 6개 언어, v0.0.5):**
+  - 앱 아이콘 길게 누르기: **`120Hz 페이지 열기`**, 저장된 프리셋이 있을 때만 **`앱 프리셋 재적용 (N개)`**, **`진단 요약 복사`**.
+  - 매니페스트에 정적 shortcuts XML·권한을 추가하지 않았습니다. `ShortcutManager` 동적 바로가기로 만들고, 인텐트에 실리는 `shortcut` extra는 `Vrr.shortcutOf` allowlist로 검사합니다. 바로가기의 프리셋 재적용은 `MainActivity`가 exported이므로 항상 확인창을 먼저 띄웁니다. 진단 복사는 진단이 아직 없으면 새로 읽은 뒤 복사합니다.
+- **재부팅 감지 → 앱 프리셋 재적용 배너 (선택, 기본 OFF, v0.0.5):**
+  - **권한을 추가하지 않았습니다**(기존 매니페스트의 `RECEIVE_BOOT_COMPLETED`는 원본 보간 프로그램의 부팅 후 자동 연결용으로 그대로 두었고, 부팅 리시버·알림을 새로 쓰지 않습니다). 대신 **앱을 열 때** 커널 `boot_id`(`/proc/sys/kernel/random/boot_id`, 권한 없이 읽는 일반 proc 파일)를 이전 실행 값과 비교하고, 읽지 못하면 부팅 시각(`System.currentTimeMillis() - SystemClock.elapsedRealtime()`, 1분 지터 허용)으로 대체합니다(`Vrr.rebooted`).
+  - 설정의 **`재부팅 후 앱 프리셋 재적용 안내 (기본 OFF)`**를 켠 경우에만, 재부팅 후 첫 실행 때 저장된 프리셋이 있으면 120Hz 페이지 위에 **"기기가 다시 켜졌습니다. 저장한 앱 프리셋(N개)을 다시 적용할까요?"** 배너([다시 적용] / [닫기])를 띄웁니다. 닫으면 다음 재부팅까지 다시 뜨지 않습니다.
+- **자체 발굴 (`web_search` 1회, 원리만 참고):**
+  - `Macyear/oplus_vrr_120hz-lock` timestats 실측(터치 중 120 fps → 손 뗀 뒤 15초 60 fps, 이때 투표를 보내도 60 유지)을 측정 UI 안내·판정·문서에 반영했습니다. `Lkxuii/refresh-rate-switch`의 `force_pad_floor_fps` 스위치 의미(0=50Hz, 0이 아닌 모든 값=60Hz, 설정값이 남아도 실제 유지가 풀릴 수 있음)와 `Kangmori/Hz120Switch`의 60Hz 미제공 이유(ColorOS가 값을 60으로 되돌림)를 `docs/COLOROS.md`·`THIRD_PARTY.md`에 기록했습니다. 코드는 복사하지 않았습니다.
+
+### 보안·파서·리소스 심층 감사
+
+- **ColorOs.exec / su 자원 정리:** 출력 싱크를 동기화된 512KB 상한(`Sink`)으로 바꿔 리더 스레드와 타임아웃 시 읽기가 경합하지 않게 했습니다. 타임아웃 시 `destroy` → 1초 대기 → `destroyForcibly`, 인터럽트 시에도 `destroyForcibly`로 자식을 확실히 끝내고 인터럽트 플래그를 복원합니다. `readDisplay`가 NaN/범위 밖 주사율로 `maxHz`를 오염시키지 않게 했습니다.
+- **Broker.shell:** stderr를 stdout으로 합쳐(`redirectErrorStream`) 읽지 않은 stderr 파이프가 차서 12초 타임아웃까지 멈추는 교착을 막았고, 출력 싱크를 동기화·256KB 상한으로 바꿨습니다. 타임아웃/인터럽트 시 `destroyForcibly`로 자식을 끝냅니다. 새 timestats enable/disable op를 allowlist에 추가했습니다(고정 argv, 셸 없음).
+- **Broker.ask / revoke:** `ask()` 출력을 256KB로 제한하고 스트림을 try-with-resources로 닫으며 타임아웃 시 `destroyForcibly`합니다. `revoke`와 시작 시 `appops` 호출의 무한 `waitFor()`를 10초 제한 + 강제 종료로 바꿨습니다. `SystemProperties.get("debug.fg.log")` null 방어.
+- **바쁨 잠금 경합:** `ColorOs`의 `busy` check-then-set 경합을 `AtomicBoolean`(`acquire`/`release`)으로 닫았고, 일괄 `appRates`가 패키지마다 잠금을 잡았다 놓던 것을 한 번만 잡도록 바꿨습니다. `MainActivity`의 `act()`/`reread()`에도 메인 스레드 중복 실행 가드를 추가했습니다. 거부된 투표는 재투표 한도(`noteVote`)에 세지 않습니다.
+- **파서·백업:** `Vrr.parseTimestats` 정규식에 6자리 소수와 `(?![0-9.])` 경계를 넣어 `120.1234567`을 `120.1234`로 부분 오독하지 않게 했습니다. `Vrr.patch`/`inspect` 입력을 1MB(`CONFIG_MAX`)로 제한합니다. **발견·수정:** `ColorOs.export`가 기기의 `force_pad_floor_fps` 값(예: 30)을 그대로 내보내 백업 JSON이 자체 `parseBackup`(0/60만 허용)에 거부되던 왕복 결함 → `Vrr.normalizeFloor`로 0/60 정규화.
+- **Update.java:** `follow()`가 `getResponseCode()` 예외 시 연결을 닫지 않던 소켓 누수 수정, `org.json` `optString`이 JSON null을 `"null"` 문자열로 저장하던 문제(릴리스 노트·`html_url`) 정리, `Result.onReceive` null 방어.
+- **UI·6개 언어:** 순수 `#FFFFFF`/`#000000` 배경, 접이식 설정, 1.25×/1.2× 글꼴 상한 유지. 새 문자열 35개(FPS 측정 24, 재부팅 배너·설정 4, 바로가기 7)를 6개 언어로 추가하고 `s_credit_text`를 v0.0.5로 갱신했습니다.
+- **테스트:** `VrrTest.v005()` 추가 — timestats enable/disable argv·op 번호, 소수 경계, `fpsVerdict` 12경우, `rebooted`/`validBootId` 15경우, `shortcutOf`, `normalizeFloor`, 1MB 상한. 전체 **`VrrTest` 2,707검사**(기존 2,128 + 579). `tools/test.sh` versionCode 검사 5, `Lang` v0.0.5 문자열·포맷 검증 포함.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. FPS 측정 UI의 `-enable`/`-dump -clear`/`-disable` 동작과 `displayRefreshRate` 출력 형식, 판정, 홈 화면 바로가기 표시, 재부팅 배너(`boot_id` 비교)는 기기에서 확인이 필요합니다.
+- 재부팅 배너는 앱을 열 때만 동작합니다(부팅 직후 알림 없음 — 새 권한을 추가하지 않기 위한 선택). 기본 OFF입니다.
+- `force_pad_floor_fps`의 유효 상태는 비디오 앱 종료·앱 전환·재부팅 후 설정값과 달리 실제로 풀릴 수 있습니다(Lkxuii 실측). 앱은 값을 쓰는 것까지만 합니다.
+- 해외 실측은 OnePlus/OPPO·ColorOS 17 기기들이고 OPD2515에서 같다고 단정하지 않습니다.
+
 ## 0.0.4 (2026-12-28)
 
 `v0.0.3` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 4). **앱별 주사율 프리셋 저장과 120Hz 페이지 상단 원탭 재적용**, SurfaceFlinger timestats 표시 주사율 진단, 해외 자료 반영, ReDoS 전수 점검·업데이트 안전성·UI 감사를 추가했습니다. **OPD2515 실기기 검증은 여전히 하지 않았습니다.**

@@ -756,12 +756,25 @@ public class VrrTest {
         yes(Lang.f("s_revote_stats", 3, "now").contains("3") && Lang.f("s_revote_stats", 3, "now").contains("now"), "f two args");
         yes(Lang.f("s_app_applied", 2, "120Hz").contains("2") && Lang.f("s_app_applied", 2, "120Hz").contains("120Hz"), "f per-app summary");
         yes(Lang.f("s_app_assigned", "120Hz").contains("120Hz"), "f assigned");
-        // v0.0.4 credit text names the right version in all six languages
+        // v0.0.5 credit text names the right version in all six languages
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.0.4"), "credit version 0.0.4 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.5"), "credit version 0.0.5 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.0.4"), "v0.0.4 history kept in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.1"), "old credit version gone in " + code);
             no(Lang.s("s_credit_text").contains("v0.0.2"), "old credit version 0.0.2 gone in " + code);
+            for (String key : new String[]{"s_fps_fold", "s_fps_about", "s_fps_start", "s_fps_read", "s_fps_stop", "s_fps_vote",
+                    "s_fps_vote_on", "s_fps_vote_off", "s_fps_active", "s_fps_shown", "s_fps_none", "s_fps_off", "s_fps_need",
+                    "s_fps_fail", "s_fps_started", "s_fps_stopped", "s_fps_measured", "s_fps_match", "s_fps_lower", "s_fps_diff",
+                    "s_fps_top", "s_fps_low", "s_fps_unknown_v", "s_fps_hint", "s_reboot_banner", "s_reboot_apply", "s_reboot_notice",
+                    "s_reboot_notice_about", "s_sc_120", "s_sc_120_short", "s_sc_reapply", "s_sc_reapply_short", "s_sc_diag",
+                    "s_sc_diag_short", "s_sc_reapply_q"}) {
+                yes(Lang.s(key) != null && !Lang.s(key).trim().isEmpty() && !Lang.s(key).equals(key), "v0.0.5 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_fps_measured", "120.00 fps", "ok").contains("120.00 fps"), "fps measured format " + code);
+            yes(Lang.f("s_fps_lower", "120 Hz").contains("120 Hz"), "fps lower format " + code);
+            yes(Lang.f("s_reboot_banner", 3).contains("3"), "reboot banner format " + code);
+            yes(Lang.f("s_sc_reapply", 2).contains("2"), "shortcut reapply format " + code);
             for (String key : new String[]{"s_tile_voted", "s_tile_default", "s_tile_need", "s_tile_working", "s_tile_caveat",
                     "s_modes_supported", "s_modes_unknown", "s_app_modes", "s_unsupported_chip", "s_app_rate_165", "s_app_vote_blocks",
                     "s_preset_reapply", "s_preset_empty", "s_preset_saved", "s_preset_vote_q", "s_preset_none", "s_preset_reapplied", "s_preset_restored"}) {
@@ -811,6 +824,81 @@ public class VrrTest {
         yes(Vrr.parseTimestats("displayRefreshRate = 120 fps" + "x".repeat(500)).raw.length() <= 201, "raw clipped");
         final String line = "displayRefreshRate = 120 fps";
         is(Vrr.mask(line), line);
+    }
+
+    private static void v005() {
+        // --- displayed-FPS measurement: timestats on / read / off argv are fixed and shell-free
+        is(java.util.Arrays.asList(Vrr.timestatsEnableArgv()), java.util.Arrays.asList("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-enable"));
+        is(java.util.Arrays.asList(Vrr.timestatsDisableArgv()), java.util.Arrays.asList("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable"));
+        yes(Vrr.OP_TIMESTATS_ENABLE != Vrr.OP_TIMESTATS && Vrr.OP_TIMESTATS_DISABLE != Vrr.OP_TIMESTATS
+                && Vrr.OP_TIMESTATS_ENABLE != Vrr.OP_TIMESTATS_DISABLE, "timestats ops are distinct");
+        is(Vrr.OP_TIMESTATS, 10);
+        is(Vrr.OP_TIMESTATS_ENABLE, 11);
+        is(Vrr.OP_TIMESTATS_DISABLE, 12);
+        is(Vrr.timestatsArgv()[0], "/system/bin/sh");
+        yes(Vrr.timestatsArgv()[2].contains("--timestats -dump -clear"), "dump argv unchanged");
+        // v0.0.5 parser fix: decimal boundary (120.1234567 must not be read as 120.1234)
+        no(Vrr.parseTimestats("displayRefreshRate = 120.1234567 fps").parsed, "overlong decimals skipped");
+        is(Vrr.parseTimestats("displayRefreshRate = 120.123456 fps").displayRate, 120.123456f);
+        is(Vrr.parseTimestats("displayRefreshRate=120.000000fps").displayRate, 120f);
+        is(Vrr.parseTimestats("displayRefreshRate = 59.94 Hz").displayRate, 59.94f);
+        no(Vrr.parseTimestats("displayRefreshRate = 120.0000001 fps").parsed, "7 decimals not partial");
+        // verdict: vote / active mode / displayed fps three-way comparison
+        is(Vrr.fpsVerdict(120f, 120f, 120f), Vrr.FPS_MATCH);
+        is(Vrr.fpsVerdict(119.4f, 120f, 120f), Vrr.FPS_MATCH);
+        is(Vrr.fpsVerdict(60f, 120f, 120f), Vrr.FPS_LOWER);
+        is(Vrr.fpsVerdict(89f, 120f, 120f), Vrr.FPS_LOWER);
+        is(Vrr.fpsVerdict(95f, 120f, 120f), Vrr.FPS_DIFF);
+        is(Vrr.fpsVerdict(120f, -1f, 120f), Vrr.FPS_TOP);
+        is(Vrr.fpsVerdict(60f, -1f, 120f), Vrr.FPS_LOW);
+        is(Vrr.fpsVerdict(120f, Float.NaN, Float.NaN), Vrr.FPS_UNKNOWN);
+        is(Vrr.fpsVerdict(0f, 120f, 120f), Vrr.FPS_UNKNOWN);
+        is(Vrr.fpsVerdict(-5f, 120f, 120f), Vrr.FPS_UNKNOWN);
+        is(Vrr.fpsVerdict(9999f, 120f, 120f), Vrr.FPS_UNKNOWN);
+        is(Vrr.fpsVerdict(Float.NaN, 120f, 120f), Vrr.FPS_UNKNOWN);
+
+        // --- reboot detection without any new permission (kernel boot id, boot-time stamp fallback)
+        final String a = "a1b2c3d4-1111-2222-3333-444455556666", b = "ffffffff-1111-2222-3333-444455556666";
+        yes(Vrr.validBootId(a) && Vrr.validBootId(b), "uuid boot ids valid");
+        no(Vrr.validBootId(""), "empty boot id invalid");
+        no(Vrr.validBootId("short"), "short boot id invalid");
+        no(Vrr.validBootId("g".repeat(36)), "non-hex boot id invalid");
+        no(Vrr.validBootId("a".repeat(65)), "long boot id invalid");
+        no(Vrr.rebooted(a, a, 0, 0), "same boot id is not a reboot");
+        yes(Vrr.rebooted(a, a.toUpperCase(java.util.Locale.ROOT), 0, 0) == false, "case-insensitive boot id");
+        yes(Vrr.rebooted(a, b, 0, 0), "different boot id is a reboot");
+        yes(Vrr.rebooted("", b, 0, 0) == false, "missing previous id cannot compare ids");
+        // stamps: System.currentTimeMillis() - elapsedRealtime(); one minute of clock jitter is tolerated
+        yes(Vrr.rebooted("", "", 1_000_000_000L, 1_000_001_000L) == false, "1 s stamp drift is not a reboot");
+        yes(Vrr.rebooted("", "", 1_000_000_000L, 1_010_000_000L), "10 min stamp jump is a reboot");
+        yes(Vrr.rebooted("bad-id", "also-bad", 1_000_000_000L, 900_000_000L), "clock moved back = reboot");
+        no(Vrr.rebooted("", "", 0, 1_000_000_000L), "no previous stamp is not a reboot");
+        no(Vrr.rebooted(null, null, 0, 0), "null boot data is not a reboot");
+
+        // --- shortcut extra whitelist and floor normalisation
+        is(Vrr.shortcutOf(Vrr.SC_SMOOTH), "smooth");
+        is(Vrr.shortcutOf(Vrr.SC_REAPPLY), "reapply");
+        is(Vrr.shortcutOf(Vrr.SC_DIAG), "diag");
+        is(Vrr.shortcutOf("reapply "), "");
+        is(Vrr.shortcutOf("../../etc"), "");
+        is(Vrr.shortcutOf("SMOOTH"), "");
+        is(Vrr.shortcutOf(null), "");
+        is(Vrr.normalizeFloor(0), 0);
+        is(Vrr.normalizeFloor(-1), 0);
+        is(Vrr.normalizeFloor(1), 60);
+        is(Vrr.normalizeFloor(30), 60);
+        is(Vrr.normalizeFloor(60), 60);
+        is(Vrr.normalizeFloor(120), 60);
+        yes(Vrr.validSettingValue(Vrr.K_FORCE_PAD, "60"), "floor 60 allowed");
+        no(Vrr.validSettingValue(Vrr.K_FORCE_PAD, "30"), "floor 30 not offered");
+        yes(Vrr.validStoredValue(Vrr.K_FORCE_PAD, "30"), "device-stored floor 30 restorable");
+
+        // --- config size cap: a >1MB JSON is refused before parsing (linear, bounded)
+        final Vrr.Patch big = Vrr.patch("{" + " ".repeat(Vrr.CONFIG_MAX) + "}");
+        no(big.ok, "oversized config refused");
+        is(big.error, "too_long");
+        is(Vrr.inspect(" ".repeat(Vrr.CONFIG_MAX + 1)).error, "too_long");
+        yes(Vrr.patch(STOCK).ok, "normal config still patches");
     }
 
     private static void redos() {
@@ -913,6 +1001,7 @@ public class VrrTest {
         revote();
         mask();
         perApp();
+        v005();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

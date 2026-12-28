@@ -1,6 +1,6 @@
 # ColorOS 17 (OPD2515) 120Hz · TouchIdle 메모
 
-이 문서는 SmoothOS v0.0.4가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
+이 문서는 SmoothOS v0.0.5가 ColorOS 17.0.1.201 (OPPO Pad Mini OPD2515)의 터치 유휴(TouchIdle, OTI) 주사율 강등과 비루팅 주사율 제어를 다루는 방법과 한계를 정리합니다. **OPD2515 실기기(순정/임시 루팅)에서는 아직 검증하지 않았고, 공개 자료와 코드·JVM 테스트만 근거로 합니다.** 해외 ColorOS 17 실측 자료(OnePlus 15T/15 등)에서 확인된 동작은 그렇다고 적고, OPD2515에서 같다고 단정하지 않습니다.
 
 ## 문제
 
@@ -98,6 +98,19 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **`adfr_enable`·ADFR 3.0 (문서만 기록):** `Macyear/oplus_vrr_120hz-lock`이 공개한 system_server 로그의 `oplus_vrr_config.json` 키 목록에는 `adfr_enable`이 있고, `TingYuNya/SmoothNya`는 ColorOS 17 LTPO에서 ADFR 3.0 하드웨어 1Hz 정적 강하를 Shizuku/루트로 끄는 선택 기능을 다룹니다. OPD2515에서는 실기기 미검증이고 기존 4키 패치가 `adfr_enable`을 건드리지 않으므로, v0.0.4는 키를 패치하지 않고 이 한계만 기록합니다.
 - **원본 앱 최신 동향:** `qoqoqi/android-frame-interpolation`은 0.25(2026-12-27, `2eb63c9`)가 최신이고 그 뒤 커밋·이슈는 확인되지 않았습니다. 0.25는 업데이트 확인이 응답 없이 멈추면 스스로 한 번 더 확인하고 실패 이유를 화면·진단에 남기게 고쳤고, SmoothOS v0.0.4도 첫 응답 대기를 5초로 맞추고 `Update.why`를 진단에 기록합니다. 0.23.5에서 시험했던 ColorOS 120Hz 요청(`requestRefreshRateWithToken`)은 0.24에서 실험 기능으로 내려갔고, SmoothOS는 짧게 끝나는 `service call`에 토큰이 묶이는 트랜잭션 13을 쓰지 않는 기존 결정을 유지합니다.
 
+## 실제 표시 FPS 측정 UI · 앱 바로가기 · 재부팅 감지 (v0.0.5)
+
+- **실제 표시 FPS 측정 UI:** 120Hz 페이지의 **실제 표시 FPS 측정 (SurfaceFlinger timestats)** 접기에서 `[측정 시작]`(`dumpsys SurfaceFlinger --timestats -enable`) → `[측정 결과 보기]`(`-dump -clear`, 카운터 초기화) → `[측정 끄기]`(`-disable`)를 원탭으로 실행합니다. enable/disable은 셸 없는 고정 argv(`Vrr.timestatsEnableArgv`/`timestatsDisableArgv`)이고, dump는 v0.0.4의 `OP_TIMESTATS`(고정 sh 스크립트 + `grep -m 4 -i displayRefreshRate`)를 씁니다. 브로커 op `OP_TIMESTATS_ENABLE=11`, `OP_TIMESTATS_DISABLE=12`가 추가되었습니다.
+  - **3자 대조:** `투표 상태`(앱이 마지막으로 보낸 120Hz 투표, 빠른 설정 타일과 공유) · `활성 모드 (get-active-mode)`(`cmd display get-active-mode 0`) · `실제 표시 FPS (timestats)`(`displayRefreshRate`). `Vrr.fpsVerdict(shown, active, max)`가 활성 모드 ±3 Hz면 일치, 활성 모드의 75% 미만이면 "낮음(TouchIdle SW 강등·정지 화면 의심)", 그 사이는 "다름", 활성 모드를 모르면 패널 최대의 90% 이상을 "최대에 가까움"으로 판정합니다.
+  - **해외 실측 근거:** `Macyear/oplus_vrr_120hz-lock`은 SurfaceFlinger timestats로 터치 중 `displayRefreshRate = 120 fps` → 손 뗀 뒤 4초 120 fps → 15초 60 fps를 관찰했고, 이때 `service call oplusscreenmode 4 i32 1 i32 3` 투표를 보내도 60 fps로 남았다고 기록합니다. 그래서 v0.0.5의 측정 안내는 "터치 직후와 4초 이상 손을 뗀 뒤를 각각 측정해 비교"하도록 안내하며, 자동 재투표가 항상 효과 있다고 주장하지 않습니다.
+  - `Vrr.parseTimestats`는 v0.0.5에서 소수 6자리·`(?![0-9.])` 경계를 요구해 `120.1234567` 같은 값을 부분 오독하지 않고 건너뜁니다. 출력은 64KB 상한, 0~1000 fps만 허용합니다.
+- **홈 화면 앱 바로가기 (동적, 6개 언어):** `ShortcutManager.setDynamicShortcuts`로 `120Hz 페이지 열기`(`smooth`), 저장 프리셋이 있을 때만 `앱 프리셋 재적용 (N개)`(`reapply`), `진단 요약 복사`(`diag`)를 만듭니다. 정적 `shortcuts.xml`·새 권한은 없습니다. `MainActivity`가 exported이므로 extra는 `Vrr.shortcutOf` allowlist로 검사하고, 바로가기의 프리셋 재적용은 항상 확인창을 먼저 띄웁니다.
+- **재부팅 감지(새 권한 없음):** 부팅 리시버·알림을 새로 쓰지 않고, 앱을 열 때 `/proc/sys/kernel/random/boot_id`(일반 proc 파일, 권한 불필요)를 이전 실행의 값과 비교합니다(`Vrr.rebooted`). 읽지 못하면 `System.currentTimeMillis() - SystemClock.elapsedRealtime()` 부팅 시각을 1분 지터 허용으로 비교합니다. 설정 **`재부팅 후 앱 프리셋 재적용 안내 (기본 OFF)`**를 켠 경우에만, 재부팅 후 저장 프리셋이 있으면 120Hz 페이지 위 배너(`기기가 다시 켜졌습니다. 저장한 앱 프리셋(N개)을 다시 적용할까요?` · [다시 적용]/[닫기])를 띄웁니다. 기존 매니페스트의 `RECEIVE_BOOT_COMPLETED`는 원본(보간 프로그램 부팅 후 자동 연결)의 것을 그대로 두었고 v0.0.5가 새로 쓰지 않습니다.
+- **자체 발굴 주의점 (v0.0.5):**
+  - `Lkxuii/refresh-rate-switch`: `force_pad_floor_fps`는 **스위치 의미**입니다 — `0`=50Hz, `30`·`60`·`90`·`120` 등 **0이 아닌 모든 값=60Hz**. 또한 유효 상태는 영구적이지 않아 비디오 앱 종료·앱 전환·재부팅 뒤 설정값은 남아도 실제로 50Hz로 풀릴 수 있습니다. v0.0.5는 백업 내보내기에서 이 값을 `Vrr.normalizeFloor`로 0/60으로 정규화해(기기값 30 등으로 백업 왕복이 실패하던 문제 수정) 이 의미를 앱·문서에 반영합니다.
+  - `Kangmori/Hz120Switch`: 설정 키 사다리에서 60Hz는 제공하지 않습니다(ColorOS가 값 60을 다시 올리기 때문). SmoothOS의 앱별 지정 칩은 60Hz를 지원 모드가 있을 때만 표시하며 `oplusscreenmode` 트랜잭션 12의 `rateId 2`로 보냅니다.
+  - `Macyear`: `oplus_vrr_config.json`의 `hw_lowest_rate`는 이 ROM 파서가 읽지 않는 키이고, `adfr_enable`은 여전히 패치하지 않습니다(v0.0.4 문서 유지).
+
 ## 다이얼로그/화면에서 확인하는 것
 
 - `dumpsys oplus_vrr_service`에서 `TouchIdle switch: true hw: true sw: true adfr: true`와 `TouchIdleBean{ mEnable=..., mHwEnable=..., mSwEnable=..., mTimeOut=3500, mLowestRate=60 }`을 파싱합니다. (실제 스위치는 `mEnable`, `TouchIdle switch`는 기기 능력 표시)
@@ -116,6 +129,8 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - v0.0.3의 빠른 설정 타일 표시·동작, 지원 주사율 감지, `dumpsys display` 필터 출력 형식, 전역 투표와 앱별 지정의 배타성, 글꼴 배율 상한·대화상자 렌더링은 OPD2515에서 확인 전입니다.
 - v0.0.4의 앱별 프리셋 원탭 재적용과 앱별 성공/거부 요약, `dumpsys SurfaceFlinger --timestats`의 `displayRefreshRate` 출력 형식·`-enable` 동작, 업데이트 리다이렉트 allowlist 동작은 OPD2515에서 확인 전입니다.
 - `oplus_vrr_config.json`의 `adfr_enable`은 패치하지 않으며, ADFR 3.0 정적 1Hz 강하는 OPD2515에서 확인하지 않았습니다.
+- v0.0.5의 실제 표시 FPS 측정 UI(`-enable`/`-dump -clear`/`-disable` 동작, `displayRefreshRate` 출력 형식, `fpsVerdict` 판정), 동적 바로가기 표시, 재부팅 배너(`boot_id` 비교)는 OPD2515에서 확인 전입니다.
+- 재부팅 배너는 앱을 열 때만 동작하며 기본 OFF입니다. 부팅 직후 알림은 새 권한을 추가하지 않기 위해 넣지 않았습니다.
 
 ## 참고 자료
 

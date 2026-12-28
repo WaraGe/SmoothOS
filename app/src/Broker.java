@@ -125,7 +125,9 @@ public class Broker extends Binder {
         Broker b = new Broker(a[0]);
         b.unpack();
         b.load();
-        new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
+        final java.lang.Process appops = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start();
+        appops.getOutputStream().close();
+        if (!appops.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) appops.destroyForcibly();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             final java.lang.Process c = b.slot.active;
             if (c != null) c.destroy();
@@ -259,9 +261,14 @@ public class Broker extends Binder {
         } else if (code == REVOKE) {
             main.post(() -> {
                 try {
-                    new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start().waitFor();
+                    // v0.0.5 audit: no unbounded wait on the main thread; a hung pm/appops is ended after 10 s.
+                    final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start();
+                    pm.getOutputStream().close();
+                    if (!pm.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pm.destroyForcibly();
                     // and the overlay permission run() allowed at the start, back to whatever the system defaults to
-                    new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").start().waitFor();
+                    final java.lang.Process ao = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").start();
+                    ao.getOutputStream().close();
+                    if (!ao.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) ao.destroyForcibly();
                 } catch (Exception e) {
                     System.out.println("revoke: " + e);
                 }
@@ -314,6 +321,8 @@ public class Broker extends Binder {
         else if (op == Vrr.OP_ACTIVE_MODE) argv = Vrr.activeModeArgv();
         else if (op == Vrr.OP_DISPLAY_DUMP) argv = Vrr.displayDumpArgv();
         else if (op == Vrr.OP_TIMESTATS) argv = Vrr.timestatsArgv();
+        else if (op == Vrr.OP_TIMESTATS_ENABLE) argv = Vrr.timestatsEnableArgv();
+        else if (op == Vrr.OP_TIMESTATS_DISABLE) argv = Vrr.timestatsDisableArgv();
         else argv = null;
         if (argv == null) {
             b.putInt("exit", -2);
@@ -321,14 +330,30 @@ public class Broker extends Binder {
             b.putString("err", "op-or-args");
             return b;
         }
+        // v0.0.5 audit: one bounded, synchronized sink; stderr is merged into stdout so an unread stderr pipe can
+        // never fill and block a chatty command until the timeout. A timed-out or interrupted wait really ends the child.
+        final class Out {
+            private final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+
+            synchronized void add(byte[] x, int n) {
+                final int room = 256 * 1024 - buf.size();
+                if (room > 0) buf.write(x, 0, Math.min(n, room));
+            }
+
+            synchronized String text() {
+                return buf.toString(java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
+        final Out out = new Out();
+        java.lang.Process started = null;
         try {
-            final java.lang.Process p = new ProcessBuilder(argv).start();
+            final java.lang.Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
+            started = p;
             p.getOutputStream().close();
-            final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             final Thread ro = new Thread(() -> {
                 final byte[] buf = new byte[8192];
                 try (InputStream in = p.getInputStream()) {
-                    for (int n; (n = in.read(buf)) > 0; ) if (out.size() < 256 * 1024) out.write(buf, 0, n);
+                    for (int n; (n = in.read(buf)) > 0; ) out.add(buf, n);
                 } catch (java.io.IOException ignored) {
                 }
             });
@@ -337,18 +362,31 @@ public class Broker extends Binder {
             final boolean done = p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS);
             if (!done) {
                 p.destroy();
+                try {
+                    if (!p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+                } catch (InterruptedException ie) {
+                    p.destroyForcibly();
+                    Thread.currentThread().interrupt();
+                }
                 b.putInt("exit", -1);
-                b.putString("out", out.toString("UTF-8"));
+                b.putString("out", out.text());
                 b.putString("err", "timeout");
                 return b;
             }
             ro.join(800);
             b.putInt("exit", p.exitValue());
-            b.putString("out", out.toString("UTF-8"));
+            b.putString("out", out.text());
             b.putString("err", "");
-        } catch (Exception e) {
+        } catch (InterruptedException ie) {
+            if (started != null) started.destroyForcibly();
+            Thread.currentThread().interrupt();
             b.putInt("exit", -3);
-            b.putString("out", "");
+            b.putString("out", out.text());
+            b.putString("err", "interrupted");
+        } catch (Exception e) {
+            if (started != null) started.destroyForcibly();
+            b.putInt("exit", -3);
+            b.putString("out", out.text());
             b.putString("err", String.valueOf(e));
         }
         return b;
@@ -708,7 +746,8 @@ public class Broker extends Binder {
         if (more != null) for (String k : more.keySet()) if (k.matches("FG_[A-Z0-9_]+")) p.environment().put(k, more.getString(k));
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
-        final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
+        final Object dbg = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log");
+        final String[] debug = (dbg == null ? "" : String.valueOf(dbg)).split(",");
         final boolean log = "1".equals(debug[0]);
         if (log) p.environment().put("FG_TRACE", "1");
         for (int k = 1; log && k < debug.length; ++k) if (debug[k].matches("FG_[A-Z0-9_]+")) p.environment().put(debug[k], "1");  // Live's own switches only, never LD_PRELOAD and the like
@@ -769,22 +808,36 @@ public class Broker extends Binder {
         }).start();
     }
 
-    /** The words of a system service, or "" after ten seconds or without the right to ask. */
+    /** The words of a system service, or "" after ten seconds or without the right to ask. Output is capped at 256 KiB. */
     static String ask(String... command) {
+        java.lang.Process p = null;
         try {
-            final java.lang.Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            p = new ProcessBuilder(command).redirectErrorStream(true).start();
             p.getOutputStream().close();
+            final java.lang.Process child = p;
             final Thread limit = new Thread(() -> {
                 SystemClock.sleep(10000);
-                p.destroy();
+                child.destroy();
+                if (child.isAlive()) child.destroyForcibly();
             });
             limit.setDaemon(true);
             limit.start();
             final java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
             final byte[] part = new byte[16384];
-            for (int n; (n = p.getInputStream().read(part)) > 0; ) b.write(part, 0, n);
+            try (InputStream in = p.getInputStream()) {
+                for (int n; (n = in.read(part)) > 0; ) {
+                    final int room = 256 * 1024 - b.size();
+                    if (room > 0) b.write(part, 0, Math.min(n, room));
+                }
+            }
+            p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS);
             return b.toString("UTF-8");
+        } catch (InterruptedException e) {
+            if (p != null) p.destroyForcibly();
+            Thread.currentThread().interrupt();
+            return "";
         } catch (Exception e) {
+            if (p != null) p.destroyForcibly();
             return "";
         }
     }

@@ -40,7 +40,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.0.4";
+    static final String VERSION = "0.0.5";
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;
@@ -128,15 +128,21 @@ public class Update extends JobService {
             final HttpURLConnection h = open(at);
             h.setConnectTimeout(wait);
             h.setReadTimeout(wait);
-            final int code = h.getResponseCode();
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                final String to = h.getHeaderField("Location");
+            try {
+                final int code = h.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    final String to = h.getHeaderField("Location");
+                    h.disconnect();
+                    if (to == null || downloadUrl(to) == null) throw new IOException("redirect");
+                    at = to;
+                    continue;
+                }
+                return h;
+            } catch (IOException | RuntimeException e) {
+                // v0.0.5 audit: a failed response code read must not leak the connection/socket.
                 h.disconnect();
-                if (to == null || downloadUrl(to) == null) throw new IOException("redirect");
-                at = to;
-                continue;
+                throw e;
             }
-            return h;
         }
         throw new IOException("redirect-loop");
     }
@@ -207,10 +213,13 @@ public class Update extends JobService {
                 why = "no-apk-asset";
                 return null;
             }
-            final String notes = o.optString("body", "");
+            // v0.0.5 audit: org.json's optString turns a JSON null into the literal "null"; treat that as absent.
+            String notes = o.optString("body", "");
+            if ("null".equals(notes)) notes = "";
+            final String page = o.optString("html_url", RELEASES + "tag/v" + tag);
             prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
                     .putString("latestNotes", notes.length() > 4000 ? notes.substring(0, 4000) : notes)
-                    .putString("latestPage", o.optString("html_url", RELEASES + "tag/v" + tag)).apply();
+                    .putString("latestPage", page.startsWith("https://github.com/") ? page : RELEASES + "tag/v" + tag).apply();
             return "ok";
         } catch (Exception e) {
             why = e.getMessage() == null || e.getMessage().isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -440,6 +449,7 @@ public class Update extends JobService {
     public static class Result extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent i) {
+            if (c == null || i == null) return;
             final int id = i.getIntExtra(SESSION, -1);
             final android.content.SharedPreferences sp = prefs(c);
             if (id < 0 || id != sp.getInt(SESSION, -1)) return;
