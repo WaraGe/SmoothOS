@@ -213,24 +213,27 @@ final class ColorOs {
             }
             // v0.0.5 audit: a NaN/absurd rate must not poison maxHz through Math.max.
             final float cur = d.getRefreshRate();
-            hz = cur > 0f && !Float.isNaN(cur) && cur <= 1000f ? cur : 0f;
+            final float nextHz = cur > 0f && !Float.isNaN(cur) && cur <= 1000f ? cur : 0f;
             float mx = 0;
+            float[] rates = new float[0];
             final Display.Mode[] modes = d.getSupportedModes();
             if (modes != null) {
-                final float[] rates = new float[modes.length];
+                final float[] found = new float[modes.length];
                 int n = 0;
                 for (Display.Mode m : modes) {
                     if (m == null) continue;
                     final float r = m.getRefreshRate();
                     if (r > 0f && !Float.isNaN(r) && r <= 1000f) {
-                        rates[n++] = r;
+                        found[n++] = r;
                         mx = Math.max(mx, r);
                     }
                 }
-                supportedHZ = java.util.Arrays.copyOf(rates, n);
-            } else {
-                supportedHZ = new float[0];
+                rates = java.util.Arrays.copyOf(found, n);
             }
+            // v0.1.3 audit: publish hz, supportedHZ and maxHz together at the end, so an exception half-way through
+            // can never leave a mixed old/new snapshot for the once-a-second UI refresh.
+            hz = nextHz;
+            supportedHZ = rates;
             maxHz = mx;
         } catch (RuntimeException ignored) {
         }
@@ -413,12 +416,13 @@ final class ColorOs {
      */
     static float readBatteryTempC(Context c) {
         try {
+            if (c == null) return Float.NaN;
             final long now = android.os.SystemClock.elapsedRealtime();
             // v0.1.2: cache the failure (NaN) too, so an unavailable sensor is not re-queried every second. No lock held
             // around the IPC: a benign duplicate read is better than blocking the main thread behind another thread.
             if (batteryTempAt > 0 && now >= batteryTempAt && now - batteryTempAt < 20_000L)
                 return batteryTempC;
-            final Intent i = c.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            final Intent i = c.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             float v = Float.NaN;
             if (i != null) {
                 final int t = i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
@@ -983,10 +987,12 @@ final class ColorOs {
     }
 
     private static Result restoreSettingsLocked(Context c, String... keys) {
+        if (keys == null) return new Result(false, Lang.s("s_values_noorig"), false);  // v0.1.3 audit: null keys
         final SharedPreferences p = prefs(c);
         boolean any = false;
         final StringBuilder bad = new StringBuilder();
         for (String k : keys) {
+            if (k == null) continue;
             final String orig = p.getString(PREF_ORIG + k, null);
             if (orig == null) continue;
             any = true;
@@ -1053,6 +1059,28 @@ final class ColorOs {
             if (key == null || !key.startsWith(PREF_APP_RATE)) continue;
             final String pkg = key.substring(PREF_APP_RATE.length());
             if (x.getValue() instanceof Integer && Vrr.validPreset(pkg, (Integer) x.getValue())) ++n;
+            e.remove(key);
+        }
+        e.apply();
+        return n;
+    }
+
+    /**
+     * v0.1.3: forgets only the appRate.* presets of the given packages (the uninstalled apps the user confirmed).
+     * Installed app presets, the global 120 Hz vote, settings, theme and language stay as they are.
+     */
+    static int clearPresets(Context c, java.util.Collection<String> packages) {
+        if (c == null || packages == null || packages.isEmpty()) return 0;
+        final SharedPreferences p = prefs(c);
+        final Map<String, ?> all = p.getAll();
+        final SharedPreferences.Editor e = p.edit();
+        int n = 0;
+        for (String pkg : packages) {
+            if (pkg == null || !Vrr.validPackage(pkg)) continue;
+            final String key = PREF_APP_RATE + pkg;
+            if (!all.containsKey(key)) continue;
+            final Object v = all.get(key);
+            if (v instanceof Integer && Vrr.validPreset(pkg, (Integer) v)) ++n;
             e.remove(key);
         }
         e.apply();
@@ -1173,6 +1201,12 @@ final class ColorOs {
         if (!ota.isEmpty()) b.append(", ota ").append(ota);
         b.append("\n");
         b.append(Lang.ko("- 현재 주사율: ")).append(String.format(java.util.Locale.ROOT, "%.1f Hz / 최대 %.1f Hz", hz, maxHz)).append("\n");
+        final float batteryC = readBatteryTempC(c);
+        final boolean batterySane = !Float.isNaN(batteryC) && batteryC >= -40f && batteryC <= 100f;
+        b.append(Lang.ko("- 배터리: ")).append(batterySane ? String.format(java.util.Locale.ROOT, "%.1f°C", batteryC) : Lang.ko("미확인")).append("\n");
+        if (Vrr.thermalCaution(batteryC)) {
+            b.append(Lang.ko("  발열 보호 주의: 배터리 40°C 이상 — 시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄세요.\n"));
+        }
         final String modes = Vrr.formatHzList(supportedHZ);
         b.append(Lang.ko("- 지원 주사율(Display.getSupportedModes): ")).append(modes.isEmpty() ? Lang.ko("확인 불가") : modes)
                 .append(Lang.ko(" (최대 ")).append(String.format(java.util.Locale.ROOT, "%.0f Hz", maxHz)).append(Lang.ko(")\n"));
@@ -1443,30 +1477,42 @@ final class ColorOs {
         if (!acquire()) return new Result(false, Lang.s("s_working"), false);
         lastProblem = "";
         try {
+            // v0.1.3 audit: sanitise a hand-built Config too (parseBackup already checks these), so an invalid theme,
+            // language, cooldown or range can never be written to settings or reach Lang.set.
+            final String theme = java.util.Arrays.asList(Vrr.THEMES).contains(cfg.theme) ? cfg.theme : "system";
+            final String language = java.util.Arrays.asList(Vrr.LANGUAGES).contains(cfg.language) ? cfg.language : "system";
+            final int cooldown = Math.max(5, Math.min(600, cfg.revoteCooldownSec));
+            final int floor = Vrr.normalizeFloor(cfg.forcePadFloorFps);
+            final int peak = Math.max(0, Math.min(165, cfg.peakRefreshRate));
+            int min = Math.max(0, Math.min(165, cfg.minRefreshRate));
+            if (min > 0 && peak > 0 && min > peak) min = peak;
+            final int user = Math.max(0, Math.min(165, cfg.userRefreshRate));
+            final int custom = Math.max(0, Math.min(7, cfg.oplusCustomizeScreenRefreshRate));
             final SharedPreferences.Editor e = prefs(c).edit();
-            e.putString("theme", cfg.theme).putString("language", cfg.language)
+            e.putString("theme", theme).putString("language", language)
                     .putBoolean("updatePopup", cfg.updatePopup).putBoolean("autoRevote", cfg.autoRevote)
                     .putBoolean("peakOne", cfg.peakOne)
-                    .putInt("revoteCooldownSec", cfg.revoteCooldownSec).apply();
+                    .putInt("revoteCooldownSec", cooldown).apply();
             // v0.0.4: restore the saved per-app presets too (replacing the current list); the user re-applies them with the top button.
             final SharedPreferences.Editor pe = prefs(c).edit();
             for (String k : new java.util.ArrayList<>(prefs(c).getAll().keySet()))
                 if (k != null && k.startsWith(PREF_APP_RATE)) pe.remove(k);
             int presets = 0;
-            for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
+            if (cfg.appRates != null) for (Map.Entry<String, Integer> x : cfg.appRates.entrySet()) {
+                if (presets >= Vrr.APP_PRESET_MAX) break;
                 if (x.getKey() == null || x.getValue() == null) continue;
                 if (!Vrr.validPreset(x.getKey(), x.getValue())) continue;
                 pe.putInt(PREF_APP_RATE + x.getKey(), x.getValue());
                 ++presets;
             }
             pe.apply();
-            Lang.set(cfg.language);
+            Lang.set(language);
             final Map<String, String> vals = new LinkedHashMap<>();
-            vals.put(Vrr.K_FORCE_PAD, String.valueOf(cfg.forcePadFloorFps));
-            vals.put(Vrr.K_PEAK, cfg.peakOne ? "1" : String.valueOf(cfg.peakRefreshRate));
-            vals.put(Vrr.K_MIN, cfg.peakOne ? "1" : String.valueOf(cfg.minRefreshRate));
-            vals.put(Vrr.K_USER, String.valueOf(cfg.userRefreshRate));
-            vals.put(Vrr.K_OPLUS, String.valueOf(cfg.oplusCustomizeScreenRefreshRate));
+            vals.put(Vrr.K_FORCE_PAD, String.valueOf(floor));
+            vals.put(Vrr.K_PEAK, cfg.peakOne ? "1" : String.valueOf(peak));
+            vals.put(Vrr.K_MIN, cfg.peakOne ? "1" : String.valueOf(min));
+            vals.put(Vrr.K_USER, String.valueOf(user));
+            vals.put(Vrr.K_OPLUS, String.valueOf(custom));
             Link.send();
             final Result r = applySettingsLocked(c, vals);
             final String base = r.ok ? Lang.s("s_backup_ok") : Lang.s("s_backup_ok") + " " + Lang.ko("(주사율 설정은 나중에 적용: ") + r.message + ")";

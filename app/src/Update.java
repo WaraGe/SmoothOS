@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.1.2";
+    static final String VERSION = "0.1.3";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -56,8 +56,11 @@ public class Update extends JobService {
     }
 
     static void cancelOld(Context c) {
-        c.getSystemService(JobScheduler.class).cancel(ID);
-        c.getSystemService(NotificationManager.class).cancel(ID);
+        if (c == null) return;  // v0.1.3 audit: null context/service must not crash LinkProvider.onCreate
+        final JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js != null) js.cancel(ID);
+        final NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(ID);
     }
 
     @Override
@@ -367,7 +370,7 @@ public class Update extends JobService {
                 }
                 progress = 100;
                 hand(app, apk);
-            } catch (Exception e) {
+            } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
                 final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
                 problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
                 busy = false;

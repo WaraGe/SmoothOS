@@ -1,5 +1,54 @@
 # 변경 내역
 
+## 0.1.3 (2026-12-28)
+
+`v0.1.2` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 13). **미설치 앱 프리셋만 일괄 정리(확인 창·최대 20개+외 N개)**, **120Hz 페이지·진단·통합 보고서의 배터리 온도 한 줄과 40°C 발열 캡션**, **자체 발굴 1건(qoqoqi v0.25 README — 뜨거울 때 120Hz 유지 끄기)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**
+
+### 새 기능
+
+- **미설치 앱 프리셋만 일괄 정리 (`[미설치 프리셋 정리 (N개)]`, v0.1.3):**
+  - `appRate.*` 프리셋 중 실제로 `PackageManager.NameNotFoundException`으로 확인된 미설치 앱이 1개 이상일 때만 앱별 주사율 접기에 버튼을 표시합니다(`Vrr.uninstalledPresets`, `MainActivity.pruneCandidates`). 설치 여부는 `NameNotFoundException`만 미설치로 보고 제한·오류(`RuntimeException`)는 설치됨으로 보수 처리하며, 화면을 다시 열 때 캐시를 비워 다시 확인합니다.
+  - 탭하면 순수 `#FFFFFF`/`#000000` 불투명 `Ui.dialog`에 지울 패키지 목록을 보여 줍니다. 최대 20개(`Vrr.PRUNE_LIST_MAX`)를 `• 패키지명`으로 나열하고 나머지는 `… 외 N개`(`s_preset_prune_more`, 6개 언어)로 표시합니다(`Vrr.pruneListText`). 패키지명은 control 문자를 제거하고 80자로 자릅니다.
+  - 확인하면 `ColorOs.clearPresets(context, packages)`가 그 패키지들의 `appRate.*`만 삭제합니다. **설치된 앱 프리셋·전역 120Hz 투표·자동 재투표·주사율 설정·테마·언어는 그대로**이며, 기기의 시스템 메모리에 이미 보낸 지정은 기존과 같이 재부팅 전까지 남습니다. 결과는 `미설치 프리셋 N개를 정리했습니다.`로 알립니다.
+- **배터리 온도 한 줄 표시 (v0.1.3, 발열 주의 연동·권한 추가 없음):**
+  - 기존 `ColorOs.readBatteryTempC()`(권한 없는 `ACTION_BATTERY_CHANGED` 스티키 브로드캐스트, 20초 캐시) 값을 **120Hz 페이지 상태 요약**(`smoothBattery`)·**진단 요약**(`diagnoseLocked`, `- 배터리: XX.X°C`)·**통합 상태 보고서**(`Vrr.stateReport`, `StatusIn.batteryTempC`)에 `배터리 XX.X°C`로 간결하게 표시합니다(`Vrr.batteryLine`/`batteryTempText`). 읽기 실패·비정상 값은 `미확인`으로 표시합니다.
+  - 40°C 이상(`Vrr.thermalCaution`)이면 **발열 보호 주의 캡션**(`s_battery_heat_caption`, 6개 언어)을 120Hz 페이지·통합 보고서·진단 요약에 붙여 “시스템이 화면을 60Hz로 제한할 수 있으니 뜨거운 동안은 자동 재투표를 잠시 끄세요”라고 안내합니다. 새 권한은 없습니다.
+- **자체 발굴 (`web_search` 1회 — 원리만 참고, 코드 미복사) — 뜨거울 때 120Hz 유지 끄기 (v0.1.3):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) **v0.25** README 문제 해결 표는 “The device gets too hot → Home → **Keep 120 Hz** off — Lets the system go down to 60 Hz when hot. 60 fps games are not interpolated meanwhile.”라고 안내합니다(검색 시점 2026-12-28 최신은 여전히 **0.25**, 2026-12-27).
+  - 반영: 위 발열 보호 캡션에 “뜨거운 동안은 자동 재투표를 잠시 끄세요”를 넣어, 발열 시에는 120Hz를 계속 되밀지 말고 시스템이 60Hz로 내려가도록 두는 편을 안내합니다. 출처는 `docs/COLOROS.md`·`THIRD_PARTY.md`·이 릴리스 노트에 기록했습니다.
+
+### 보안·파서·UI/UX 심층 감사 (발견·수정)
+
+- **Vrr.java**
+  - `clean`/`foldSpaces`가 유효한 서로게이트 쌍(이모지)까지 서로게이트로 보고 지워 앱 이름 검색·정리에서 이모지가 사라지던 결함 수정 — 이제 유효한 쌍은 그대로 보존하고 외톨이 반쪽만 제거합니다.
+  - `Vrr.mask` 보강: xAI(`xai-`), Groq(`gsk_`), Perplexity(`pplx-`), Linear(`lin_api_`), Replicate(`r8_`), Neon(`npg_`), Supabase(`sbp_`), Vercel(`vercel_`), Docker(`dckr_pat_`/`dckr_oat_`), DigitalOcean OAuth(`doo_v1_`), Mailgun(`key-`+32 hex), Twilio Account SID(`AC`+32 hex), 점으로 구분한 Cisco MAC(`aabb.ccdd.eeff`), 국제 형식 한국 휴대전화(`+82 10-1234-5678`).
+  - 새 순수 함수 `uninstalledPresets`, `pruneListText`, `batteryTempText`, `batteryLine`, `batteryHeatCaption`; `StatusIn.batteryTempC`와 통합 보고서 배터리 줄. `Vrr.VERSION_CODE = 13`.
+  - `Vrr.clip`의 서로게이트 경계·JSON 파서 엄격성(`depth`, 비유한 숫자, 중복 키, 외톨이 서로게이트, 뒤따르는 쓰레기)·`parseHistory` 8KB 복구·`evaluateDoctor`는 재점검 결과 위 결함 외 추가 문제 없음.
+- **ColorOs.java**
+  - `readDisplay`가 `hz`를 먼저 쓰고 `supportedHZ`/`maxHz`를 뒤에 쓰던 부분 갱신을 지역 변수 계산 후 한 번에 게시하도록 수정(예외 시 이전·새 값이 섞이지 않음).
+  - `restoreSettingsLocked(c, (String[]) null)` NPE 가드, `importConfig`가 수작업 `Config`의 theme/language/cooldown/floor/peak/min/user/oplus/appRates를 정제·범위 제한·128개 상한으로 저장하도록 보강, `readBatteryTempC(null)` 가드, `getApplicationContext()`로 스티키 브로드캐스트 읽기.
+  - `clearPresets(c, Collection<String>)` 추가(지정 패키지의 `appRate.*`만 삭제), `diagnoseLocked`에 배터리 줄·40°C 캡션 추가.
+- **Broker.java**
+  - `onTransact(STATUS)`가 바인더 스레드에서 읽는 `autoRevote`·`revoteCooldownSec`·`lastRevoteAt`·`revoteWindowStart`·`revotesInWindow`·`revotesTotal`·`curHz`·`maxHz`·`captureAfterRevote`를 `volatile`로 바꿔 안전하게 게시.
+  - `run(a)`의 `a[0]` 인자 가드, `set(Bundle)`의 null 번들 가드.
+- **Update.java**
+  - 다운로드 작업 스레드가 `Exception`만 잡아 `Error`에서 `busy`가 영구히 true로 남던 문제를 `Exception | Error`로 수정. `cancelOld`의 null context/JobScheduler/NotificationManager 가드.
+- **Shortcuts.java**
+  - `ShortcutManager.setDynamicShortcuts(list)`가 `false`를 반환해도 성공으로 기록해 영구히 재시도하지 않던 문제 수정 — 실패 시 60초 뒤 재시도합니다.
+- **SmoothOsTileService.java**
+  - 타일 연타 시 `working` 검사·설정 경합으로 두 번 투표가 나갈 수 있던 문제를 `AtomicBoolean.compareAndSet`으로 수정. su 미확인 경로에서 앱 열기 전에 작업 플래그를 해제하고, 작업 스레드 시작 실패 시에도 플래그가 고착되지 않게 했습니다.
+- **MainActivity.java**
+  - 앱 필터 칩의 초기 `check()`가 목록·안내 뷰 생성 전에 리스너를 불러 이전 빌드의 뷰를 만지던 순서를 목록 생성 뒤로 이동.
+  - 배터리 한 줄·발열 캡션·미설치 프리셋 정리 버튼/확인 창/후보 계산 연결, 통합 보고서 입력에 배터리 추가.
+  - `act`/`reread` 작업 스레드 생성 실패 시 `acting`/`rereading` 플래그 고착 방지.
+- **Glossary.java** — 재점검 결과 추가 결함 없음.
+
+### 정직한 한계
+
+- OPD2515 순정/임시 루팅 실기기에서 여전히 검증하지 않았습니다. `[미설치 프리셋 정리 (N개)]` 버튼·확인 창(최대 20개+외 N개)과 삭제 동작, 120Hz 페이지 상태 요약의 `배터리 XX.X°C` 줄·40°C 발열 캡션, 진단 요약·통합 보고서의 배터리 줄의 360dp/태블릿 가로 레이아웃과 TalkBack은 기기 확인이 필요합니다.
+- 배터리 온도를 못 읽으면 `미확인`으로 표시하며, 40°C 기준은 일반적 배터리 발열 보호 구간을 보수적으로 잡은 값이지 기기의 열 정책 API를 읽은 것이 아닙니다(새 권한 없음).
+- 미설치 판정은 `NameNotFoundException`만 미설치로 보고 제한·오류는 설치됨으로 처리합니다. 정리는 사용자가 확인한 뒤에만 해당 `appRate.*`만 지우며, 설치된 앱 프리셋·전역 120Hz 투표·설정은 건드리지 않습니다.
+
 ## 0.1.2 (2026-12-28)
 
 `v0.1.1` 바로 위에 업데이트할 수 있는 패치 버전입니다(versionCode 12). **앱별 프리셋 필터 칩(전체/지정됨/미지정·개수·미설치 표시)**, **120Hz Doctor 요약 배지와 필터 개수 연동**, **자체 발굴 1건(배터리 40°C 이상 발열 보호 주의 — qoqoqi 0.24)**, **보안·파서·UI/UX 심층 감사**를 담았습니다. **OPD2515 실기기 검증은 이번에도 하지 않았습니다.**

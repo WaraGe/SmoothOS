@@ -54,15 +54,17 @@ public class Broker extends Binder {
     String chosen = "";  // for the engine, which alone knows what it means (Choices.words)
     boolean fps, fpsSmall;
     // SmoothOS: automatic 120 Hz vote when the screen drops during interpolation, and its guards.
-    boolean autoRevote = true;
-    int revoteCooldownSec = 20;
-    long lastRevoteAt, revoteWindowStart;
-    int revotesInWindow, revotesTotal;
-    float curHz, maxHz = 120f;
+    // v0.1.3 audit: the app reads these from a binder thread in onTransact(STATUS), while tick() writes them on the
+    // main thread; volatile gives that snapshot a safe publication instead of a stale or torn view.
+    volatile boolean autoRevote = true;
+    volatile int revoteCooldownSec = 20;
+    volatile long lastRevoteAt, revoteWindowStart;
+    volatile int revotesInWindow, revotesTotal;
+    volatile float curHz, maxHz = 120f;
     /** v0.1.0: automatic re-vote exponential back-off (1→2→4→8 min) and the rate right after the last re-vote. */
     final Vrr.RevoteBackoff backoff = new Vrr.RevoteBackoff();
     volatile float lastRevoteHz = -1f;
-    boolean captureAfterRevote;
+    volatile boolean captureAfterRevote;
     /** v0.0.8: the last display wake state update() read; auto re-vote only while the screen is really on. */
     volatile boolean screenAwake;
 
@@ -127,6 +129,7 @@ public class Broker extends Binder {
     private static void run(String[] a) throws Throwable {
         Looper.prepareMainLooper();
         if (Process.myUid() != 2000 && Process.myUid() != 0) throw new SecurityException("start this from adb");
+        if (a == null || a.length < 1 || a[0] == null || a[0].isEmpty()) throw new IllegalArgumentException("apk path missing");  // v0.1.3 audit
         stopOthers();
         Broker b = new Broker(a[0]);
         b.unpack();
@@ -554,6 +557,7 @@ public class Broker extends Binder {
     }
 
     void set(Bundle b) {
+        if (b == null) return;  // v0.1.3 audit: never let a null message crash the main looper
         final String words = b.getString("chosen", "");
         // v0.0.6 audit: a missing/null "chosen" was an NPE; a mode outside OFF/ON/GAMES counts as OFF.
         final boolean changed = words != null && !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");

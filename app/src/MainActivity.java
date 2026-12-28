@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
     // SmoothOS: ColorOS 17 refresh-rate work (no root and temporary root)
     private TextView smoothBadge, smoothSu, smoothTouch, smoothMount, smoothRate, smoothModes, smoothActual, smoothNote, smoothResult, smoothKeys,
             smoothDiag, smoothRevoteStats, smoothCmdView, smoothUpd, smoothCredit, smoothAppNone, smoothAppResult, smoothAppModes, smoothAppVoteWarn,
-            smoothPresetNote;
+            smoothPresetNote, smoothBattery, smoothBatteryCaption;
     // v0.1.0: automatic re-vote back-off stage/next-retry lines and its reset button
     private TextView smoothBackoffStatus, smoothBackoffNote;
     private Button smoothBackoffReset;
@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
     private Switch smoothRebootNotice;
     // v0.0.6: 120Hz Doctor card, app-list search and clear-all presets
     private TextView smoothDocFirst, smoothDocEmpty, smoothDocLast, smoothSubTopNote, smoothDocTapHint;
-    private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear;
+    private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
     private RadioGroup smoothDocFilter, smoothAppFilter;
@@ -603,6 +603,12 @@ public class MainActivity extends Activity {
         smoothActual = Ui.text(this, "", 14, Ui.TEXT);
         smoothActual.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         in.addView(smoothActual); Ui.gap(smoothActual, 4);
+        // v0.1.3: one-line battery temperature from the permission-free sticky battery broadcast (hidden caption unless hot).
+        smoothBattery = Ui.text(this, "", 14, Ui.TEXT);
+        in.addView(smoothBattery); Ui.gap(smoothBattery, 2);
+        smoothBatteryCaption = Ui.note(this, in, "", 2);
+        smoothBatteryCaption.setTextColor(Ui.WARN);
+        smoothBatteryCaption.setVisibility(View.GONE);
         // v0.1.0: honest re-vote back-off stage and next allowed automatic re-vote time (six languages).
         smoothBackoffStatus = Ui.text(this, "", 14, Ui.TEXT);
         smoothBackoffStatus.setTextIsSelectable(true);
@@ -761,7 +767,6 @@ public class MainActivity extends Activity {
             appFilterSel = id - APP_FILTER;
             applyAppFilter();
         });
-        smoothAppFilter.check(APP_FILTER + appFilterSel);
         smoothAppSearchNone = Ui.note(this, f2b, "", 6);
         smoothAppSearchNone.setVisibility(View.GONE);
         smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
@@ -776,6 +781,9 @@ public class MainActivity extends Activity {
         smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 8);
         smoothAppList = Ui.column(this);
         f2b.addView(smoothAppList); Ui.gap(smoothAppList, 4);
+        // v0.1.3 audit: select the filter only after the list and notes exist, so the first listener call never
+        // touches views left over from the previous build.
+        smoothAppFilter.check(APP_FILTER + appFilterSel);
         final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
         f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
         smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
@@ -822,6 +830,11 @@ public class MainActivity extends Activity {
         smoothPresetClear = Ui.button(this, f2b, Lang.f("s_preset_clear", 0), false);
         Ui.gap(smoothPresetClear, 18);
         smoothPresetClear.setOnClickListener(v -> confirmClearPresets());
+        // v0.1.3: shown only while at least one saved preset belongs to an app confirmed uninstalled on this device.
+        smoothPresetPrune = Ui.button(this, f2b, Lang.f("s_preset_prune", 0), false);
+        Ui.gap(smoothPresetPrune, 8);
+        smoothPresetPrune.setVisibility(View.GONE);
+        smoothPresetPrune.setOnClickListener(v -> confirmPruneUninstalled());
 
         // 2c) Real displayed FPS measurement (v0.0.5): timestats on -> read & clear -> off, compared with the vote
         //     and cmd display get-active-mode so "vote sent" / "mode active" / "fps really shown" sit side by side.
@@ -1203,6 +1216,32 @@ public class MainActivity extends Activity {
         }, Lang.s("s_cancel"));
     }
 
+    /** v0.1.3: saves whose package is confirmed uninstalled (NameNotFoundException); other errors stay installed. */
+    private java.util.List<String> pruneCandidates() {
+        return Vrr.uninstalledPresets(ColorOs.appRates(this), this::isInstalledCached);
+    }
+
+    /**
+     * v0.1.3: removes only the appRate.* presets of apps confirmed uninstalled. An opaque Ui.dialog lists the packages
+     * to delete (at most 20, then "… and N more"); installed presets, the global 120 Hz vote and settings stay.
+     */
+    private void confirmPruneUninstalled() {
+        final java.util.List<String> pkgs = pruneCandidates();
+        if (pkgs.isEmpty()) {
+            Toast.makeText(this, Lang.s("s_preset_prune_none"), Toast.LENGTH_LONG).show();
+            refreshSmooth();
+            return;
+        }
+        final String body = Lang.f("s_preset_prune_msg", pkgs.size()) + "\n\n" + Vrr.pruneListText(pkgs, Vrr.PRUNE_LIST_MAX)
+                + "\n\n" + Lang.s("s_preset_prune_keep");
+        Ui.dialog(this, Lang.s("s_preset_prune_q"), body, Lang.s("s_preset_prune_btn"), () -> {
+            final int removed = ColorOs.clearPresets(getApplicationContext(), pkgs);
+            smoothMessage = Lang.f("s_preset_prune_ok", removed);
+            Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
     /** A snapshot value for display: mount on/off in words, "null" as unset, unknown as the app's unknown word. */
     private static String histValue(int code, String v) {
         if (v == null || v.isEmpty() || "?".equals(v)) return Lang.s("s_unknown");
@@ -1357,6 +1396,7 @@ public class MainActivity extends Activity {
             in.revotesNote = rn.toString();
         }
         in.device = ColorOs.deviceEnv();
+        in.batteryTempC = ColorOs.readBatteryTempC(this);
         return in;
     }
 
@@ -1414,23 +1454,29 @@ public class MainActivity extends Activity {
         acting = true;
         smoothMessage = Lang.s("s_working");
         refreshSmooth();
-        new Thread(() -> {
-            ColorOs.Result r;
-            try {
-                r = work.call();
-            } catch (Exception e) {
-                r = new ColorOs.Result(false, String.valueOf(e), false);
-            }
-            final ColorOs.Result got = r;
-            main.post(() -> {
-                acting = false;
-                if (isFinishing() || isDestroyed()) return;
-                smoothMessage = got.message;
-                if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", Vrr.clip(got.message, 1000)).apply();
-                Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
-                refresh();
-            });
-        }, "smoothos-act").start();
+        try {
+            new Thread(() -> {
+                ColorOs.Result r;
+                try {
+                    r = work.call();
+                } catch (Exception e) {
+                    r = new ColorOs.Result(false, String.valueOf(e), false);
+                }
+                final ColorOs.Result got = r;
+                main.post(() -> {
+                    acting = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    smoothMessage = got.message;
+                    if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", Vrr.clip(got.message, 1000)).apply();
+                    Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
+                    refresh();
+                });
+            }, "smoothos-act").start();
+        } catch (RuntimeException | Error e) {  // v0.1.3 audit: a thread that cannot start must not leave acting stuck
+            acting = false;
+            smoothMessage = String.valueOf(e);
+            refreshSmooth();
+        }
     }
 
     private void reread() {
@@ -1438,20 +1484,26 @@ public class MainActivity extends Activity {
         rereading = true;
         smoothMessage = Lang.s("s_reading");
         refreshSmooth();
-        new Thread(() -> {
-            ColorOs.diagnose(getApplicationContext());
-            main.post(() -> {
-                rereading = false;
-                if (isFinishing() || isDestroyed()) { copyDiagAfterReread = false; return; }
-                smoothMessage = "";
-                if (copyDiagAfterReread) {
-                    copyDiagAfterReread = false;
-                    if (ColorOs.diag == null || ColorOs.diag.isEmpty()) Toast.makeText(this, Lang.s("s_diag_none"), Toast.LENGTH_LONG).show();
-                    else copy(Lang.s("s_diag_copied"), ColorOs.diag);
-                }
-                refresh();
-            });
-        }, "smoothos-diag").start();
+        try {
+            new Thread(() -> {
+                ColorOs.diagnose(getApplicationContext());
+                main.post(() -> {
+                    rereading = false;
+                    if (isFinishing() || isDestroyed()) { copyDiagAfterReread = false; return; }
+                    smoothMessage = "";
+                    if (copyDiagAfterReread) {
+                        copyDiagAfterReread = false;
+                        if (ColorOs.diag == null || ColorOs.diag.isEmpty()) Toast.makeText(this, Lang.s("s_diag_none"), Toast.LENGTH_LONG).show();
+                        else copy(Lang.s("s_diag_copied"), ColorOs.diag);
+                    }
+                    refresh();
+                });
+            }, "smoothos-diag").start();
+        } catch (RuntimeException | Error e) {
+            rereading = false;
+            smoothMessage = "";
+            refreshSmooth();
+        }
     }
 
     private void copy(String toast, String text) {
@@ -1571,6 +1623,15 @@ public class MainActivity extends Activity {
         Ui.say(smoothTouch, Lang.s("s_status_touchidle") + ": " + touch);
         Ui.say(smoothMount, Lang.s("s_status_mount") + ": " + (!rooted ? Lang.s("s_unknown") + " (" + Lang.s("s_badge_noroot") + ")" : ColorOs.mounted ? Lang.s("s_applied") + " (bind-mount)" : Lang.s("s_not_applied")));
         Ui.say(smoothRate, Lang.s("s_status_rate") + ": " + String.format(Locale.ROOT, "%.0f Hz / %.0f Hz", ColorOs.hz, ColorOs.maxHz));
+        if (smoothBattery != null) {
+            final float batteryC = ColorOs.readBatteryTempC(this);
+            Ui.say(smoothBattery, Vrr.batteryLine(batteryC));
+            final String batteryHeat = Vrr.batteryHeatCaption(batteryC);
+            if (smoothBatteryCaption != null) {
+                Ui.show(smoothBatteryCaption, !batteryHeat.isEmpty());
+                if (!batteryHeat.isEmpty()) Ui.say(smoothBatteryCaption, batteryHeat);
+            }
+        }
         final String modeList = Vrr.formatHzList(ColorOs.supportedHZ);
         final String maxStr = String.format(Locale.ROOT, "%.0f Hz", ColorOs.maxHz);
         Ui.say(smoothModes, modeList.isEmpty() ? Lang.s("s_modes_unknown") : Lang.f("s_modes_supported", modeList, maxStr));
@@ -1647,6 +1708,18 @@ public class MainActivity extends Activity {
             Ui.say(smoothFpsResult, "");
         }
         fillAppList(Link.games());
+        // v0.1.3: show [미설치 프리셋 정리 (N개)] only when at least one saved preset's app is confirmed uninstalled.
+        if (smoothPresetPrune != null) {
+            final java.util.List<String> prune = pruneCandidates();
+            final boolean showPrune = !prune.isEmpty();
+            Ui.show(smoothPresetPrune, showPrune);
+            if (showPrune) {
+                Ui.say(smoothPresetPrune, Lang.f("s_preset_prune", prune.size()));
+                final boolean canPrune = !ColorOs.busy;
+                smoothPresetPrune.setEnabled(canPrune);
+                smoothPresetPrune.setAlpha(canPrune ? 1f : .45f);
+            }
+        }
         renderDoctor();
         renderHistory();
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);

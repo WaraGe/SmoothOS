@@ -54,7 +54,10 @@ final class Shortcuts {
             add(app, list, "open120", Lang.s("s_sc_120_short"), Lang.s("s_sc_120"), Vrr.SC_SMOOTH);
             if (n > 0 && list.size() < max) add(app, list, "reapply", Lang.s("s_sc_reapply_short"), Lang.f("s_sc_reapply", n), Vrr.SC_REAPPLY);
             if (list.size() < max) add(app, list, "diag", Lang.s("s_sc_diag_short"), Lang.s("s_sc_diag"), Vrr.SC_DIAG);
-            sm.setDynamicShortcuts(list);
+            if (!sm.setDynamicShortcuts(list)) {  // v0.1.3 audit: false is a failure; retry instead of marking it shown
+                retryAtElapsed = now + 60_000L;
+                return;
+            }
             shown = key;
             retryAtElapsed = 0;
         } catch (RuntimeException e) {

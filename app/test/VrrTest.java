@@ -402,14 +402,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MiB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 12"), "export writes versionCode 12: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 13"), "export writes versionCode 13: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 12,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 12", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 13,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 13", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 12", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 13", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 12", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 13", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1634,8 +1634,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 12);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 12"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 13);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 13"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1648,7 +1648,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1970,8 +1970,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 12);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 12"), "versionCode 12 in export");
+        is(Vrr.VERSION_CODE, 13);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 13"), "versionCode 13 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1982,7 +1982,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names 0.1.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names 0.1.2 in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2193,12 +2193,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title is v0.1.2");
-        yes(Lang.s("s_credit_text").contains("v0.1.2"), "credit text names v0.1.2");
+        yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title is v0.1.3");
+        yes(Lang.s("s_credit_text").contains("v0.1.3"), "credit text names v0.1.3");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_credit_text").contains("v0.1.2"), "credit text names v0.1.2 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.1.2"), "what's new title names v0.1.2 in " + code);
+            yes(Lang.s("s_credit_text").contains("v0.1.3"), "credit text names v0.1.3 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.1.3"), "what's new title names v0.1.3 in " + code);
         }
         Lang.set("system");
 
@@ -2682,6 +2682,134 @@ public class VrrTest {
         is(h.entries.size(), Vrr.HISTORY_MAX);
     }
 
+    private static void v013() {
+        // --- v0.1.3: six-language strings for the prune button/dialog and battery line/caption
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            for (String key : new String[]{"s_status_battery", "s_battery_heat_caption", "s_preset_prune", "s_preset_prune_q",
+                    "s_preset_prune_msg", "s_preset_prune_keep", "s_preset_prune_more", "s_preset_prune_btn", "s_preset_prune_ok",
+                    "s_preset_prune_none"}) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.1.3 key " + key + " in " + code);
+            }
+            yes(Lang.f("s_status_battery", "31.5°C").contains("31.5°C"), "battery line format in " + code);
+            yes(Lang.f("s_preset_prune", 3).contains("3"), "prune count format in " + code);
+            yes(Lang.f("s_preset_prune_msg", 2).contains("2"), "prune message count in " + code);
+            yes(Lang.f("s_preset_prune_more", 4).contains("4"), "prune more count in " + code);
+            yes(Lang.f("s_preset_prune_ok", 5).contains("5"), "prune ok count in " + code);
+            yes(Lang.s("s_battery_heat_caption").contains("40") && Lang.s("s_battery_heat_caption").contains("60"),
+                    "heat caption names 40 C and 60 Hz in " + code);
+        }
+        Lang.set("ko");
+        is(Vrr.batteryTempText(31.46f), "31.5°C");
+        is(Vrr.batteryTempText(-40f), "-40.0°C");
+        is(Vrr.batteryTempText(Float.NaN), Lang.s("s_doc_state_unknown"));
+        is(Vrr.batteryTempText(100.1f), Lang.s("s_doc_state_unknown"));
+        is(Vrr.batteryLine(31.5f), "배터리 31.5°C");
+        is(Vrr.batteryLine(Float.NaN), "배터리 미확인");
+        is(Vrr.batteryHeatCaption(39.9f), "");
+        is(Vrr.batteryHeatCaption(Float.NaN), "");
+        yes(Vrr.batteryHeatCaption(40f).contains("60Hz") && Vrr.batteryHeatCaption(45f).contains("40°C"), "heat caption at 40 C or more");
+        is(Vrr.batteryHeatCaption(100.1f), "");
+
+        // --- v0.1.3: battery line and thermal caption in the unified status report
+        final Vrr.StatusIn coolRep = new Vrr.StatusIn();
+        coolRep.now = 1000L;
+        coolRep.version = "0.1.3";
+        coolRep.batteryTempC = 31.5f;
+        final String coolText = Vrr.stateReport(coolRep);
+        yes(coolText.contains("배터리 31.5°C"), "report includes the battery line: " + coolText);
+        no(coolText.contains(Lang.s("s_battery_heat_caption")), "cool report has no heat caption");
+        final Vrr.StatusIn hotRep = new Vrr.StatusIn();
+        hotRep.now = 1000L;
+        hotRep.version = "0.1.3";
+        hotRep.batteryTempC = 42.3f;
+        final String hotText = Vrr.stateReport(hotRep);
+        yes(hotText.contains("배터리 42.3°C") && hotText.contains(Lang.s("s_battery_heat_caption")), "hot report carries the caption");
+        final Vrr.StatusIn unkRep = new Vrr.StatusIn();
+        unkRep.now = 1000L;
+        unkRep.version = "0.1.3";
+        unkRep.batteryTempC = Float.NaN;
+        yes(Vrr.stateReport(unkRep).contains("배터리 " + Lang.s("s_doc_state_unknown")), "unreadable battery says unconfirmed");
+
+        // --- v0.1.3: uninstalledPresets picks only valid saved presets whose package is confirmed missing
+        final java.util.TreeMap<String, Integer> rates = new java.util.TreeMap<>();
+        rates.put("com.gone.two", Vrr.RATE_90);
+        rates.put("com.keep.one", Vrr.RATE_120);
+        rates.put("com.gone.three", Vrr.RATE_60);
+        rates.put("com.bad.x", Vrr.RATE_OFF);  // invalid preset (release) is not a saved preset
+        final java.util.List<String> missing = Vrr.uninstalledPresets(rates, p -> p.equals("com.keep.one"));
+        is(missing.size(), 2);
+        is(missing.get(0), "com.gone.three");
+        is(missing.get(1), "com.gone.two");
+        yes(Vrr.uninstalledPresets(null, p -> false).isEmpty(), "null rates have no candidates");
+        is(Vrr.uninstalledPresets(rates, null).size(), 3);
+        yes(Vrr.uninstalledPresets(rates, p -> true).isEmpty(), "all installed means no candidates");
+        // cap at APP_PRESET_MAX
+        final java.util.TreeMap<String, Integer> many = new java.util.TreeMap<>();
+        for (int i = 0; i < Vrr.APP_PRESET_MAX + 20; ++i) many.put(String.format(java.util.Locale.ROOT, "com.a%03d", i), Vrr.RATE_120);
+        is(Vrr.uninstalledPresets(many, p -> false).size(), Vrr.APP_PRESET_MAX);
+
+        // --- v0.1.3: pruneListText lists at most 20 packages, then one localized "… and N more" line
+        final java.util.ArrayList<String> list = new java.util.ArrayList<>();
+        for (int i = 0; i < 25; ++i) list.add(String.format(java.util.Locale.ROOT, "com.gone%02d", i));
+        final String listText = Vrr.pruneListText(list, Vrr.PRUNE_LIST_MAX);
+        is((int) listText.chars().filter(ch -> ch == '•').count(), 20);
+        yes(listText.contains(Lang.f("s_preset_prune_more", 5)), "prune list says 5 more: " + listText);
+        yes(!listText.contains("com.gone24"), "the 26th package is left to the count");
+        is((int) Vrr.pruneListText(list, 2).chars().filter(ch -> ch == '•').count(), 2);
+        yes(Vrr.pruneListText(list, 2).contains(Lang.f("s_preset_prune_more", 23)), "custom max reports the rest");
+        final java.util.List<String> shortList = java.util.Arrays.asList("com.a.b", "com.c.d");
+        is(Vrr.pruneListText(shortList, 20), "• com.a.b\n• com.c.d");
+        is(Vrr.pruneListText(null, 20), "");
+        is(Vrr.pruneListText(java.util.Collections.emptyList(), 20), "");
+        yes(!Vrr.pruneListText(java.util.Arrays.asList("com.evil\u0001pkg"), 20).contains("\u0001"), "control chars cleaned in prune list");
+        is(Vrr.pruneListText(java.util.Arrays.asList("x".repeat(500)), 20).split("\n")[0].length(), 83);
+
+        // --- v0.1.3 audit: valid surrogate pairs (emoji in app names) survive clean/foldSpaces; lone halves are dropped
+        is(Vrr.foldSpaces("게임😀 앱"), "게임😀 앱");
+        is(Vrr.clean("a😀b"), "a😀b");
+        is(Vrr.foldSpaces("a😀b"), "a😀b");
+        is(Vrr.foldSpaces("😀"), "😀");
+        is(Vrr.foldSpaces("a\uD800b"), "a b");
+        is(Vrr.foldSpaces("a\uDC00b"), "a b");
+        is(Vrr.clean("a\uD800b"), "a b");
+        is(Vrr.clean("a\uDC00b"), "a b");
+        is(Vrr.clean("  게임 😀  앱  "), "게임 😀 앱");
+        is(Vrr.foldSpaces("게임\u3000😀\u00A0앱"), "게임 😀 앱");
+        yes(Vrr.appMatches("😀", "com.a.b", "게임😀앱"), "search finds an emoji app name");
+        is(Vrr.foldSpaces("\uD800"), "");
+        yes(Vrr.appMatches("😀\uD800", "com.a.b", "게임😀앱"), "a lone surrogate half in the query is dropped, the pair still matches");
+
+        // --- v0.1.3 audit: mask additions (tokens assembled at runtime, never written as literals)
+        final String gsk = cat("gsk_", "abcdefghijklmnopqrstuvwx123456");
+        final String xai = cat("xai-", "abcdefghijklmnopqrstuvwx123456");
+        final String pplx = cat("pplx-", "abcdefghijklmnopqrstuvwx123456");
+        final String lin = cat("lin_api_", "abcdefghijklmnopqrstuvwx123456");
+        final String r8 = cat("r8_", "abcdefghijklmnopqrstuvwx123456");
+        final String npg = cat("npg_", "abcdefghijklmnopqrstuvwx123456");
+        final String sbp = cat("sbp_", "abcdefghijklmnopqrstuvwx123456");
+        final String vercel = cat("vercel_", "abcdefghijklmnopqrstuvwx123456");
+        final String dckr = cat("dckr_pat_", "abcdefghijklmnopqrstuvwx123456");
+        final String mkey = cat("key-", "0123456789abcdef0123456789abcdef");
+        final String acsid = cat("AC", "0123456789abcdef0123456789abcdef");
+        final String tok = Vrr.mask("a " + gsk + " b " + xai + " c " + pplx + " d " + lin + " e " + r8 + " f " + npg
+                + " g " + sbp + " h " + vercel + " i " + dckr + " j " + mkey + " k " + acsid + " end");
+        yes(!tok.contains(gsk) && !tok.contains(xai) && !tok.contains(pplx) && !tok.contains(lin) && !tok.contains(r8)
+                && !tok.contains(npg) && !tok.contains(sbp) && !tok.contains(vercel) && !tok.contains(dckr)
+                && !tok.contains(mkey) && !tok.contains(acsid), "v0.1.3 tokens masked: " + tok);
+        yes(tok.endsWith(" end") && tok.startsWith("a [token] b [token]"), "v0.1.3 token text around masked: " + tok);
+        final String phone = Vrr.mask("tel +82 10-1234-5678 and +82-10-9876-5432 end");
+        no(phone.contains("1234-5678") || phone.contains("9876-5432"), "international Korean mobile numbers masked: " + phone);
+        final String mac = Vrr.mask("mac aabb.ccdd.eeff end");
+        no(mac.contains("aabb.ccdd.eeff"), "dotted Cisco MAC masked: " + mac);
+        final String keep = "key-value AC power 2026-12-28 ver 0.1.3 +82 ok";
+        is(Vrr.mask(keep), keep);
+
+        // --- v0.1.3 audit: valid emoji pairs stay in appRowAbout's cleaned package text (control chars still gone)
+        no(Vrr.appRowAbout("com.evil\u0001pkg", Vrr.RATE_120, true).contains("\u0001"), "control chars still cleaned in row");
+    }
+
     private static java.util.Map<String, Integer> hostilePresets(int n) {
         final java.util.HashMap<String, Integer> m = new java.util.HashMap<>();
         for (int i = 0; i < n; ++i) {
@@ -2705,7 +2833,8 @@ public class VrrTest {
                 "mask json key long", "mask json pairs repeated", "mask ipv6 zone long", "mask whsec long",
                 "mask pypi long", "mask url query long", "mask landline long", "mask amex long",
                 "mask discord webhook long", "mask url userinfo huge", "mask biz number long", "doctorRowFixText hostile presets", "docRowDialogText huge",
-                "mask ntn long", "mask secret legacy long", "mask google refresh long", "mask dotted phone long", "mask ipv6 trailing colons"};
+                "mask ntn long", "mask secret legacy long", "mask google refresh long", "mask dotted phone long", "mask ipv6 trailing colons",
+                "mask gsk long", "mask xai long", "mask dotted mac long", "mask intl phone long", "mask twilio sid long", "pruneListText huge"};
         final Runnable[] works = {
                 () -> Vrr.mask(a200),
                 () -> Vrr.mask("z".repeat(200000) + "=x"),
@@ -2807,7 +2936,17 @@ public class VrrTest {
                 () -> Vrr.mask("secret_" + a200),
                 () -> Vrr.mask("1//0" + a200),
                 () -> Vrr.mask("010.1234.5678 ".repeat(20000)),
-                () -> Vrr.mask("fe80::".repeat(40000))};
+                () -> Vrr.mask("fe80::".repeat(40000)),
+                () -> Vrr.mask("gsk_" + a200),
+                () -> Vrr.mask("xai-" + a200),
+                () -> Vrr.mask("aabb.ccdd.".repeat(25000)),
+                () -> Vrr.mask("+82 10-1234-5678 ".repeat(12000)),
+                () -> Vrr.mask("AC" + "0123456789abcdef".repeat(12500)),
+                () -> {
+                    final java.util.ArrayList<String> huge = new java.util.ArrayList<>();
+                    for (int i = 0; i < 2000; ++i) huge.add("x".repeat(500));
+                    Vrr.pruneListText(huge, Vrr.PRUNE_LIST_MAX);
+                }};
         is(works.length, names.length);
         long max = 0;
         String slow = "";
@@ -2855,6 +2994,7 @@ public class VrrTest {
         v010();
         v011();
         v012();
+        v013();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

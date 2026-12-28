@@ -16,7 +16,8 @@ import android.service.quicksettings.TileService;
  * does not crash: it opens the app so the user can connect.
  */
 public class SmoothOsTileService extends TileService {
-    private static volatile boolean working;
+    // v0.1.3 audit: an atomic flag closes the check-then-set race when the tile is tapped twice quickly.
+    private static final java.util.concurrent.atomic.AtomicBoolean working = new java.util.concurrent.atomic.AtomicBoolean();
 
     @Override
     public void onTileAdded() {
@@ -30,59 +31,68 @@ public class SmoothOsTileService extends TileService {
 
     @Override
     public void onClick() {
-        if (working) return;
         final Context ctx = getApplicationContext();
         ensureInit(ctx);
+        if (!working.compareAndSet(false, true)) return;
         if (Link.alive() || (ColorOs.rootChecked && ColorOs.rootOk)) {
             vote(ctx);
             return;
         }
         if (ColorOs.rootChecked) {  // checked and no su: the app says how to connect
+            working.set(false);
             openApp();
             return;
         }
         // v0.0.6 audit: the root state had not been looked at in this process yet (the tile used to say "helper
         // needed" even with su granted). Check it off the main thread, then vote or open the app.
-        working = true;
         show();
-        new Thread(() -> {
-            ColorOs.Result r = null;
-            boolean can;
-            try {
-                can = ColorOs.checkRoot(true);
-            } catch (RuntimeException e) {
-                can = false;
-            }
-            if (can) {
+        try {
+            new Thread(() -> {
+                ColorOs.Result r = null;
+                boolean can;
                 try {
-                    r = ColorOs.vote(ctx, !ColorOs.voteOn(ctx));
-                } catch (RuntimeException ignored) {
+                    can = ColorOs.checkRoot(true);
+                } catch (RuntimeException e) {
+                    can = false;
                 }
-            }
-            finish(r, r == null || !r.ok);  // v0.0.7 audit: a failed vote after su was granted must open the app with the reason
-        }, "smoothos-tile-vote").start();
+                if (can) {
+                    try {
+                        r = ColorOs.vote(ctx, !ColorOs.voteOn(ctx));
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+                finish(r, r == null || !r.ok);  // v0.0.7 audit: a failed vote after su was granted must open the app with the reason
+            }, "smoothos-tile-vote").start();
+        } catch (RuntimeException | Error e) {  // v0.1.3 audit: a thread that cannot start must not leave the tile stuck
+            working.set(false);
+            show();
+        }
     }
 
     /** Sends the global 120 Hz vote and shows the honest result on the tile. */
     private void vote(Context ctx) {
         final boolean want = !ColorOs.voteOn(ctx);
-        working = true;
         show();
-        new Thread(() -> {
-            ColorOs.Result r = null;
-            try {
-                r = ColorOs.vote(ctx, want);
-            } catch (RuntimeException ignored) {
-                // keep the panel alive; show() below puts the honest last state back
-            } finally {
-                finish(r, r == null || !r.ok);
-            }
-        }, "smoothos-tile-vote").start();
+        try {
+            new Thread(() -> {
+                ColorOs.Result r = null;
+                try {
+                    r = ColorOs.vote(ctx, want);
+                } catch (RuntimeException ignored) {
+                    // keep the panel alive; show() below puts the honest last state back
+                } finally {
+                    finish(r, r == null || !r.ok);
+                }
+            }, "smoothos-tile-vote").start();
+        } catch (RuntimeException | Error e) {
+            working.set(false);
+            show();
+        }
     }
 
     /** Back on the main thread: redraw the tile and open the app when the vote could not be sent. */
     private void finish(ColorOs.Result r, boolean failed) {
-        working = false;
+        working.set(false);
         try {
             getMainExecutor().execute(() -> {
                 show();
@@ -135,9 +145,9 @@ public class SmoothOsTileService extends TileService {
         try {
             final boolean avail = available(ctx);
             final boolean on = avail && ColorOs.voteOn(ctx);
-            t.setState(on && !working ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+            t.setState(on && !working.get() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
             final String status;
-            if (working) status = Lang.s("s_tile_working");
+            if (working.get()) status = Lang.s("s_tile_working");
             else if (!avail) status = Lang.s("s_tile_need");
             else status = on ? Lang.s("s_tile_voted") : Lang.s("s_tile_default");
             t.setLabel(status);

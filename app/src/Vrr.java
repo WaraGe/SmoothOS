@@ -47,6 +47,8 @@ final class Vrr {
     static final int APP_PRESET_MAX = 128;
     /** v0.1.2: app-list filter chips — 전체 / 지정됨 / 미지정. */
     static final int APP_FILTER_ALL = 0, APP_FILTER_ASSIGNED = 1, APP_FILTER_UNASSIGNED = 2;
+    /** v0.1.3: the confirmation dialog lists at most this many packages to prune, then "… and N more". */
+    static final int PRUNE_LIST_MAX = 20;
     /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C) at or above which the system may thermal-throttle. */
     static final float HOT_BATTERY_C = 40f;
 
@@ -78,7 +80,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 12;
+    static final int VERSION_CODE = 13;
     /** A backup JSON larger than this (1 MiB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -90,13 +92,24 @@ final class Vrr {
     static final int VOTES_PER_WINDOW = 8;
     static final int BATTERY_FLOOR = 15;
 
-    /** Removes control characters and lone surrogates and collapses every whitespace run to one space. */
+    /**
+     * Removes control characters and lone surrogates and collapses every whitespace run to one space.
+     * v0.1.3 audit: a valid surrogate pair (an emoji) is one character and is kept; only a lone half is dropped.
+     */
     static String clean(String s) {
         if (s == null) return "";
         final StringBuilder b = new StringBuilder(s.length());
         boolean gap = false;
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                if (gap) {
+                    b.append(' ');
+                    gap = false;
+                }
+                b.append(c).append(s.charAt(++i));
+                continue;
+            }
             final boolean ws = Character.isWhitespace(c) || Character.isSpaceChar(c) || c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c);
             if (ws) {
                 gap = b.length() > 0;
@@ -146,6 +159,15 @@ final class Vrr {
         boolean gap = false;
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
+            // v0.1.3 audit: keep a valid surrogate pair (emoji in an app name) instead of dropping both halves.
+            if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                if (gap) {
+                    b.append(' ');
+                    gap = false;
+                }
+                b.append(c).append(s.charAt(++i));
+                continue;
+            }
             if (Character.isWhitespace(c) || Character.isSpaceChar(c) || c < 0x20 || (c >= 0x7f && c <= 0x9f) || Character.isSurrogate(c)) {
                 gap = b.length() > 0;
                 continue;
@@ -197,6 +219,48 @@ final class Vrr {
         final StringBuilder b = new StringBuilder(pkg == null ? "" : clean(pkg));
         if (!installed) b.append(' ').append(Lang.s("s_app_uninstalled"));
         if (rateId != RATE_OFF && validRateId(rateId)) b.append('\n').append(Lang.f("s_app_assigned", rateHz(rateId) + "Hz"));
+        return b.toString();
+    }
+
+    /**
+     * v0.1.3: saved appRate presets whose package is confirmed missing (the installed predicate is false). Only valid
+     * presets count, the list is sorted by package and capped at APP_PRESET_MAX. Never mutates the map.
+     */
+    static List<String> uninstalledPresets(Map<String, Integer> rates, java.util.function.Predicate<String> installed) {
+        final List<String> out = new ArrayList<>();
+        if (rates == null || rates.isEmpty()) return out;
+        for (Map.Entry<String, Integer> e : rates.entrySet()) {
+            final String pkg = e.getKey();
+            final Integer id = e.getValue();
+            if (pkg == null || id == null || !validPreset(pkg, id)) continue;
+            if (installed != null && installed.test(pkg)) continue;
+            out.add(pkg);
+        }
+        java.util.Collections.sort(out);
+        if (out.size() > APP_PRESET_MAX) return new ArrayList<>(out.subList(0, APP_PRESET_MAX));
+        return out;
+    }
+
+    /**
+     * v0.1.3: the plain list of packages shown in the prune confirmation dialog: at most `max` (capped at
+     * PRUNE_LIST_MAX) names, then one localized "… and N more" line. Control characters are cleaned and names clipped.
+     */
+    static String pruneListText(List<String> pkgs, int max) {
+        if (pkgs == null || pkgs.isEmpty()) return "";
+        final int lim = Math.max(1, Math.min(max <= 0 ? PRUNE_LIST_MAX : max, PRUNE_LIST_MAX));
+        final StringBuilder b = new StringBuilder();
+        int shown = 0;
+        for (String pkg : pkgs) {
+            if (pkg == null) continue;
+            if (shown >= lim) break;
+            if (shown > 0) b.append('\n');
+            b.append("• ").append(clip(clean(pkg), 80));
+            ++shown;
+        }
+        int total = 0;
+        for (String pkg : pkgs) if (pkg != null) ++total;
+        final int rest = total - shown;
+        if (rest > 0) b.append('\n').append(Lang.f("s_preset_prune_more", rest));
         return b.toString();
     }
 
@@ -1838,6 +1902,22 @@ final class Vrr {
         return !Float.isNaN(tempC) && tempC >= HOT_BATTERY_C && tempC <= 100f;
     }
 
+    /** v0.1.3: "31.5°C" for a sane battery reading, or the localized unconfirmed word when it could not be read. */
+    static String batteryTempText(float tempC) {
+        if (Float.isNaN(tempC) || tempC < -40f || tempC > 100f) return Lang.s("s_doc_state_unknown");
+        return String.format(java.util.Locale.ROOT, "%.1f°C", tempC);
+    }
+
+    /** v0.1.3: the one-line battery reading ("배터리 31.5°C") shared by the 120Hz page and the unified report. */
+    static String batteryLine(float tempC) {
+        return Lang.f("s_status_battery", batteryTempText(tempC));
+    }
+
+    /** v0.1.3: the thermal-protection caption at 40 °C or hotter; empty string otherwise. */
+    static String batteryHeatCaption(float tempC) {
+        return thermalCaution(tempC) ? Lang.s("s_battery_heat_caption") : "";
+    }
+
     static String docUnset(String v) {
         return v == null || "null".equals(v) ? Lang.s("s_doc_r5_unset") : v;
     }
@@ -1936,6 +2016,8 @@ final class Vrr {
         long backoffUntil;
         String revotesNote = "";  // optional auto re-vote count / rate right after
         String device = "";
+        /** v0.1.3: battery temperature (°C), NaN when it could not be read. */
+        float batteryTempC = Float.NaN;
     }
 
     /**
@@ -1968,6 +2050,9 @@ final class Vrr {
         b.append('\n').append(Lang.s("s_report_status")).append('\n');
         b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
         b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
+        b.append(batteryLine(in.batteryTempC)).append('\n');
+        final String batteryHeat = batteryHeatCaption(in.batteryTempC);
+        if (!batteryHeat.isEmpty()) b.append(batteryHeat).append('\n');
         final String fps;
         if (in.timestatsParsed && !Float.isNaN(in.fps) && in.fps > 0f && in.fps <= 1000f) {
             fps = String.format(java.util.Locale.ROOT, "%.2f fps", in.fps) + " · "
@@ -2417,6 +2502,8 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}:){5}[0-9a-f]{2}\\b", "[mac]");
         // v0.0.6 audit: dash-separated MACs too.
         t = t.replaceAll("(?i)\\b([0-9a-f]{2}-){5}[0-9a-f]{2}\\b", "[mac]");
+        // v0.1.3 audit: Cisco-style dotted MACs (aabb.ccdd.eeff) were not covered.
+        t = t.replaceAll("(?i)\\b(?:[0-9a-f]{4}\\.){2}[0-9a-f]{4}\\b", "[mac]");
         t = t.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[ip]");
         // v0.0.8 audit: IPv6 addresses (full and :: compressed) and Korean mobile numbers were left in the clear.
         // v0.1.0 audit: IPv6 zone ids (fe80::1%wlan0) are part of the address and masked with it.
@@ -2427,6 +2514,8 @@ final class Vrr {
         t = t.replaceAll("(?i)\\b(?:[0-9a-f]{1,4}:){1,7}:(?:%[0-9A-Za-z_.-]{1,32})?(?![0-9a-f:])", "[ip]");
         // v0.1.2 audit: phone numbers written with dots (010.1234.5678 / 02.1234.5678) were missed.
         t = t.replaceAll("(?<!\\d)01[016789][.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
+        // v0.1.3 audit: international Korean mobile numbers (+82 10-1234-5678) were missed.
+        t = t.replaceAll("(?<!\\d)\\+82[-. ]?10[-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)", "[phone]");
         // v0.0.9 audit: landline numbers, mobile numbers without dashes, grouped card-like numbers and Korean RRNs.
         t = t.replaceAll("(?<!\\d)0[2-9]\\d?[.-]\\d{3,4}[.-]\\d{4}(?!\\d)", "[phone]");
         t = t.replaceAll("(?<!\\d)01[016789]\\d{7,8}(?!\\d)", "[phone]");
@@ -2460,6 +2549,12 @@ final class Vrr {
         t = t.replaceAll("\\bntn_[A-Za-z0-9]{20,}\\b", "[token]");
         t = t.replaceAll("\\bsecret_[A-Za-z0-9]{32,}\\b", "[token]");
         t = t.replaceAll("(?<![A-Za-z0-9_])1//0[A-Za-z0-9_-]{20,}", "[token]");
+        // v0.1.3 audit: xAI, Groq, Perplexity, Linear, Replicate, Neon, Supabase, Vercel, Docker and DigitalOcean OAuth
+        // tokens, Mailgun keys and Twilio account SIDs were not covered.
+        t = t.replaceAll("\\b(?:gsk|lin_api|r8|npg|sbp|vercel|dckr_pat|dckr_oat|doo_v1)_[A-Za-z0-9_-]{16,}\\b", "[token]");
+        t = t.replaceAll("\\b(?:xai|pplx)-[A-Za-z0-9_-]{16,}\\b", "[token]");
+        t = t.replaceAll("\\bkey-[0-9a-f]{32}\\b", "[token]");
+        t = t.replaceAll("\\bAC[0-9a-fA-F]{32}\\b", "[token]");
         t = t.replaceAll("\\bAIza[0-9A-Za-z_\\-]{20,}\\b", "[token]");
         t = t.replaceAll("\\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\\b", "[token]");
         t = t.replaceAll("(?i)\\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}\\b", "[token]");
