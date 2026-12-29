@@ -151,4 +151,35 @@ final class UpdateHistory {
         for (Record r : keep) b.append('\n').append('\u2022').append(' ').append(line(r));
         return b.toString();
     }
+
+    // ------------------------------------------------------------------ v0.4.6: install result, last check summary
+
+    /** v0.4.6: PackageInstaller status codes used by the install result line (same values as PackageInstaller.STATUS_*). */
+    static final int INSTALL_PENDING = -1, INSTALL_SUCCESS = 0, INSTALL_FAILURE = 1, INSTALL_BLOCKED = 2, INSTALL_ABORTED = 3;
+
+    /** v0.4.6: the kind word of an install result: installed / canceled / refused by policy / failed. */
+    static String installKind(int status) {
+        if (status == INSTALL_SUCCESS) return Lang.s("s_install_ok");
+        if (status == INSTALL_ABORTED) return Lang.s("s_install_aborted");
+        if (status == INSTALL_BLOCKED) return Lang.s("s_install_refused");
+        return Lang.s("s_install_failed");
+    }
+
+    /**
+     * v0.4.6: one card line for the last install result Update.Result received — "설치 결과 · 설치 완료 · 12-29 18:40:12"
+     * (success / canceled / refused by device policy / failed, with the sanitized reason when there is one). "" for
+     * PENDING_USER_ACTION or a time outside the sane clock range. Never throws.
+     */
+    static String installResultBlock(int status, long atMs, String rawMessage) {
+        if (status == INSTALL_PENDING || atMs <= 0L || atMs > Vrr.RevoteBackoff.MAX_TIME_MS) return "";
+        final String reason = status == INSTALL_SUCCESS || status == INSTALL_ABORTED ? "" : sanitizeError(rawMessage);
+        return Lang.s("s_install_result") + " \u00b7 " + installKind(status) + " \u00b7 " + Vrr.time(atMs)
+                + (reason.isEmpty() ? "" : " \u2014 " + reason);
+    }
+
+    /** v0.4.6: the stored last update check record (last_check / last_ok / last_error) as one line, or "" when none. */
+    static String lastSummary(long atMs, boolean ok, String rawError) {
+        if (atMs <= 0L || atMs > Vrr.RevoteBackoff.MAX_TIME_MS) return "";
+        return line(new Record(ok, atMs, ok ? "" : sanitizeError(rawError)));
+    }
 }

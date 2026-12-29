@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
     private Button smoothApply, smoothRestore, smoothReboot, smoothVoteOn, smoothVoteOff, smoothReread, smoothDiagCopy,
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
+    private Button smoothUpdHistClear;  // v0.4.6: [확인 기록 비우기] — forgets only the update check history (check_history)
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
@@ -1287,6 +1288,11 @@ public class MainActivity extends Activity {
             refresh();
         });
         smoothUpd = Ui.note(this, f7, "", 6);
+        // v0.4.6: forgets only the update check history — an opaque confirmation with the count, like the other clear buttons.
+        smoothUpdHistClear = Ui.button(this, f7, Lang.f("s_upd_hist_clear", 0), false);
+        Ui.gap(smoothUpdHistClear, 4);
+        smoothUpdHistClear.setVisibility(View.GONE);
+        smoothUpdHistClear.setOnClickListener(v -> confirmClearUpdateHistory());
 
         // 8) Credits and license
         final LinearLayout f8 = Ui.fold(this, in, "credit_list", Lang.s("s_credit_fold"));
@@ -1846,6 +1852,20 @@ public class MainActivity extends Activity {
         }, Lang.s("s_cancel"));
     }
 
+    /** v0.4.6: clears only the update check history (check_history), after an opaque confirmation that states the count. */
+    private void confirmClearUpdateHistory() {
+        final int n = Update.checkHistory().size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_update_hist_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_upd_hist_clear_q"), Lang.f("s_upd_hist_clear_msg", n), Lang.s("s_hist_clear_btn"), () -> {
+            final int removed = Update.clearCheckHistory(getApplicationContext());
+            Toast.makeText(this, Lang.f("s_upd_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
     /** v0.0.9: clears only the saved Doctor snapshots, after an opaque confirmation that states the count. */
     private void confirmClearHistory() {
         final int n = ColorOs.historyEntries(this).size();
@@ -1945,6 +1965,7 @@ public class MainActivity extends Activity {
         in.engineRecovered = Packs.recovered;
         in.doctor = ColorOs.doctor;
         in.lastCheckAt = ColorOs.lastCheckAt(this);
+        in.updateCheckLine = UpdateHistory.lastSummary(Update.lastCheckAt(), Update.lastCheckOk(), Update.lastCheckError());  // v0.4.6
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2527,9 +2548,21 @@ public class MainActivity extends Activity {
         else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + Update.why;
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
-        final String updHistory = UpdateHistory.block(Update.checkHistory());
+        final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
+        final String updHistory = UpdateHistory.block(updRecords);
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
+        // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
+        final String updInstall = Update.installResultLine();
+        if (!updInstall.isEmpty()) up += "\n" + updInstall;
         Ui.say(smoothUpd, up);
+        if (smoothUpdHistClear != null) {
+            final boolean hasHist = !updRecords.isEmpty();
+            Ui.show(smoothUpdHistClear, hasHist);
+            final boolean clearable = hasHist && !Update.checking && !Update.busy;
+            smoothUpdHistClear.setEnabled(clearable);
+            smoothUpdHistClear.setAlpha(clearable ? 1f : .45f);
+            if (hasHist) Ui.say(smoothUpdHistClear, Lang.f("s_upd_hist_clear", updRecords.size()));
+        }
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that
@@ -3243,6 +3276,7 @@ public class MainActivity extends Activity {
         }
         self[0] = Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), extra, Lang.s("s_update_now"), () -> {
             Link.prefs.edit().putString("popupSeen", v).apply();
+            Update.clearDialogToggles(this);  // v0.4.6: popup seen = install starts; old notes/SHA open states do not carry over
             Update.install(getApplicationContext());
             refresh();
         }, Lang.s("s_update_later"));
@@ -3431,9 +3465,10 @@ public class MainActivity extends Activity {
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
         final String appHistory = UpdateHistory.block(Update.checkHistory());
+        final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
                 : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + Update.why : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
-                + (appHistory.isEmpty() ? "" : "\n" + appHistory));
+                + (appHistory.isEmpty() ? "" : "\n" + appHistory) + (appInstall.isEmpty() ? "" : "\n" + appInstall));
     }
 
     /** Not connected: the one thing to do next, first. */
@@ -3503,7 +3538,8 @@ public class MainActivity extends Activity {
         Ui.say(freshTitle, t("새 버전 ", "New version ") + v);
         final boolean waiting = Update.waiting();
         final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
-        Ui.say(freshHow, Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept."));
+        final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
+        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (installLine.isEmpty() ? "" : "\n" + installLine));
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);
     }

@@ -29,8 +29,8 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 45:
-    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 45)')
+if beta != 46:
+    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 46)')
 for r in sorted(Path('.').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
         sys.exit(f'README missing version {manifest}: {r.name}')
@@ -180,7 +180,7 @@ echo "== update feed on a local fake API server"
 # v0.4.3: the pure Java UpdateFeed (release API asset selection, checksum parsing, notes summary) against a local
 # fake HTTP server, through the same Redirects.follow loop: the real Vrr rules refuse the local host before
 # connecting; a local allow-rule exercises the 302 redirect, asset selection, failure reasons and fetchSha.
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Redirects.java app/src/UpdateFeed.java app/test/UpdateFeedTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Redirects.java app/src/UpdateFeed.java app/src/UpdateHistory.java app/test/UpdateFeedTest.java
 java -cp out/test/classes dev.warage.smoothos.UpdateFeedTest
 echo "== engine files on a fake disk"
 # v0.3.6 / v0.3.7: the real Packs load / recover / customOff / take / drop / dropFailed code paths run on an in-memory FakeFs, with the smallest Android

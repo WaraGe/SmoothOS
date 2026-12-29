@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 45;
+    static final int VERSION_CODE = 46;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2894,6 +2894,8 @@ final class Vrr {
         List<SettingChange> setLog;
         /** v0.4.2: settings read-source counters this run (app ContentResolver / shell fallback); null omits the line. */
         ReadCounts reads;
+        /** v0.4.6: the persisted last update check (UpdateHistory.lastSummary: ok/failed · time — reason), "" omits. */
+        String updateCheckLine = "";
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3010,6 +3012,10 @@ final class Vrr {
         // settings get fallback (and how often the fallback worked or failed), stated honestly as counters.
         if (in.reads != null)
             b.append(settingReadSummary(in.reads.app, in.reads.shellOk, in.reads.shellFail, in.reads.skipped)).append('\n');
+        // v0.4.6: the persisted last update check (last_check / last_ok / last_error) as one honest line too — the
+        // check state used to live only in the process and vanished from the report after a restart.
+        b.append(Lang.f("s_report_update_check", in.updateCheckLine == null || in.updateCheckLine.trim().isEmpty()
+                ? Lang.s("s_report_update_none") : clip(clean(in.updateCheckLine), 200))).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
@@ -3260,8 +3266,15 @@ final class Vrr {
             final String path = u.getRawPath();
             if (!hasSafePath(path)) return null;
             if (h.equals("github.com")) return releaseDownloadPath(path) ? s : null;  // v0.4.5: tag/asset bound
-            if (h.equals("api.github.com"))
-                return path.equals("/repos/WaraGe/SmoothOS") || path.startsWith("/repos/WaraGe/SmoothOS/") ? s : null;
+            if (h.equals("api.github.com")) {
+                // v0.4.6 (PadRemote v0.1.24 cross-patch): only this repository's releases endpoints (releases,
+                // releases/latest, releases/assets/<id>) are update downloads — issues / pulls / the bare
+                // repository root under /repos/WaraGe/SmoothOS are not.
+                final String repo = "/repos/WaraGe/SmoothOS";
+                final boolean own = path.equals(repo) || path.startsWith(repo + "/");
+                final boolean releases = path.equals(repo + "/releases") || path.startsWith(repo + "/releases/");
+                return own && releases ? s : null;
+            }
             return h.equals("objects.githubusercontent.com") || h.equals("release-assets.githubusercontent.com") ? s : null;
         } catch (java.net.URISyntaxException e) {
             return null;

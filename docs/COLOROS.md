@@ -588,3 +588,12 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 
 ---
 
+## v0.4.6 (2026-12-29): 설치 준비 순수 Java화·설치 결과 카드·기록 비우기·심층 감사
+
+- **`UpdateFeed.prepareApk`·`cleanup`·`commitDownloaded`·`Fs`:** `Update.install`의 준비 경로를 장치 파일 연산 `Fs`(장치 구현 `DISK_FS`) 뒤로 옮겨 JVM에서 FakeFs + 로컬 가짜 서버로 실행합니다. 공개 체크섬과 일치하는 캐시 APK만 재사용하고(재사용 시 `.part`/`.dl` 잔여물 제거), 손상 캐시는 `.prev`를 덮지 않고 삭제하며 삭제 실패 시 `cache`로 중단합니다. `.prev` 보관·최종 이동 실패 시 복원, 심볼릭 링크 탈출 차단 `cleanup`, `News.tagVersion` 버전 정규화.
+- **`UpdateHistory.installResultBlock`·`lastSummary`, `Update.Result`·`recordInstall`·`installResultLine`·`clearInstallResult`:** 설치 결과(성공·취소·기기 정책 거부·실패 사유)를 prefs에 남겨 업데이트 카드에 한 줄로 표시(프로세스 교체 후에도 유지, 새 설치 시작 시 초기화).
+- **확인 기록 관리:** `[기록 비우기 (N건)]`(개수 표시 확인 창, `check_history`만 삭제, `Update.clearCheckHistory`), 360dp/1.15× 글꼴 예산으로 120자 사유 줄 9줄 이내 검사, `Update.clearDialogToggles`로 설치 시작·`popupSeen`에서도 `updateNotesOpen`·`updateShaOpen` 정리.
+- **심층 감사:** `Vrr.downloadUrl`의 `api.github.com` 경로를 이 저장소의 `releases` 경로만 허용(PadRemote v0.1.24 교차), `Update.check`의 `afterCheck` 큐로 확인 중 중복 요청 콜백 유실 경합 수정, 통합 상태 보고서·진단 요약에 `last_check`/`last_error` 한 줄.
+- **회귀:** `VrrTest v046`(21,123검사), `UpdateFeedTest` 253검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok.
+- **해외 동향(2026-12-29 19시경 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`·PR #68·#66·#55 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53 병합)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0·Lkxuii v2.5 변동 없음.
+- **v0.4.6 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

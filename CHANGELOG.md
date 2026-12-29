@@ -1,5 +1,34 @@
 # 변경 내역
 
+## 0.4.6 (2026-12-29)
+
+`v0.4.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 46). **`Update.install` 준비 경로 순수 Java화(`UpdateFeed.prepareApk`·`cleanup`·`commitDownloaded`·`Fs`), 설치 결과 카드 표시, 확인 기록 `[기록 비우기]`·360dp/1.15× 예산, `api.github.com` 다운로드 `releases` 경로 제한·확인 중 중복 요청 콜백 큐잉** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### ① `Update.install` 준비 경로 순수 Java화 (`UpdateFeed.prepareApk`·`cleanup`·`commitDownloaded`·`Fs`)
+
+- `UpdateFeed.Fs`(존재·길이·SHA-256·mkdirs·이동·삭제·목록·canonical)와 장치 구현 `DISK_FS`를 추가하고 `Update.install`의 캐시 재사용·손상 캐시 폐기·`.prev` 보존/복원·`cleanup`·재시도를 순수 Java로 옮겼습니다. `sha256File`은 스트리밍 SHA-256이고 파일 이름은 `News.tagVersion`으로 정규화한 `SmoothOS-<버전>.apk[.prev|.part]`입니다.
+- **실제 버그 수정:** 체크섬이 맞지 않거나 읽을 수 없는 손상 캐시 APK가 `apk → .prev` 이동으로 정상 `.prev`를 덮어쓰던 문제 → 손상 캐시는 삭제(폐기) 후 새로 받고, 삭제조차 실패하면 `cache` 사유로 중단해 `.prev`를 보존합니다. 재사용 시 남아 있던 `.part`/`.dl` 잔여물도 지웁니다. 최종 이동 실패 시 `.prev`를 APK 자리로 되돌리고(복원 실패 시 `.prev` 유지) `.part`/`.dl`을 지웁니다.
+- `cleanup(dir, Fs, keep…)`은 다른 버전의 APK·`.prev`·`.part`·`.dl`만 정리하고 정확한 유지 이름은 건드리지 않으며, 캐시 디렉터리 밖으로 향하는 심볼릭 링크는 따라가지 않습니다.
+- **`UpdateFeedTest` 166 → 253검사(+87):** FakeFs(이동·삭제 실패 주입, 심볼릭 링크 탈출) + 로컬 가짜 서버로 신규 다운로드·체크섬 일치 재사용(요청 0건)·손상 캐시 폐기와 `.prev` 보존·삭제 실패 거부(`cache`)·재시도 800ms·최종 이동 실패 `.prev` 복원과 복원 실패·`cleanup`·인자 거부·실제 규칙 연결 전 거부를 고정했습니다.
+
+### ② `Update.Result` 설치 결과 카드 표시 (`UpdateHistory.installResultBlock`)
+
+- `Update.Result`의 최종 상태(성공·취소·기기 정책 거부·실패 사유)를 `install_status`·`install_at`·`install_msg`(정제·120자 절단)로 저장하고, 업데이트 카드(120Hz 설정 상태 줄·앱 카드·홈 새 버전 카드)에 `설치 결과 · 설치 완료/설치 취소됨/기기 정책으로 거부됨/설치 실패 · 시각 — 사유` 한 줄로 표시합니다. 설치 창을 못 연 경우도 실패로 기록, 새 설치 시작 시 이전 결과 삭제.
+- 6개 언어 문자열 `s_install_result`·`s_install_ok`·`s_install_aborted`·`s_install_refused`·`s_install_failed` 추가.
+
+### ③ 확인 기록 관리·접근성
+
+- 업데이트 접이식에 `[기록 비우기 (N건)]` 버튼(개수 표시 확인 창, `check_history`만 삭제, 결과 토스트)을 추가했습니다(`Update.clearCheckHistory`). 6개 언어 `s_upd_hist_clear`·`s_upd_hist_clear_q`·`s_upd_hist_clear_msg`·`s_upd_hist_clear_ok`·`s_update_hist_none`.
+- 360dp/1.15× 글꼴 예산: 14sp·328dp 본문에서 120자 사유 줄이 6개 언어 모두 9줄 이내, 제목·사유 없는 설치 결과 줄도 예산 안에 듦을 `VrrTest v046`이 고정했습니다.
+- `updateNotesOpen`·`updateShaOpen`을 설치 시작(`Update.clearDialogToggles`)과 `popupSeen` 갱신 때도 정리합니다.
+
+### ④ 심층 감사
+
+- **`api.github.com` 다운로드 경로 제한(PadRemote v0.1.24 교차):** `Vrr.downloadUrl`이 `/repos/WaraGe/SmoothOS/releases`·`/releases/...`만 허용 — 저장소 루트·`issues`·`pulls`·`actions`·`contents` 거부. `VrrTest` 루트 허용 단언 갱신 + 경계 16종.
+- **실제 버그 수정 — 확인 중 중복 요청 콜백 유실 (`Update.check`):** 확인이 진행 중일 때 들어온 호출의 `done` 콜백이 버려지던 경합 → `afterCheck` 큐로 현재 확인 종료 시 함께 실행, 동기 실패 경로도 콜백 실행.
+- **`last_check`/`last_error` 노출:** 통합 상태 보고서(`s_report_update_check`·`s_report_update_none`)와 진단 요약에 저장된 마지막 확인 결과 한 줄(`UpdateHistory.lastSummary`).
+- `VrrTest` **20,820 → 21,123검사(+303)**, `UpdateFeedTest` 253검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 12,694참조 · 141클래스), 6개 언어 461문장 OK, `44 plans equal`. 해외 ColorOS 17 동향 2026-12-29 19시경 재확인 변동 없음. **실기기 미검증.**
+
 ## 0.4.5 (2026-12-29)
 
 `v0.4.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 45). **`Vrr.downloadUrl` GitHub 릴리스 경로 자산 바인딩(`SmoothOS-<버전>.apk`/`.sha256`·`engine-N/frame-interpolation.dll`/`.sha256`), 엔진 chunked 스트림 `maxBytes` 경계, 업데이트 확인 기록 3줄(성공/실패·시각·사유, `UpdateHistory`)과 `updateNotesOpen`/`updateShaOpen` 초기화, APK 다운로드·재시도·`.dl`/`.part` 정리·체크섬의 순수 Java `UpdateFeed.downloadApk`/`downloadWithRetries` 통합, 재시도 성공 뒤 남던 `Update.problem` 정리·최종 이동 실패 시 직전 APK 복원·확인 런타임 예외 `last_ok=false` 기록** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.

@@ -21,8 +21,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 
 /**
@@ -36,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.5";
+    static final String VERSION = "0.4.6";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -171,7 +169,25 @@ public class Update extends JobService {
     /** Only on the user's tap (or the launch popup): reads the latest release. `done` runs on the main thread. */
     static void check(Context c, Runnable done) {
         synchronized (Update.class) {
-            if (checking) return;
+            if (checking) {
+                // v0.4.6 audit: a caller that arrives while a check is already running (launch popup + the check
+                // button, or a recreated activity) used to be dropped silently — its callback never ran and the
+                // launch popup never appeared. Queue it so every caller's `done` runs when this check finishes.
+                if (done != null) {
+                    final Runnable prev = afterCheck;
+                    afterCheck = prev == null ? done : () -> {
+                        try {
+                            prev.run();
+                        } catch (RuntimeException | Error ignored) {
+                        }
+                        try {
+                            done.run();
+                        } catch (RuntimeException | Error ignored) {
+                        }
+                    };
+                }
+                return;
+            }
             checking = true;
         }
         final Context app = c.getApplicationContext();
@@ -190,39 +206,76 @@ public class Update extends JobService {
                     // card shows the last three results even after the process restarts.
                     recordCheck(app, body != null, body != null ? "" : why);
                     app.getMainExecutor().execute(() -> {
-                        checking = false;
                         if (body == null) {
                             checked = "offline";
                         } else {
                             checked = newest(app) != null ? "newer" : "same";
                         }
-                        if (done != null) done.run();  // v0.1.2 audit: a null callback used to crash the main thread
+                        final Runnable extra;
+                        synchronized (Update.class) {
+                            checking = false;  // still true while the result is applied, so a late caller is queued
+                            extra = afterCheck;
+                            afterCheck = null;
+                        }
+                        runCallbacks(done, extra);
                     });
                 } catch (Throwable e) {
                     // v0.0.9 audit: checking must never stay true forever (the buttons would be dead until a restart).
-                    checking = false;
-                    why = String.valueOf(e);
                     // v0.4.5 audit: an unexpected runtime exception is a failed check, not the previous 'newer' state;
                     // record time, last_ok=false and the reason so the history never shows only old successes.
+                    why = String.valueOf(e);
                     checked = "offline";
                     final String failed = why;
                     try {
                         recordCheck(app, false, failed);
                     } catch (RuntimeException ignored) {
                     }
+                    final Runnable extra;
+                    synchronized (Update.class) {
+                        checking = false;
+                        extra = afterCheck;
+                        afterCheck = null;
+                    }
                     try {
-                        if (done != null) app.getMainExecutor().execute(done);
+                        if (done != null || extra != null) app.getMainExecutor().execute(() -> runCallbacks(done, extra));
                     } catch (Throwable ignored) {
                     }
                 }
             }, "smoothos-update").start();
         } catch (RuntimeException | Error e) {
-            checking = false;
             why = String.valueOf(e);
             checked = "offline";
+            final Runnable extra;
+            synchronized (Update.class) {
+                checking = false;
+                extra = afterCheck;
+                afterCheck = null;
+            }
             try {
                 recordCheck(app, false, why);
             } catch (RuntimeException ignored) {
+            }
+            // v0.4.6 audit: the synchronous failure path also runs the caller's callback (it used to leave the
+            // caller waiting for a check that had already ended).
+            runCallbacks(done, extra);
+        }
+    }
+
+    /** v0.4.6: queued check callbacks the current check is holding; guarded by Update.class. */
+    private static Runnable afterCheck;
+
+    /** v0.4.6: runs each finished-check callback on its own; one throwing callback never blocks the next. */
+    private static void runCallbacks(Runnable done, Runnable extra) {
+        if (done != null) {
+            try {
+                done.run();
+            } catch (RuntimeException | Error ignored) {
+            }
+        }
+        if (extra != null) {
+            try {
+                extra.run();
+            } catch (RuntimeException | Error ignored) {
             }
         }
     }
@@ -414,16 +467,13 @@ public class Update extends JobService {
         }
         problem = "";
         final Context app = c.getApplicationContext();
+        // v0.4.6 hygiene: starting an install ends the dialog's saved expand states and the previous install result.
+        clearDialogToggles(app);
+        clearInstallResult(app);
         final Thread worker = new Thread(() -> {
             final File dir = new File(app.getCacheDir(), "updates");
-            final File apk = new File(dir, "SmoothOS-" + v + ".apk");
-            final File prev = new File(dir, "SmoothOS-" + v + ".apk.prev");
-            final File part = new File(dir, "SmoothOS-" + v + ".apk.part");
-            boolean ok = false;
+            final File apk = new File(dir, UpdateFeed.apkName(v));
             try {
-                // v0.0.7 audit: directory setup and cleanup are inside the guarded block too, so busy is never left true.
-                dir.mkdirs();
-                cleanup(dir, apk.getName(), prev.getName(), part.getName());
                 // v0.0.6 audit: check the stored addresses again before fetching (they came from an allowlisted release,
                 // but the download path must not trust a stored value blindly).
                 final String url = downloadUrl(prefs(app).getString("latestApkUrl", ""));
@@ -439,39 +489,19 @@ public class Update extends JobService {
                 // proceed without any checksum check. Refuse and retry instead of silently skipping verification.
                 if (shaListed && wantSha.isEmpty())
                     throw new IOException(t("체크섬을 받지 못했습니다.", "Could not fetch the checksum."));
-                if (apk.exists() && (wantSha.isEmpty() ? !shaListed : wantSha.equals(sha256(apk)))) {
-                    // A complete earlier download is kept and reused (only without a checksum when the release has none).
-                    progress = 100;
-                    ok = true;
-                } else {
-                    // v0.4.5: the retry loop, size cap, checksum and .dl/.part cleanup live in pure-Java
-                    // UpdateFeed.downloadWithRetries (pinned by UpdateFeedTest on a local fake server). A try that
-                    // succeeds after an earlier failure clears problem, so the card never keeps a stale failure.
-                    final UpdateFeed.Download got = UpdateFeed.downloadWithRetries(url, part, MAX_APK, wantSha, 3, 15000,
-                            Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url",
-                            (p, a) -> {
-                                attempt = a;
-                                progress = p;
-                            },
-                            (a, why, pause) -> problem = why,
-                            android.os.SystemClock::sleep);
-                    if (!got.ok)
-                        throw new IOException(got.why == null || got.why.isEmpty() ? "download" : got.why);
-                    if (apk.exists()) Files.move(apk.toPath(), prev.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    try {
-                        Files.move(part.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    } catch (IOException | RuntimeException e) {
-                        // v0.4.5 audit: when the final move fails, put the previous APK back where the app looks for it
-                        // instead of leaving only the .prev copy behind.
-                        try {
-                            if (!apk.exists() && prev.isFile()) Files.move(prev.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        } catch (IOException | RuntimeException ignored) {
-                        }
-                        throw e;
-                    }
-                    problem = "";
-                    ok = true;
-                }
+                // v0.4.6: directory setup, cleanup, cache reuse / corrupt-cache discard, the retry loop, size cap,
+                // checksum, .dl/.part cleanup and the .prev backup / restore all live in pure-Java
+                // UpdateFeed.prepareApk (pinned by UpdateFeedTest on a fake filesystem and a local fake server).
+                final UpdateFeed.Prep prep = UpdateFeed.prepareApk(dir, v, shaListed, wantSha, url, MAX_APK, 3, 15000,
+                        Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url", UpdateFeed.DISK_FS,
+                        (p, a) -> {
+                            attempt = a;
+                            progress = p;
+                        },
+                        (a, why, pause) -> problem = why,
+                        android.os.SystemClock::sleep);
+                if (!prep.ok) throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
+                problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
                 progress = 100;
                 hand(app, apk);
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
@@ -479,6 +509,7 @@ public class Update extends JobService {
                 problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 try {
+                    final File part = new File(dir, UpdateFeed.partName(v));
                     part.delete();
                     new File(part.getPath() + ".dl").delete();
                 } catch (RuntimeException ignored) {
@@ -496,21 +527,83 @@ public class Update extends JobService {
         }
     }
 
-    /** v0.0.4: removes stale .part/.dl temp files and leftovers of other versions; keeps only this version's apk and .prev. */
-    private static void cleanup(File dir, String keepApk, String keepPrev, String keepPart) {
-        final String[] names = dir.list();
-        if (names == null) return;
-        for (String name : names) {
-            if (name.equals(keepApk) || name.equals(keepPrev) || name.equals(keepPart) || name.equals(keepPart + ".dl")) continue;
-            if (name.endsWith(".part") || name.endsWith(".dl") || name.endsWith(".prev") || (name.startsWith("SmoothOS-") && name.endsWith(".apk"))) {
-                final File f = new File(dir, name);
-                // never follow a symlink out of the cache directory
-                try {
-                    if (f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)) f.delete();
-                } catch (IOException ignored) {
-                }
-            }
+    // ------------------------------------------------------------------ v0.4.6: install result, check-history management
+
+    /** v0.4.6: clears the update dialog's saved expand states (updateNotesOpen, updateShaOpen) — a stale open state
+     * must not carry over from the previous release when an install starts or the popup is marked as seen. */
+    static void clearDialogToggles(Context c) {
+        if (c == null) return;
+        try {
+            prefs(c).edit().remove("updateNotesOpen").remove("updateShaOpen").apply();
+        } catch (RuntimeException ignored) {
         }
+    }
+
+    /**
+     * v0.4.6: records what Android's PackageInstaller said about our session (success, canceled by the user, refused
+     * by device policy, or failed with a reason) so the update card shows it — also after the process was replaced
+     * by a successful update. Never throws.
+     */
+    private static void recordInstall(Context c, int status, String message) {
+        if (c == null) return;
+        try {
+            final long now = System.currentTimeMillis();
+            if (now <= 0L || now > Vrr.RevoteBackoff.MAX_TIME_MS) return;
+            final String msg = status == UpdateHistory.INSTALL_SUCCESS ? "" : UpdateHistory.sanitizeError(message);
+            prefs(c).edit().putInt("install_status", status).putLong("install_at", now).putString("install_msg", msg).apply();
+        } catch (RuntimeException ignored) {
+            // a preference failure must never crash the installer broadcast receiver
+        }
+    }
+
+    /** v0.4.6: starts a new install attempt — the previous install result no longer describes the card. */
+    static void clearInstallResult(Context c) {
+        if (c == null) return;
+        try {
+            prefs(c).edit().remove("install_status").remove("install_at").remove("install_msg").apply();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** v0.4.6: the last install result as one card line ("" when there is none or it is damaged). Reads prefs only. */
+    static String installResultLine() {
+        if (Link.prefs == null) return "";
+        try {
+            final int st = Link.prefs.getInt("install_status", Integer.MIN_VALUE);
+            if (st == Integer.MIN_VALUE) return "";
+            return UpdateHistory.installResultBlock(st, Link.prefs.getLong("install_at", 0L), Link.prefs.getString("install_msg", ""));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** v0.4.6: forgets only the update check history (check_history), after the count-confirmed dialog. Returns the
+     * number of records removed. The last check time/reason (last_check, last_error) stay as diagnostics state. */
+    static int clearCheckHistory(Context c) {
+        if (c == null) return 0;
+        try {
+            final android.content.SharedPreferences p = prefs(c);
+            final int n = UpdateHistory.parse(p.getString("check_history", "")).size();
+            p.edit().remove("check_history").apply();
+            historyRaw = "\u0000";
+            historyParsed = java.util.Collections.emptyList();
+            return n;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /** v0.4.6: the persisted last update check (last_check / last_ok / last_error) for the diagnostics and report. */
+    static long lastCheckAt() {
+        return Link.prefs == null ? 0L : Link.prefs.getLong("last_check", 0L);
+    }
+
+    static boolean lastCheckOk() {
+        return Link.prefs != null && Link.prefs.getBoolean("last_ok", false);
+    }
+
+    static String lastCheckError() {
+        return Link.prefs == null ? "" : Link.prefs.getString("last_error", "");
     }
 
     private static android.content.SharedPreferences prefs(Context c) {
@@ -558,6 +651,8 @@ public class Update extends JobService {
                 }
             }
             problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + (e.getMessage() == null ? String.valueOf(e) : e.getMessage()) + ")";
+            // v0.4.6: an installer that could not be opened is a failed install result too (shown on the update card).
+            recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
             busy = false;
             progress = -1;
         }
@@ -572,6 +667,7 @@ public class Update extends JobService {
             final android.content.SharedPreferences sp = prefs(c);
             if (id < 0 || id != sp.getInt(SESSION, -1)) return;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            final String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
                 busy = false;
@@ -580,6 +676,7 @@ public class Update extends JobService {
                     waitingUntil = 0;
                     sp.edit().remove(SESSION).apply();
                     problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                    recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
                     return;
                 }
                 try {
@@ -588,6 +685,7 @@ public class Update extends JobService {
                     waitingUntil = 0;
                     sp.edit().remove(SESSION).apply();
                     problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                    recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
                 }
                 return;
             }
@@ -595,8 +693,10 @@ public class Update extends JobService {
             waitingUntil = 0;
             busy = false;
             progress = -1;
+            // v0.4.6: every final status (installed / canceled / refused / failed reason) is recorded so the update
+            // card shows it — also after a successful update replaced this process.
+            recordInstall(c, s, msg == null ? "" : msg);
             if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                final String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 problem = t("설치하지 못했습니다. (", "Could not install. (") + (msg == null ? "" : msg) + ")";
             } else if (s == PackageInstaller.STATUS_SUCCESS) {
                 problem = "";  // v0.4.5: a successful install leaves no stale failure message behind

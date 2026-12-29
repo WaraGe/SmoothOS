@@ -1769,8 +1769,12 @@ final class ColorOs {
             b.append(Lang.ko("- 실제 표시 FPS 판정: ")).append(verdictKo(verdict)).append("\n");
         }
         b.append(Lang.ko("- 재부팅 후 프리셋 안내(인앱, 권한 추가 없음): ")).append(p.getBoolean("rebootNotice", false) ? Lang.ko("켜짐") : Lang.ko("꺼짐")).append("\n");
+        // v0.4.6: the in-process check state plus the persisted last record (last_check / last_ok / last_error) as one line.
         b.append(Lang.ko("- 업데이트 확인: ")).append(Update.checked.isEmpty() ? Lang.ko("아직 안 함") : Update.checked)
-                .append(Update.why.isEmpty() ? "" : " (" + Update.why + ")").append("\n");
+                .append(Update.why.isEmpty() ? "" : " (" + Update.why + ")");
+        final String lastUpd = UpdateHistory.lastSummary(p.getLong("last_check", 0L), p.getBoolean("last_ok", false), p.getString("last_error", ""));
+        if (!lastUpd.isEmpty()) b.append(Lang.ko(" · 마지막 기록 ")).append(lastUpd);
+        b.append("\n");
         b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- TouchIdle 패치 마운트: ")).append(!rooted ? Lang.ko("확인 불가(비루팅)") : mnt ? Lang.ko("적용됨 (bind-mount)") : Lang.ko("미적용")).append("\n");
         if (!mountLine.isEmpty()) b.append(Lang.ko("  mount: ")).append(mountLine).append("\n");

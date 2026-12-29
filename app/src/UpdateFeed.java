@@ -451,6 +451,260 @@ final class UpdateFeed {
         return out;
     }
 
+    // ------------------------------------------------------------------ v0.4.6: install preparation over a filesystem seam
+
+    /**
+     * v0.4.6: the file operations Update.install needs, so the whole preparation path (cache reuse, discard of a
+     * corrupt cache, .prev backup / restore, cleanup) runs on the JVM over a fake filesystem. The device
+     * implementation is {@link #DISK_FS}; the JVM test's FakeFs injects move/delete failures and a symlink escape.
+     */
+    interface Fs {
+        boolean isFile(File f);
+
+        long length(File f);
+
+        /** Lower-case 64-hex SHA-256 of the file, or "" when it cannot be read. */
+        String sha256(File f);
+
+        void mkdirs(File dir);
+
+        void move(File from, File to) throws IOException;
+
+        boolean delete(File f);
+
+        String[] list(File dir);
+
+        String canonical(File f) throws IOException;
+    }
+
+    /** The real cache directory on the device. */
+    static final Fs DISK_FS = new Fs() {
+        @Override public boolean isFile(File f) {
+            return f != null && f.isFile();
+        }
+
+        @Override public long length(File f) {
+            return f == null ? 0L : f.length();
+        }
+
+        @Override public String sha256(File f) {
+            return sha256File(f);
+        }
+
+        @Override public void mkdirs(File dir) {
+            if (dir != null) dir.mkdirs();
+        }
+
+        @Override public void move(File from, File to) throws IOException {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        @Override public boolean delete(File f) {
+            return f != null && f.delete();
+        }
+
+        @Override public String[] list(File dir) {
+            return dir == null ? null : dir.list();
+        }
+
+        @Override public String canonical(File f) throws IOException {
+            return f.getCanonicalPath();
+        }
+    };
+
+    /** v0.4.6: lower-case hex SHA-256 of a file (streamed), or "" when it cannot be read. Pure Java. */
+    static String sha256File(File f) {
+        if (f == null || !f.isFile()) return "";
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            final byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n);
+            final StringBuilder s = new StringBuilder(64);
+            for (byte x : md.digest()) s.append(String.format(java.util.Locale.ROOT, "%02x", x));
+            return s.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** v0.4.6: the cache file names of one version (the same names Update.install always used). */
+    static String apkName(String version) {
+        return "SmoothOS-" + version + ".apk";
+    }
+
+    static String prevName(String version) {
+        return apkName(version) + ".prev";
+    }
+
+    static String partName(String version) {
+        return apkName(version) + ".part";
+    }
+
+    /**
+     * v0.4.6 (moved out of Update.cleanup so the real code runs on the JVM over Fs): removes stale .part/.dl temp
+     * files and leftovers of other versions inside `dir`, keeping the exact names given in `keep` (this version's
+     * APK, .prev, .part and .dl). A symlink that resolves outside `dir` is never followed. Returns how many files
+     * were deleted.
+     */
+    static int cleanup(File dir, Fs fs, String... keep) {
+        if (dir == null || fs == null) return 0;
+        final String[] names = fs.list(dir);
+        if (names == null) return 0;
+        final String base;
+        try {
+            base = fs.canonical(dir) + File.separator;
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        }
+        int removed = 0;
+        for (String name : names) {
+            if (name == null) continue;
+            boolean kept = false;
+            if (keep != null) for (String k : keep) if (name.equals(k)) { kept = true; break; }
+            if (kept) continue;
+            if (!(name.endsWith(".part") || name.endsWith(".dl") || name.endsWith(".prev")
+                    || (name.startsWith("SmoothOS-") && name.endsWith(".apk")))) continue;
+            final File f = new File(dir, name);
+            try {
+                if (fs.canonical(f).startsWith(base) && fs.delete(f)) ++removed;
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * v0.4.6: puts a freshly downloaded `part` file in the APK slot. An APK already there is kept as .prev first and,
+     * when the final move fails, put back in the APK slot (so the app keeps a usable copy instead of only a .prev).
+     * Returns "" on success or a short reason on failure; never throws.
+     */
+    static String commitDownloaded(Fs fs, File part, File apk, File prev) {
+        if (fs == null || part == null || apk == null || prev == null) return "files";
+        try {
+            if (fs.isFile(apk)) fs.move(apk, prev);
+        } catch (IOException | RuntimeException e) {
+            return reasonOf(e);
+        }
+        try {
+            fs.move(part, apk);
+            return "";
+        } catch (IOException | RuntimeException e) {
+            if (!fs.isFile(apk) && fs.isFile(prev)) {
+                try {
+                    fs.move(prev, apk);
+                } catch (IOException | RuntimeException ignored) {
+                }
+            }
+            return reasonOf(e);
+        }
+    }
+
+    private static String reasonOf(Exception e) {
+        final String m = e.getMessage();
+        return m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
+    }
+
+    /** v0.4.6: what one install preparation produced — a reused cache or a fresh download, a discarded corrupt cache. */
+    static final class Prep {
+        boolean ok, reused, discarded;
+        long bytes;
+        String why = "";
+    }
+
+    /**
+     * v0.4.6 (moved out of Update.install): everything before handing the APK to PackageInstaller, over Fs so the
+     * whole path is pinned on the JVM with a fake filesystem and a local fake server:
+     *  - makes `dir` and removes stale temp files / other versions' leftovers (cleanup keeps this version's APK,
+     *    .prev, .part and .dl);
+     *  - reuses a cached APK only when its SHA-256 equals the published digest (or, when the release publishes no
+     *    checksum at all, the existing file as before), and removes a stale .part/.dl left from an earlier attempt;
+     *  - a cached APK whose digest does not match (or cannot be read) is corrupt: it is deleted and never moved over
+     *    the good .prev copy (the old code kept it as .prev, destroying the last good copy);
+     *  - downloads through downloadWithRetries (checksum, size bound, retries, .dl cleanup) and commits the .part
+     *    file over the APK slot, keeping an existing APK as .prev and restoring it when the final move fails;
+     *  - deletes .part and .dl on any failure. `why` is "" on success, else a short reason ("files", "version",
+     *    "checksum", "url", "cache", a download reason or a move error).
+     */
+    static Prep prepareApk(File dir, String version, boolean shaListed, String wantSha, String url,
+            long maxBytes, int tries, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
+            Fs fs, Progress progress, Retry retry, Sleeper sleeper) {
+        final Prep p = new Prep();
+        if (dir == null || fs == null) {
+            p.why = "files";
+            return p;
+        }
+        if (version == null || News.tagVersion(version) == null) {
+            p.why = "version";
+            return p;
+        }
+        final String ver = News.tagVersion(version);  // v0.4.6: a leading v is normalised; the file name is always plain
+        final String sha = wantSha == null ? "" : wantSha;
+        if (shaListed && sha.isEmpty()) {
+            p.why = "checksum";
+            return p;
+        }
+        if (url == null || url.isEmpty()) {
+            p.why = "url";
+            return p;
+        }
+        final File apk = new File(dir, apkName(ver));
+        final File prev = new File(dir, prevName(ver));
+        final File part = new File(dir, partName(ver));
+        final File dl = new File(part.getPath() + ".dl");
+        try {
+            fs.mkdirs(dir);
+            cleanup(dir, fs, apk.getName(), prev.getName(), part.getName(), dl.getName());
+            if (fs.isFile(apk)) {
+                if (sha.isEmpty() && !shaListed) {
+                    // no checksum is published at all: a complete earlier download is reused as before
+                    fs.delete(part);
+                    fs.delete(dl);
+                    p.reused = true;
+                    p.bytes = fs.length(apk);
+                    p.ok = true;
+                    return p;
+                }
+                if (!sha.isEmpty() && sha.equals(fs.sha256(apk))) {
+                    fs.delete(part);
+                    fs.delete(dl);
+                    p.reused = true;
+                    p.bytes = fs.length(apk);
+                    p.ok = true;
+                    return p;
+                }
+                // v0.4.6 audit: a cached APK whose published checksum does not match (or cannot be read) is corrupt
+                // — discard it here instead of moving it over the good .prev copy in commitDownloaded. If it cannot
+                // even be deleted, installing anyway would silently replace .prev with the corrupt file: stop.
+                if (!fs.delete(apk) && fs.isFile(apk)) {
+                    p.why = "cache";
+                    return p;
+                }
+                p.discarded = true;
+            }
+            final Download got = downloadWithRetries(url, part, maxBytes, sha, tries, wait, maxHops, open, rule, refused,
+                    progress, retry, sleeper);
+            if (!got.ok) {
+                p.why = got.why == null ? "" : got.why;
+                return p;
+            }
+            final String moved = commitDownloaded(fs, part, apk, prev);
+            if (!moved.isEmpty()) {
+                fs.delete(part);
+                fs.delete(dl);
+                p.why = moved;
+                return p;
+            }
+            p.bytes = got.bytes;
+            p.ok = true;
+            return p;
+        } catch (RuntimeException e) {
+            fs.delete(part);
+            fs.delete(dl);
+            p.why = reasonOf(e);
+            return p;
+        }
+    }
+
     /** v0.4.4: lower-case hex SHA-256 of `data` ("" for null or when the algorithm is missing). Pure Java. */
     static String sha256Hex(byte[] data) {
         if (data == null) return "";

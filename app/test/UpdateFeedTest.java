@@ -261,6 +261,112 @@ public class UpdateFeedTest {
             + "---\n"
             + "- 긴 설명 " + "가나다라마바사 ".repeat(30).trim() + "\n";
 
+
+    /** v0.4.6: a filesystem over a real temp directory with failure injection and a simulated symlink escape. */
+    private static final class FakeFs implements UpdateFeed.Fs {
+        final java.io.File dir;
+        final java.util.Set<String> failMoves = new java.util.HashSet<>();    // "fromName>toName"
+        final java.util.Set<String> failDeletes = new java.util.HashSet<>();  // fileName
+        final java.util.Map<String, String> outside = new java.util.HashMap<>();  // fileName -> canonical path outside dir
+        int moves, deletes;
+
+        FakeFs(java.nio.file.Path root) {
+            dir = root.toFile();
+        }
+
+        java.io.File file(String name) {
+            return new java.io.File(dir, name);
+        }
+
+        void write(String name, String text) throws IOException {
+            java.nio.file.Files.write(file(name).toPath(), text.getBytes(StandardCharsets.UTF_8));
+        }
+
+        String read(String name) throws IOException {
+            return new String(java.nio.file.Files.readAllBytes(file(name).toPath()), StandardCharsets.UTF_8);
+        }
+
+        boolean has(String name) {
+            return file(name).isFile();
+        }
+
+        @Override public boolean isFile(java.io.File f) {
+            return f != null && f.isFile();
+        }
+
+        @Override public long length(java.io.File f) {
+            return f == null ? 0L : f.length();
+        }
+
+        @Override public String sha256(java.io.File f) {
+            return UpdateFeed.sha256File(f);
+        }
+
+        @Override public void mkdirs(java.io.File d) {
+            if (d != null) d.mkdirs();
+        }
+
+        @Override public void move(java.io.File from, java.io.File to) throws IOException {
+            ++moves;
+            if (failMoves.contains(from.getName() + ">" + to.getName()))
+                throw new IOException("EXDEV " + from.getName() + ">" + to.getName());
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        @Override public boolean delete(java.io.File f) {
+            ++deletes;
+            if (f == null) return true;
+            if (failDeletes.contains(f.getName()) && f.isFile()) return false;
+            return f.delete();
+        }
+
+        @Override public String[] list(java.io.File d) {
+            return d == null ? null : d.list();
+        }
+
+        @Override public String canonical(java.io.File f) throws IOException {
+            if (f == null) throw new IOException("null");
+            final String name = f.getName();
+            if (!f.equals(dir) && outside.containsKey(name)) return outside.get(name);
+            return f.getCanonicalPath();
+        }
+    }
+
+    /** v0.4.6: deletes a whole temp tree (files only in these tests). */
+    private static void deleteTree(java.nio.file.Path root) throws IOException {
+        if (root == null || !java.nio.file.Files.exists(root)) return;
+        try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(root)) {
+            final java.util.List<java.nio.file.Path> paths = new ArrayList<>();
+            walk.forEach(paths::add);
+            Collections.reverse(paths);
+            for (java.nio.file.Path p : paths) java.nio.file.Files.deleteIfExists(p);
+        }
+    }
+
+    /** v0.4.6: one isolated fake cache directory. */
+    private static final class Rig implements Closeable {
+        final java.nio.file.Path root;
+        final FakeFs fs;
+
+        Rig() throws IOException {
+            root = java.nio.file.Files.createTempDirectory("smoothos-prep-");
+            fs = new FakeFs(root);
+        }
+
+        java.io.File dir() {
+            return root.toFile();
+        }
+
+        @Override public void close() throws IOException {
+            deleteTree(root);
+        }
+    }
+
+    private static final String VER46 = "0.4.6";
+    private static final String APK46 = UpdateFeed.apkName(VER46);
+    private static final String PREV46 = UpdateFeed.prevName(VER46);
+    private static final String PART46 = UpdateFeed.partName(VER46);
+
     public static void main(String[] a) throws Exception {
         try (FakeServer s = new FakeServer()) {
             final String base = "http://127.0.0.1:" + s.port();
@@ -619,6 +725,231 @@ public class UpdateFeedTest {
             // invalid arguments
             is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 0, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "maxBytes 0 is refused");
             is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", null, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "a null part file is refused");
+
+            // 13) v0.4.6: UpdateFeed.prepareApk / cleanup / commitDownloaded over FakeFs + the local fake server
+            final String apk46Text = "PK-smoothos-0.4.6-apk-bytes";
+            final String apk46Hex = UpdateFeed.sha256Hex(apk46Text.getBytes(StandardCharsets.UTF_8));
+            s.on("/safe/prep/SmoothOS-0.4.6.apk", 200, null, apk46Text);
+            final String prepUrl = base + "/safe/prep/SmoothOS-0.4.6.apk";
+
+            // fresh download: part -> apk, no .part/.dl/.prev left, progress and byte count returned
+            try (Rig rig = new Rig()) {
+                final List<String> p46 = new ArrayList<>();
+                s.seen.clear();
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", rig.fs, (pct, at) -> p46.add(pct + "@" + at), null, null);
+                yes(prep.ok, "prepareApk downloads a fresh APK: " + prep.why);
+                yes(!prep.reused && !prep.discarded, "a fresh download is neither reused nor discarded");
+                is(prep.bytes, (long) apk46Text.length(), "prepareApk returns the byte count");
+                is(rig.fs.read(APK46), apk46Text, "the APK slot holds the downloaded bytes");
+                no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl") || rig.fs.has(PREV46), "no .part/.dl/.prev file is left after a fresh download");
+                yes(p46.contains("99@1"), "prepareApk passes the download progress through: " + p46);
+                is(String.join(",", s.seen), "/safe/prep/SmoothOS-0.4.6.apk", "one request for a fresh cache");
+
+                // cache reuse: the checksum matches -> no request at all, stale .part/.dl leftovers removed
+                rig.fs.write(PART46, "stale-part");
+                rig.fs.write(PART46 + ".dl", "stale-dl");
+                s.seen.clear();
+                prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
+                yes(prep.ok && prep.reused, "a cached APK whose checksum matches is reused");
+                is(prep.bytes, (long) apk46Text.length(), "a reused cache reports its byte count");
+                is(s.seen.size(), 0, "a reused cache makes no request");
+                no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "stale .part/.dl leftovers are removed on reuse");
+                is(rig.fs.read(APK46), apk46Text, "the reused cache stays intact");
+
+                // no checksum published at all: an existing APK is reused as before (0 requests)
+                rig.fs.write(APK46, "earlier-unverified-download");
+                s.seen.clear();
+                prep = UpdateFeed.prepareApk(rig.dir(), VER46, false, "", prepUrl, 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
+                yes(prep.ok && prep.reused && s.seen.size() == 0, "without a published checksum an existing APK is reused");
+                is(rig.fs.read(APK46), "earlier-unverified-download", "the unverified cache is not rewritten");
+            }
+
+            // corrupt cache: discarded (not moved over .prev), good .prev kept, fresh download takes the slot
+            try (Rig rig = new Rig()) {
+                rig.fs.write(APK46, "CORRUPT-CACHE");
+                rig.fs.write(PREV46, "GOOD-PREVIOUS");
+                s.seen.clear();
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
+                yes(prep.ok && prep.discarded && !prep.reused, "a cached APK with a wrong checksum is discarded and downloaded again: " + prep.why);
+                is(rig.fs.read(APK46), apk46Text, "the APK slot holds the fresh download");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", "the good .prev copy is not overwritten by the corrupt cache");
+                no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "no temp file survives the corrupt-cache replacement");
+
+                // corrupt cache that cannot be deleted: refused as "cache" before any request (never touches .prev)
+                rig.fs.write(APK46, "CORRUPT-CACHE");
+                rig.fs.failDeletes.add(APK46);
+                s.seen.clear();
+                prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
+                no(prep.ok, "an undeletable corrupt cache stops the install");
+                is(prep.why, "cache", "the undeletable corrupt cache is reported as cache");
+                is(s.seen.size(), 0, "no download starts while the corrupt cache cannot be removed");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev stays untouched");
+            }
+
+            // argument and configuration refusals make no request
+            try (Rig rig = new Rig()) {
+                s.seen.clear();
+                is(UpdateFeed.prepareApk(null, VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "files");
+                is(UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", null, null, null, null).why, "files");
+                is(UpdateFeed.prepareApk(rig.dir(), "../0.4.6", true, apk46Hex, prepUrl, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "version");
+                is(UpdateFeed.prepareApk(rig.dir(), "0.4.6/..", true, apk46Hex, prepUrl, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "version");
+                is(UpdateFeed.prepareApk(rig.dir(), VER46, true, "", prepUrl, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "checksum", "shaListed with no digest is refused");
+                is(UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, "", 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "url");
+                is(UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, null, 1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null).why, "url");
+                is(s.seen.size(), 0, "invalid prepareApk arguments make no request");
+                // a leading v in the version is normalised to the plain file name (SmoothOS-0.4.6.apk)
+                final UpdateFeed.Prep vPrep = UpdateFeed.prepareApk(rig.dir(), "v0.4.6", true, apk46Hex, prepUrl, 1024, 1, 3000, 5, UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                yes(vPrep.ok, "a leading v version is accepted and normalised: " + vPrep.why);
+                is(rig.fs.read(APK46), apk46Text, "the normalised version names the APK slot");
+                // real download rule refuses the local host before connecting (the reused cache was removed first)
+                rig.fs.file(APK46).delete();
+                s.seen.clear();
+                is(UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 1, 3000, 5, UpdateFeedTest::open, REAL_DOWNLOAD, "download-url", rig.fs, null, null, null).why,
+                        "IOException: download-url");
+                is(s.seen.size(), 0, "the real download rule refuses the local URL inside prepareApk");
+            }
+
+            // download failure: the reason is kept, the existing .prev stays, no temp file survives
+            try (Rig rig = new Rig()) {
+                rig.fs.write(PREV46, "KEEP-ME");
+                s.on("/safe/prep/missing.apk", 404, null, "no");
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, base + "/safe/prep/missing.apk", 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                no(prep.ok, "a 404 download fails prepareApk");
+                is(prep.why, "HTTP 404", "the download failure reason is carried");
+                is(rig.fs.read(PREV46), "KEEP-ME", ".prev stays after a failed download");
+                no(rig.fs.has(APK46) || rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "a failed prepare leaves no APK or temp file");
+            }
+
+            // retries inside prepareApk: 500 then 200 succeeds on try 2 with the 800 ms pause
+            try (Rig rig = new Rig()) {
+                final List<String> pauses46 = new ArrayList<>();
+                final List<String> retry46 = new ArrayList<>();
+                s.onSeq("/safe/prep/flaky.apk", FakeServer.reply(500, "x"), FakeServer.reply(200, apk46Text));
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, base + "/safe/prep/flaky.apk", 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, (pct, at) -> { }, (att, why, pause) -> retry46.add(att + ":" + why + ":" + pause),
+                        ms -> pauses46.add(String.valueOf(ms)));
+                yes(prep.ok, "a retried download inside prepareApk succeeds: " + prep.why);
+                is(String.join(",", pauses46), "800", "the first retry pauses 800 ms");
+                is(String.join(",", retry46), "1:HTTP 500:800", "the retry callback reports the failed try and reason");
+                is(rig.fs.read(APK46), apk46Text, "the retried bytes land in the APK slot");
+            }
+
+            // commit failure: part deleted, nothing left over; direct commit keeps .prev and restores it on a failed final move
+            try (Rig rig = new Rig()) {
+                rig.fs.failMoves.add(PART46 + ">" + APK46);
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                no(prep.ok, "a failed final move fails prepareApk");
+                yes(prep.why.contains("EXDEV"), "the move failure reason is reported: " + prep.why);
+                no(rig.fs.has(APK46) || rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "a failed commit deletes the .part and .dl files");
+            }
+            try (Rig rig = new Rig()) {
+                // no existing APK: part simply becomes the APK
+                rig.fs.write(PART46, "NEW");
+                is(UpdateFeed.commitDownloaded(rig.fs, rig.fs.file(PART46), rig.fs.file(APK46), rig.fs.file(PREV46)), "", "commit without an existing APK succeeds");
+                is(rig.fs.read(APK46), "NEW", "the part file becomes the APK");
+                no(rig.fs.has(PART46) || rig.fs.has(PREV46), "no .part/.prev after a plain commit");
+
+                // an existing APK is kept as .prev before the new one is moved in
+                rig.fs.write(APK46, "OLD");
+                rig.fs.write(PART46, "NEW2");
+                is(UpdateFeed.commitDownloaded(rig.fs, rig.fs.file(PART46), rig.fs.file(APK46), rig.fs.file(PREV46)), "", "commit over an existing APK succeeds");
+                is(rig.fs.read(APK46), "NEW2", "the new download takes the APK slot");
+                is(rig.fs.read(PREV46), "OLD", "the previous APK is kept as .prev");
+
+                // final move fails: .prev is restored into the APK slot
+                rig.fs.write(APK46, "OLD3");
+                rig.fs.write(PART46, "NEW3");
+                rig.fs.failMoves.add(PART46 + ">" + APK46);
+                final String failed = UpdateFeed.commitDownloaded(rig.fs, rig.fs.file(PART46), rig.fs.file(APK46), rig.fs.file(PREV46));
+                yes(!failed.isEmpty() && failed.contains("EXDEV"), "a failed final move returns its reason: " + failed);
+                is(rig.fs.read(APK46), "OLD3", "the previous APK is restored into the APK slot after a failed final move");
+                no(rig.fs.has(PREV46), ".prev was moved back as the restored APK");
+                yes(rig.fs.has(PART46), "the caller still holds the .part file when commit fails");
+
+                // final move and restore both fail: no APK slot, .prev stays for the next attempt
+                rig.fs.write(APK46, "OLD4");
+                rig.fs.write(PART46, "NEW4");
+                rig.fs.failMoves.add(PREV46 + ">" + APK46);
+                final String failed2 = UpdateFeed.commitDownloaded(rig.fs, rig.fs.file(PART46), rig.fs.file(APK46), rig.fs.file(PREV46));
+                yes(!failed2.isEmpty(), "a failed final move and restore still reports a reason");
+                no(rig.fs.has(APK46), "no APK slot is left when the restore also fails");
+                is(rig.fs.read(PREV46), "OLD4", ".prev keeps the previous APK for the next attempt");
+
+                is(UpdateFeed.commitDownloaded(null, rig.fs.file(PART46), rig.fs.file(APK46), rig.fs.file(PREV46)), "files", "a null filesystem is refused");
+                is(UpdateFeed.commitDownloaded(rig.fs, null, rig.fs.file(APK46), rig.fs.file(PREV46)), "files", "a null part file is refused");
+            }
+
+            // cleanup: keeps the exact keep names, removes other versions/temp files, never follows a symlink outside
+            final java.nio.file.Path clRoot = java.nio.file.Files.createTempDirectory("smoothos-clean-");
+            try {
+                final FakeFs cfs = new FakeFs(clRoot);
+                cfs.write(APK46, "keep-apk");
+                cfs.write(PREV46, "keep-prev");
+                cfs.write(PART46, "keep-part");
+                cfs.write(PART46 + ".dl", "keep-dl");
+                cfs.write("SmoothOS-0.4.5.apk", "old-apk");
+                cfs.write("SmoothOS-0.4.5.apk.prev", "old-prev");
+                cfs.write("stale.part", "old-part");
+                cfs.write("stale.dl", "old-dl");
+                cfs.write("notes.txt", "unrelated");
+                cfs.write("other.apk", "unrelated-apk-name");
+                // a symlink-like entry resolving outside the cache directory (must never be followed/deleted)
+                final java.nio.file.Path outRoot = java.nio.file.Files.createTempDirectory("smoothos-out-");
+                final java.nio.file.Path outside = outRoot.resolve("outside.apk");
+                java.nio.file.Files.write(outside, "outside-data".getBytes(StandardCharsets.UTF_8));
+                cfs.write("SmoothOS-evil.apk", "link-placeholder");
+                cfs.outside.put("SmoothOS-evil.apk", outside.toFile().getCanonicalPath());
+                final int removed = UpdateFeed.cleanup(clRoot.toFile(), cfs, APK46, PREV46, PART46, PART46 + ".dl");
+                is(removed, 4, "cleanup removes the four old leftovers (other version APK/.prev, stale .part/.dl) and skips the outside-pointing entry");
+                yes(cfs.has(APK46) && cfs.has(PREV46) && cfs.has(PART46) && cfs.has(PART46 + ".dl"), "cleanup keeps the exact keep names");
+                yes(!cfs.has("SmoothOS-0.4.5.apk") && !cfs.has("SmoothOS-0.4.5.apk.prev") && !cfs.has("stale.part") && !cfs.has("stale.dl"), "other versions and temp files are removed");
+                yes(cfs.has("notes.txt") && cfs.has("other.apk"), "unrelated files are kept");
+                yes(cfs.has("SmoothOS-evil.apk"), "a link resolving outside the cache directory is not followed");
+                yes(java.nio.file.Files.exists(outside), "the outside file is untouched");
+                is(UpdateFeed.cleanup(null, cfs, APK46), 0, "cleanup with a null dir removes nothing");
+                is(UpdateFeed.cleanup(clRoot.toFile(), null, APK46), 0, "cleanup with a null filesystem removes nothing");
+                // part and .dl are removed as well when they are not in the keep list
+                is(UpdateFeed.cleanup(clRoot.toFile(), cfs, APK46, PREV46), 2, "stale .part and .dl go when only the APK and .prev are kept");
+                no(cfs.has(PART46) || cfs.has(PART46 + ".dl"), "the .part and .dl are gone");
+                deleteTree(outRoot);
+            } finally {
+                deleteTree(clRoot);
+            }
+
+            // 14) v0.4.6: install result line and last-check summary (UpdateHistory, six languages)
+            Lang.set("ko");
+            final long t46 = 1798540000000L;
+            is(UpdateHistory.installResultBlock(UpdateHistory.INSTALL_PENDING, t46, "x"), "", "a pending user action is not a result");
+            is(UpdateHistory.installResultBlock(UpdateHistory.INSTALL_SUCCESS, 0L, ""), "", "a zero time is not shown");
+            is(UpdateHistory.installResultBlock(UpdateHistory.INSTALL_SUCCESS, t46, ""),
+                    "설치 결과 \u00b7 설치 완료 \u00b7 " + Vrr.time(t46), "a success install result line");
+            final String aborted46 = UpdateHistory.installResultBlock(UpdateHistory.INSTALL_ABORTED, t46, "");
+            yes(aborted46.contains(Lang.s("s_install_aborted")) && aborted46.contains(Lang.s("s_install_result")) && aborted46.contains(Vrr.time(t46)), "a canceled install result line: " + aborted46);
+            yes(UpdateHistory.installResultBlock(UpdateHistory.INSTALL_BLOCKED, t46, "blocked by admin").contains(Lang.s("s_install_refused")), "a policy refusal is named");
+            final String fail46 = UpdateHistory.installResultBlock(UpdateHistory.INSTALL_FAILURE, t46, "INSTALL_FAILED \u001b[31mboom\u001b[0m " + "y".repeat(200));
+            yes(fail46.startsWith("설치 결과 \u00b7 설치 실패 \u00b7 " + Vrr.time(t46) + " \u2014 INSTALL_FAILED boom"), "a failure carries the sanitized reason: " + fail46);
+            no(fail46.contains("\u001b") || fail46.length() > 200, "the failure reason is cleaned and clipped");
+            Lang.set("en");
+            yes(UpdateHistory.installResultBlock(UpdateHistory.INSTALL_SUCCESS, t46, "").startsWith("Install result \u00b7 Installed \u00b7 "), "the install result follows the resolved language");
+            Lang.set("ko");
+            is(UpdateHistory.lastSummary(0L, true, ""), "", "no last check time makes no line");
+            is(UpdateHistory.lastSummary(-5L, true, ""), "", "a negative last check time makes no line");
+            is(UpdateHistory.lastSummary(Vrr.RevoteBackoff.MAX_TIME_MS + 1L, true, ""), "", "an insane last check time makes no line");
+            is(UpdateHistory.lastSummary(t46, true, "ignored"), "성공 \u00b7 " + Vrr.time(t46), "an ok last check line has no reason");
+            final String lastFail46 = UpdateHistory.lastSummary(t46, false, "HTTP 403 (GitHub API)");
+            is(lastFail46, "실패 \u00b7 " + Vrr.time(t46) + " \u2014 HTTP 403 (GitHub API)", "a failed last check line carries the reason");
+            yes(!UpdateHistory.lastSummary(t46, false, "bad\u001b[1m").contains("\u001b"), "a dirty last error is sanitized");
+            is(UpdateFeed.apkName(VER46), "SmoothOS-0.4.6.apk", "the APK cache name");
+            is(PREV46, "SmoothOS-0.4.6.apk.prev", "the .prev cache name");
+            is(PART46, "SmoothOS-0.4.6.apk.part", "the .part cache name");
+
             java.nio.file.Files.deleteIfExists(part.toPath());
             java.nio.file.Files.deleteIfExists(dl.toPath());
             java.nio.file.Files.deleteIfExists(tmpDir);
