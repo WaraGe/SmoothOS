@@ -714,3 +714,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **해외 동향(2026-12-29 23:xx KST 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`(프리릴리스)/`engine-3`/`v0.25`. `xizt159/LTPO-X-COS` `7b0a167`(PR #44, 22:41 KST, v1.0.5 유지). tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2. OPD2515 전용 새 자료 없음.
 - **회귀:** `VrrTest v056`(25,470검사 — 25,202 → +268), `UpdateFeedTest` 577검사(536 → +41), `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 13,997참조 · 157클래스), 6개 언어 448문장 · `44 plans equal`.
 - **v0.5.6 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.7 (2026-12-30): 받기 진행 크기 병기·`.sha256` 자산 손상 구분·대기 APK [파일 지우기]·심층 감사
+
+- **크기 병기 진행 (`MainActivity.progressText`·`s_update_downloading_sized`·`UpdateFeed.progressSize`):** 크기를 아는 다운로드는 `받는 중 45% · 621 KB / 1.1 MB`처럼 퍼센트와 십진 수신/전체 크기를 함께 표시합니다(6개 언어, 최악 `99% · 207.6 MB / 209.7 MB`가 360dp·1.15×/600dp·1.3× 한 줄 예산). chunked `1.2 MB 받는 중 (시도 N)`·100% 문구·10% TalkBack 버킷은 그대로입니다.
+- **`.sha256` 자산 손상 구분 (`UpdateFeed.parseSha256Asset`·`SHA_ASSET`·`UpdateHistory.REASON_SHA_ASSET = 24`·`shaAssetSummaryLine`·`s_dl_detail_sha_asset`):** 200 응답의 체크섬 내용이 손상된 경우를 `sha-asset:len65`/`name`/`two`/`empty`/`format` 토큰과 `체크섬 파일 손상` 라벨·원인 요약 줄로 구분합니다(`체크섬 불일치`·`API 다이제스트 불일치`와 별도, `[다시 받기]` 대상).
+- **교차 패치 (`PayCal v0.6.1`·`PadCTS v1.3.17`):** 대기 APK 카드와 성공 기록 상세에 **[파일 지우기]**(`Update.deletePendingApk`·`UpdateFeed.deletePendingFile`·`pendingSummary`·`downloadDetailOpenable`·`downloadSuccessDetailMessage`) — 받기 중 거부, 심볼릭 링크는 링크만 삭제, 디렉터리 보존, pending 대화 상태(`updateNotesOpen`·`updateShaOpen`) 정리, `SmoothOS-*` 잔여 파일 정리. 성공 상세는 [복사]·[닫기]·[파일 지우기] 3버튼, 성공 줄 48dp 탭·롱프레스 복사.
+- **심층 감사:** `pendingApkSha`·`apkSigner`·`UpdateFeed.sha256File` NOFOLLOW 가드(심볼릭 링크 추적 차단), `pendingApkSha` 경로·크기·수정 시각 캐시(초당 재해시 제거), `deletePendingApk` busy 확인·정리를 `Update.install`과 같은 `synchronized (Update.class)`로 묶어 경합 제거.
+- **해외 동향(2026-12-30 00:3x KST 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`(프리릴리스)/`engine-3`/`v0.25`. `xizt159/LTPO-X-COS` `7b0a167`(v1.0.5 유지). tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2. OPD2515 최근 갱신은 iPadOS/macOS/Linux 포팅 저장소뿐(ColorOS 17 주사율·OTI 새 자료 없음).
+- **회귀:** `VrrTest v057`(26,102검사 — 25,470 → +632), `UpdateFeedTest` 606검사(577 → +29), `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 14,149참조 · 158클래스), 6개 언어 448문장 · `44 plans equal`.
+- **라이브 검증(2026-12-30 00:40 KST):** `v0.5.7` Latest·APK 1,077,144바이트·`digest`=`sha256:e58255d5789dd7ee0080a8fc5a3497975bf094edfc595be36d0691fa454d1879`·302 `Location` **949자** 통과·실제 다운로드 200·SHA 일치·`atBytes` 100조각·진행 이벤트 22개.
+- **v0.5.7 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.

@@ -31,6 +31,18 @@
 - **1초마다 다시 해시하던 비용:** 대기 APK SHA-256을 경로·크기·수정 시각 키로 캐시(`pendingShaKey`/`pendingShaValue`)해, 매초 갱신되는 업데이트 카드에서 1MB APK를 초당 한 번씩 읽지 않게 했습니다.
 - **삭제·설치 시작 경합:** `deletePendingApk`의 busy 확인과 파일 정리(`cleanup`)를 `Update.install`이 busy를 세우는 것과 같은 `synchronized (Update.class)` 안으로 묶어, 방금 시작한 다운로드의 `.part`를 정리가 지우는 경합을 막았습니다.
 
+- **해외 ColorOS 17 / OPD2515 동향(2026-12-30 00:3x KST 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`/`engine-3`/`v0.25`. `xizt159/LTPO-X-COS` `7b0a167`·v1.0.5, tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2 모두 그대로. OPD2515 검색 상위는 iPadOS/macOS/Linux 포팅 저장소(GuangYiDing·Axiang-dev·JeremyGeeker 등, 12-29 갱신)뿐이고 ColorOS 주사율·OTI 관련 새 자료는 없었습니다.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **26,102검사**(v0.5.6 25,470 → +632, 신규 `v057`·새 Lang 키 포함), `UpdateFeedTest` **606검사**(577 → +29), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 14,149참조 · 158클래스), 6개 언어 448문장, `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 57 / versionName 0.5.7, 권한 9개 그대로(새 권한 0).
+- 라이브 프로브(2026-12-30 00:40 KST 무렵, 공개 `releases/latest`): tag `v0.5.7`·draft/prerelease false(Latest), 자산 `SmoothOS-0.5.7.apk` 1,077,144바이트(1,077.14 KB · 1.08 MB)·`.apk.sha256` 85바이트, API `digest` `sha256:e58255d5789dd7ee0080a8fc5a3497975bf094edfc595be36d0691fa454d1879` == APK SHA-256 == `.sha256` 파싱값 == 302 `Location`으로 받은 파일 SHA-256. `UpdateFeed.parse` ok·`r.tag=0.5.7`·`apkSize=1077144`·`shaListed=true`·`News.newer(0.5.7,0.5.6)=true`·노트 4,001자(collapsible)·`Vrr.downloadUrl`/`isAllowedReleasePageUrl` 허용·`isIntactApk=true`.
+- 실제 GitHub 302 `Location` 통과: `Location` **949자**(서명 쿼리 `?sp=` 보존, `release-assets.githubusercontent.com`) `Vrr.downloadRedirect`/`downloadUrl` 허용. 같은 리다이렉트 루프(`downloadWithRetries`·`Redirects.follow`)로 실제 APK 200·1,077,144바이트·SHA 일치·`atBytes` 100조각·진행 이벤트 22개(첫 `bytes=1378/1077144@1#0`, 마지막 `bucket=10:99@1`), `.apk.sha256`은 `fetchShaOrNull`로 302 추적 200·85바이트·digest 일치.
+- 라이브 기능 확인: `받는 중 45% · 621 KB / 1.1 MB`(ko)·`Receiving 45% · 621 KB / 1.1 MB`(en)·최악 `받는 중 99% · 207.6 MB / 209.7 MB`; `progressSize` 621,000→`621 KB`·1,077,144→`1.1 MB`·209,715,200→`209.7 MB`; `parseSha256Asset` 원인 `len65,name,two,empty,format`; `sha-asset:len65` → `REASON_SHA_ASSET=24`·`체크섬 파일 손상`(체크섬 불일치·API 다이제스트 불일치와 다름)·`받기 실패 상세 · 체크섬 파일 손상`·`체크섬 파일 손상 · 원인: 65자 해시`·retryable true; `pendingSummary`=`받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.08 MB · SHA-256 e58255d5789d…`; `downloadDetailOpenable` true/false/true; 성공 줄 TalkBack·성공 상세·실패 상세 대기 블록·`[파일 지우기]` 토스트 문구; 6개 언어 credit(v0.5.7/VrrTest v057) true; `versionCode=57`·`shortFingerprint=ecbb201c…0d9cd2`·`CANCEL_POLL_MS=250`·`DOWNLOAD_TOTAL_MS=180000`.
+- `/workspace/downloads/SmoothOS-0.5.7.apk`·`.sha256` 복사 후 `sha256sum -c` → `SmoothOS-0.5.7.apk: OK`.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 크기 병기 진행 줄의 실제 줄바꿈·TalkBack 낭독, `.sha256` 자산 손상 라벨·원인 요약, 대기 APK 카드·성공 상세의 [파일 지우기] 동작(심볼릭 링크·디렉터리·토스트)은 직접 확인하지 않았습니다(JVM 검사·소스 계약·컴파일·서명·리소스 덤프·실제 302 라이브 다운로드 기준). 실제 다운로드·설치·TalkBack 낭독은 실행하지 않았습니다.
+
 ## 0.5.6 (2026-12-29)
 
 `v0.5.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 56). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
