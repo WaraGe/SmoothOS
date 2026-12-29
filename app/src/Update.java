@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.9";
+    static final String VERSION = "0.5.0";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -368,18 +368,31 @@ public class Update extends JobService {
      * v0.4.9: records the last download result (ok, time, sanitized raw reason) — diagnostics state like the install
      * result: [기록 비우기] keeps it and the card, the diagnostic report and the unified report print the same
      * UpdateHistory.downloadResultBlock line. Never throws.
+     * v0.5.0: also records the elapsed time (ms) and the try count, clamped to what the card accepts (negative /
+     * over MAX_DURATION_MS time and 0..MAX_ATTEMPTS tries); an out-of-range value is stored as unknown (-1 / 0).
      */
-    private static void recordDownload(Context c, boolean ok, String why) {
+    private static void recordDownload(Context c, boolean ok, String why, long elapsedMs, int attempts) {
         if (c == null) return;
         try {
             final long now = System.currentTimeMillis();
             if (now <= 0L || now > UpdateHistory.MAX_AT_MS) return;
             final String msg = ok ? "" : UpdateHistory.sanitizeError(why);
+            final long ms = elapsedMs >= 0L && elapsedMs <= UpdateHistory.MAX_DURATION_MS ? elapsedMs : -1L;
+            final int tries = attempts >= 0 && attempts <= UpdateHistory.MAX_ATTEMPTS ? attempts : 0;
             prefs(c).edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
-                    .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).apply();
+                    .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
+                    .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries).apply();
         } catch (RuntimeException ignored) {
             // a preference failure must never turn a finished download into a crash
         }
+    }
+
+    /** v0.5.0: milliseconds since a System.nanoTime() start, clamped to 0..MAX_DURATION_MS; -1 when the clock went backwards. */
+    private static long elapsedMs(long startNanos) {
+        final long d = System.nanoTime() - startNanos;
+        if (d < 0L) return -1L;
+        final long ms = d / 1_000_000L;
+        return ms <= UpdateHistory.MAX_DURATION_MS ? ms : -1L;
     }
 
     /**
@@ -394,7 +407,9 @@ public class Update extends JobService {
             final long at = SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_AT, 0L);
             if (at <= 0L) return "";
             return UpdateHistory.downloadResultBlock(SafePrefs.boolOf(all, UpdateHistory.KEY_DOWNLOAD_OK, false), at,
-                    SafePrefs.stringOf(all, UpdateHistory.KEY_DOWNLOAD_MSG, ""));
+                    SafePrefs.stringOf(all, UpdateHistory.KEY_DOWNLOAD_MSG, ""),
+                    SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_MS, -1L),
+                    SafePrefs.intOf(all, UpdateHistory.KEY_DOWNLOAD_TRY, 0));
         } catch (RuntimeException e) {
             return "";
         }
@@ -509,6 +524,7 @@ public class Update extends JobService {
         clearInstallResult(app);
         clearDownloadResult(app);
         final Thread worker = new Thread(() -> {
+            final long startedNanos = System.nanoTime();  // v0.5.0: elapsed time of this attempt for the download result line
             final File dir = new File(app.getCacheDir(), "updates");
             final File apk = new File(dir, UpdateFeed.apkName(v));
             try {
@@ -548,8 +564,12 @@ public class Update extends JobService {
                             attempt = a;
                             progress = p;
                         },
-                        (a, why, pause) -> problem = UpdateHistory.reasonText(why),  // v0.4.9: six-language reason during a retry
+                        (a, why, pause) -> {
+                            attempt = a + 1;  // v0.5.0: the next try is under way (a failed try number + 1)
+                            problem = UpdateHistory.reasonText(why);  // v0.4.9: six-language reason during a retry
+                        },
                         android.os.SystemClock::sleep);
+                attempt = prep.attempts;  // v0.5.0: 0 for a reused cache, 1..tries for a real download (incl. the last try)
                 if (!prep.ok) {
                     // v0.4.7 audit: a full cache volume is said honestly instead of a raw ENOSPC message, and the
                     // retry loop already stopped after the first try (UpdateFeed.isSpace).
@@ -559,7 +579,7 @@ public class Update extends JobService {
                 }
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
                 progress = 100;
-                recordDownload(app, true, "");
+                recordDownload(app, true, "", elapsedMs(startedNanos), prep.attempts);
                 final boolean handed = hand(app, apk);
                 if (!handed) {
                     // v0.4.7: the .prev backup is never moved back over the APK slot after a failed hand(); the freshly
@@ -569,7 +589,7 @@ public class Update extends JobService {
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
                 final String why = UpdateHistory.sanitizeError(e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage());
                 problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence, not a raw ko/en reason
-                recordDownload(app, false, why);
+                recordDownload(app, false, why, elapsedMs(startedNanos), Math.max(0, attempt));
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 try {
                     final File part = new File(dir, UpdateFeed.partName(v));
@@ -585,7 +605,7 @@ public class Update extends JobService {
             worker.start();
         } catch (RuntimeException | Error e) {  // v0.1.2 audit: busy must never stay true (dead update button)
             problem = Lang.s("s_dl_failed_plain");  // v0.4.9: six-language sentence (the thread could not start)
-            recordDownload(app, false, "download");
+            recordDownload(app, false, "download", -1L, 0);
             busy = false;
             progress = -1;
         }
@@ -637,7 +657,8 @@ public class Update extends JobService {
         if (c == null) return;
         try {
             prefs(c).edit().remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
-                    .remove(UpdateHistory.KEY_DOWNLOAD_MSG).apply();
+                    .remove(UpdateHistory.KEY_DOWNLOAD_MSG).remove(UpdateHistory.KEY_DOWNLOAD_MS)
+                    .remove(UpdateHistory.KEY_DOWNLOAD_TRY).apply();
         } catch (RuntimeException ignored) {
         }
     }

@@ -18,12 +18,23 @@ import java.util.List;
  *  - {@link #line(Record)} is the one card line: "성공 · 12-29 17:40:00" or "실패 · 12-29 17:40:00 — reason".
  */
 final class UpdateHistory {
-    /** Entries kept for the card (three lines). */
-    static final int MAX_RECORDS = 3;
+    /** Entries kept for the card (v0.5.0: five lines, was three). */
+    static final int MAX_RECORDS = 5;
     /** Longest failure reason on one line (surrogate-safe clip with an ellipsis). */
     static final int MAX_ERROR_CHARS = 120;
-    /** Stored history text longer than this is treated as damaged and not read. */
+    /**
+     * Stored history text longer than this is treated as damaged and not read.
+     * v0.5.0 audit: with five records the worst valid value is 5 x (41 JSON chars + 120 chars escaped to 6 chars each
+     * by Vrr.q) + separators = 3,811 chars, which still fits this 4096 cap — a test pins a five-record emoji-heavy
+     * history just under the cap and the over-cap case.
+     */
     static final int MAX_RAW_CHARS = 4096;
+    /** v0.5.0: the history filter chips — all / only successes / only failures. */
+    static final int FILTER_ALL = 0, FILTER_OK = 1, FILTER_FAIL = 2;
+    /** v0.5.0: longest download duration shown on the card (1 hour); beyond or negative reads as unknown (""). */
+    static final long MAX_DURATION_MS = 3_600_000L;
+    /** v0.5.0: largest try count shown (above this is damaged data and omitted). */
+    static final int MAX_ATTEMPTS = 99;
     /**
      * v0.4.8 (PadCTS v1.3.8 · PadFont v1.3.6 naming): the latest stored check time accepted — the same bound as the
      * parser's clock (Vrr.RevoteBackoff.MAX_TIME_MS). A JSON number such as 1e300 or 999999999999999999999 is
@@ -45,9 +56,12 @@ final class UpdateHistory {
      */
     /** v0.4.9: the last download result (ok, time, raw failure reason) — like the install result it is diagnostics state. */
     static final String KEY_DOWNLOAD_OK = "download_ok", KEY_DOWNLOAD_AT = "download_at", KEY_DOWNLOAD_MSG = "download_msg";
+    /** v0.5.0: the last download's elapsed time (ms) and try count — diagnostics state kept like the result. */
+    static final String KEY_DOWNLOAD_MS = "download_ms", KEY_DOWNLOAD_TRY = "download_try";
     static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY};
     static final String[] KEPT_FOR_REPORT = {KEY_LAST_CHECK, KEY_LAST_OK, KEY_LAST_ERROR, KEY_INSTALL_STATUS,
-            KEY_INSTALL_AT, KEY_INSTALL_MSG, KEY_DOWNLOAD_OK, KEY_DOWNLOAD_AT, KEY_DOWNLOAD_MSG};
+            KEY_INSTALL_AT, KEY_INSTALL_MSG, KEY_DOWNLOAD_OK, KEY_DOWNLOAD_AT, KEY_DOWNLOAD_MSG, KEY_DOWNLOAD_MS,
+            KEY_DOWNLOAD_TRY};
 
     /** v0.4.8: true when the key is removed by [기록 비우기]. */
     static boolean clearedByHistoryReset(String key) {
@@ -382,17 +396,66 @@ final class UpdateHistory {
 
     /** The whole card block: a title line with the count and one bullet line per record; "" when there is none. */
     static String block(List<Record> records) {
-        if (records == null || records.isEmpty()) return "";
-        final List<Record> keep = new ArrayList<>(MAX_RECORDS);
-        for (Record r : records) {
-            if (r == null || keep.size() >= MAX_RECORDS) continue;
-            keep.add(r);
-        }
-        if (keep.isEmpty()) return "";
+        return block(records, FILTER_ALL);
+    }
+
+    /**
+     * v0.5.0: the card block for one filter chip — only the matching records as bullets (up to MAX_RECORDS), the
+     * filter-specific empty note when nothing matches, and the title with the number of lines actually shown.
+     * "" when there is no valid record at all.
+     */
+    static String block(List<Record> records, int filter) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        final List<Record> show = filtered(all, filter);
+        if (show.isEmpty()) return filterEmpty(filter);
         // v0.4.5: the title counts the lines actually shown (never more than MAX_RECORDS)
-        final StringBuilder b = new StringBuilder(Lang.f("s_update_history_title", keep.size()));
-        for (Record r : keep) b.append('\n').append('\u2022').append(' ').append(line(r));
+        final StringBuilder b = new StringBuilder(Lang.f("s_update_history_title", show.size()));
+        for (Record r : show) b.append('\n').append('\u2022').append(' ').append(line(r));
         return b.toString();
+    }
+
+    /** v0.5.0: the valid records that match one filter chip (FILTER_ALL / FILTER_OK / FILTER_FAIL), order kept. */
+    static List<Record> filtered(List<Record> records, int filter) {
+        final List<Record> out = new ArrayList<>(MAX_RECORDS);
+        for (Record r : kept(records)) {
+            if (filter == FILTER_OK && !r.ok) continue;
+            if (filter == FILTER_FAIL && r.ok) continue;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** v0.5.0: counts over the shown history — { all, success, failure } (never more than MAX_RECORDS). */
+    static int[] filterCounts(List<Record> records) {
+        final List<Record> all = kept(records);
+        int ok = 0;
+        for (Record r : all) if (r.ok) ++ok;
+        return new int[]{all.size(), ok, all.size() - ok};
+    }
+
+    /** v0.5.0: the six-language label of one filter chip with its count, e.g. "전체 5" / "성공 2" / "실패 3". */
+    static String filterLabel(int filter, int count) {
+        final int n = Math.max(0, Math.min(MAX_RECORDS, count));
+        if (filter == FILTER_OK) return Lang.f("s_upd_filter_ok", n);
+        if (filter == FILTER_FAIL) return Lang.f("s_upd_filter_fail", n);
+        return Lang.f("s_upd_filter_all", n);
+    }
+
+    /** v0.5.0: the empty-state sentence of one filter chip; "" for FILTER_ALL (an empty all-list shows no card). */
+    static String filterEmpty(int filter) {
+        if (filter == FILTER_OK) return Lang.s("s_upd_filter_none_ok");
+        if (filter == FILTER_FAIL) return Lang.s("s_upd_filter_none_fail");
+        return "";
+    }
+
+    /**
+     * v0.5.0: the TalkBack text of one filter chip — its label and count plus the selected state in the resolved
+     * language, so the chosen filter is spoken even where a chip is re-read after its count changes.
+     */
+    static String filterDescription(int filter, String label, boolean selected) {
+        final String l = label == null ? filterLabel(filter, 0) : label;
+        return l + ", " + Lang.s(selected ? "s_upd_filter_selected" : "s_upd_filter_not_selected");
     }
 
     /** v0.4.9: the non-null records shown on the card (at most MAX_RECORDS, order kept). */
@@ -472,14 +535,45 @@ final class UpdateHistory {
      * (block) is unchanged so older tests and layouts still match it.
      */
     static String historyCard(List<Record> records) {
-        final String b = block(records);
-        if (b.isEmpty()) return "";
+        return historyCard(records, FILTER_ALL);
+    }
+
+    /**
+     * v0.5.0: the whole card block for one filter chip. The bullet lines follow the chosen filter (or the filter's
+     * empty-state note), while the summary line and the next-action hint are ALWAYS computed over all shown records
+     * — a filter never changes the counts or hides a failure's advice.
+     */
+    static String historyCard(List<Record> records, int filter) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        final String b = block(all, filter);
         String out = b;
-        final String sum = summaryLine(records);
+        final String sum = summaryLine(all);
         if (!sum.isEmpty()) out += "\n" + sum;
-        final String next = nextActionLine(records);
+        final String next = nextActionLine(all);
         if (!next.isEmpty()) out += "\n" + next;
         return out;
+    }
+
+    /**
+     * v0.5.0: the check-history part of the unified diagnostic report — every shown record as one cleaned, clipped
+     * line, then the summary and next action, each on its own line. "" when there is no valid record.
+     */
+    static String reportBlock(List<Record> records) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder(clipLine(Lang.f("s_update_history_title", all.size())));
+        for (Record r : all) b.append('\n').append("\u2022 ").append(clipLine(line(r)));
+        final String sum = summaryLine(all);
+        if (!sum.isEmpty()) b.append('\n').append(clipLine(sum));
+        final String next = nextActionLine(all);
+        if (!next.isEmpty()) b.append('\n').append(clipLine(next));
+        return b.toString();
+    }
+
+    /** v0.5.0: one report line — cleaned of controls/FORMAT and clipped to 200 characters (surrogate safe). */
+    private static String clipLine(String s) {
+        return Vrr.clip(Vrr.clean(s), 200);
     }
 
     /**
@@ -488,10 +582,36 @@ final class UpdateHistory {
      * clock range. The same block is shown on the card, stored under KEY_DOWNLOAD_* and printed in the report.
      */
     static String downloadResultBlock(boolean ok, long atMs, String rawMessage) {
+        return downloadResultBlock(ok, atMs, rawMessage, -1L, 0);
+    }
+
+    /**
+     * v0.5.0: the same line with the download's elapsed time and try count — "... · 12-29 20:10:00 · 1.2초 · 2회 시도"
+     * (or "... · 850 ms · 1회 시도"), then the dash and the classified reason on a failure. A negative or over
+     * MAX_DURATION_MS time and a try count outside 1..MAX_ATTEMPTS are omitted instead of shown as a guess. A cached
+     * APK (0 tries) shows only the elapsed time. The three-argument form keeps the v0.4.9 line unchanged.
+     */
+    static String downloadResultBlock(boolean ok, long atMs, String rawMessage, long elapsedMs, int attempts) {
         if (atMs <= 0L || atMs > MAX_AT_MS) return "";
         final String reason = ok ? "" : reasonText(rawMessage);
+        final String dur = durationText(elapsedMs);
+        final String att = attemptText(attempts);
         return Lang.s("s_download_result") + " \u00b7 " + Lang.s(ok ? "s_download_ok" : "s_download_failed")
-                + " \u00b7 " + Vrr.time(atMs) + (reason.isEmpty() ? "" : " \u2014 " + reason);
+                + " \u00b7 " + Vrr.time(atMs) + (dur.isEmpty() ? "" : " \u00b7 " + dur)
+                + (att.isEmpty() ? "" : " \u00b7 " + att) + (reason.isEmpty() ? "" : " \u2014 " + reason);
+    }
+
+    /** v0.5.0: elapsed time text — "850 ms" under one second, "1.2초" (six languages) from one second; "" when out of range. */
+    static String durationText(long ms) {
+        if (ms < 0L || ms > MAX_DURATION_MS) return "";
+        if (ms < 1000L) return Lang.f("s_dur_ms", ms);
+        return Lang.f("s_dur_sec", String.format(java.util.Locale.ROOT, "%.1f", ms / 1000.0));
+    }
+
+    /** v0.5.0: try count text ("2회 시도", six languages); "" for 0 (cached reuse / not attempted) or out of range. */
+    static String attemptText(int attempts) {
+        if (attempts < 1 || attempts > MAX_ATTEMPTS) return "";
+        return Lang.f("s_dl_attempts", attempts);
     }
 
     // ------------------------------------------------------------------ v0.4.6: install result, last check summary

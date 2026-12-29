@@ -1,5 +1,43 @@
 # 변경 내역
 
+## 0.5.0 (2026-12-29)
+
+`v0.4.9` 위에 업데이트할 수 있는 마이너 도약 버전입니다(versionCode 50). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 확인 기록 5건 + 전체/성공/실패 필터 칩 (`UpdateHistory`, `MainActivity`, `Vrr`, `Lang`)
+
+- **기록 상한 3건 → 5건:** `UpdateHistory.MAX_RECORDS = 5`. 최신 5건을 보관하고 오래된 것부터 버립니다. 5건 × 120자 이모지 사유의 최악 JSON(3,811자)이 기존 4096자 상한 안에 드는지 계산·테스트로 고정했습니다.
+- **건수 배지 필터 칩:** 업데이트 카드에 `전체 N · 성공 N · 실패 N` 3개 칩(`Ui.choice`, 6개 언어 짧은 라벨, `s_upd_filter_*`). 선택 상태는 TalkBack 설명(`filterDescription`: "성공 3, 선택됨"/"실패 2, 선택 안 됨")으로도 읽힙니다. 칩 라벨은 360dp·1.15×에서 1줄 폭 예산 검증.
+- **요약 줄은 항상 전체 기준:** `historyCard(records, filter)`는 불릿만 필터로 거르고 요약 줄(`성공 N · 실패 N · 사유별 …`)과 다음 행동 줄은 필터와 관계없이 전체 기록으로 계산합니다. 필터별 빈 상태 안내(`성공한 확인 기록이 없습니다.` / `실패한 확인 기록이 없습니다.`) 추가.
+
+### ② 받기 경과 시간·시도 횟수 (`UpdateHistory`, `Update`, `UpdateFeed`)
+
+- 받기 결과 줄에 경과 시간(`850 ms` / `1.2초`, `durationText`)과 시도 횟수(`시도 2회`, `attemptText`)를 추가했습니다. 느린 망·429/403 한도 악화를 한눈에 보기 위한 기록입니다.
+- `UpdateFeed.Prep.attempts`가 실제 시도 횟수(캐시 재사용 0, 재시도 성공 2, 전부 실패 3)를 돌려주고, `Update.install`이 `System.nanoTime()`으로 경과 ms를 재어 `KEY_DOWNLOAD_MS`·`KEY_DOWNLOAD_TRY`에 보존합니다. 범위 밖 값은 추측하지 않고 생략합니다. 기존 3인자 줄 형식은 그대로입니다.
+
+### ③ 업데이트 카드 [진단 복사]/[진단 공유] (`MainActivity`, `Vrr`, `UpdateHistory`)
+
+- 업데이트 카드에 **[진단 복사]/[진단 공유]** 버튼을 추가했습니다. 확인 기록(최대 5건)·요약·다음 행동(`UpdateHistory.reportBlock` → `StatusIn.checkHistoryLine`)·받기 결과·설치 결과가 든 마스킹된 통합 진단 보고서(`Vrr.stateReport`)를 바로 복사하거나 `ACTION_SEND`로 공유합니다. 새 권한 0개.
+- **빈 값 거짓 성공 금지:** `MainActivity.copy`와 새 공용 `shareText`가 null/공백 값을 거부하고 `복사할 내용이 없습니다.`(`s_copy_empty`)를 보여 줍니다. 보고서에 넣는 확인 기록 줄도 `Vrr.stateReport`에서 한 줄씩 정제·200자 클립합니다.
+
+### ④ 심층 감사
+
+- 필터를 바꿔도 요약·다음 행동이 전체 기준을 유지하는지, 필터별 빈 상태 카드 줄 수, 5건 이모지 사유 JSON 3,811자와 4096자 상한, 보고서 블록의 제어문자·200자 클립, 빈 값 복사/공유 안내, 360dp/600dp·1.15× 글꼴 예산을 `VrrTest v050`·`UpdateFeedTest`로 고정했습니다.
+- 실제 GitHub 302 `Location` 통과 라이브 검증 유지, 권한 9개 그대로.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **23,308검사**(v0.4.9 22,855 → +453), `UpdateFeedTest` **389검사**(379 → +10), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개(13,234참조 · 150클래스), 6개 언어 448문장 OK, `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 50 / versionName 0.5.0, 권한 9개 그대로.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 새 필터 칩·TalkBack 선택 상태·빈 상태 안내, 경과 시간·시도 횟수가 붙은 받기 결과 줄, [진단 복사]/[진단 공유] 버튼과 공유 시트, 빈 값 안내는 직접 확인하지 않았습니다. 실제 다운로드·설치 방송과 공유 시트는 실행하지 않았습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.5.0` · versionCode `50` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.5.0.apk` + `SmoothOS-0.5.0.apk.sha256`
+
 ## 0.4.9 (2026-12-29)
 
 `v0.4.8` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 49). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

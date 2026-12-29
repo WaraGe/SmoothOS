@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 49;
+    static final int VERSION_CODE = 50;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2905,6 +2905,8 @@ final class Vrr {
         String installResultLine = "";
         /** v0.4.9: the persisted last download result (UpdateHistory.downloadResultBlock), "" omits. */
         String downloadResultLine = "";
+        /** v0.5.0: the shown check history block (UpdateHistory.reportBlock: records + summary + next action), "" omits. */
+        String checkHistoryLine = "";
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3025,6 +3027,15 @@ final class Vrr {
         // check state used to live only in the process and vanished from the report after a restart.
         b.append(Lang.f("s_report_update_check", in.updateCheckLine == null || in.updateCheckLine.trim().isEmpty()
                 ? Lang.s("s_report_update_none") : clip(clean(in.updateCheckLine), 200))).append('\n');
+        // v0.5.0: the check history (up to five records, summary, next action) is part of the unified report so the
+        // update card's [진단 복사]/[진단 공유] carries the check records, the download result and the install result
+        // together. UpdateHistory.reportBlock already cleans and clips every line; blank means nothing to add.
+        if (in.checkHistoryLine != null && !in.checkHistoryLine.trim().isEmpty()) {
+            for (String line : in.checkHistoryLine.split("\n", -1)) {
+                final String safe = clip(clean(line), 200);
+                if (!safe.isEmpty()) b.append(safe).append('\n');
+            }
+        }
         // v0.4.8: the last PackageInstaller result (success / canceled / refused / failed reason) is diagnostics state
         // too: [기록 비우기] clears only check_history, so the report keeps this line even after a reset.
         if (in.installResultLine != null && !in.installResultLine.trim().isEmpty())

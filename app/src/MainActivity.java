@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -151,6 +151,11 @@ public class MainActivity extends Activity {
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
     private Button smoothUpdHistClear;  // v0.4.6: [확인 기록 비우기] — forgets only the update check history (check_history)
+    // v0.5.0: 전체/성공/실패 filter chips for the check history and the update card's [진단 복사]/[진단 공유] buttons
+    private RadioGroup smoothUpdFilter;
+    private int updFilterSel = 0;
+    private boolean updFilterReady;
+    private Button smoothUpdDiagCopy, smoothUpdDiagShare;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
@@ -250,6 +255,7 @@ public class MainActivity extends Activity {
     // ---- the frame around the pages ----
 
     private void build() {
+        updFilterReady = false;  // v0.5.0: the filter listener must not refresh the screen while it is being built
         captureNumDrafts();  // v0.4.0: the fields about to be replaced hand their pending drafts over first
         captureTextDrafts();  // v0.4.2: the text fields about to be replaced hand their drafts over too
         wide = Ui.wide(this);
@@ -1289,11 +1295,30 @@ public class MainActivity extends Activity {
             refresh();
         });
         smoothUpd = Ui.note(this, f7, "", 6);
+        // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
+        // the selected state). Hidden while there is no history.
+        smoothUpdFilter = Ui.choice(this, f7, UPD_FILTER, 13f,
+                UpdateHistory.filterLabel(UpdateHistory.FILTER_ALL, 0), UpdateHistory.filterLabel(UpdateHistory.FILTER_OK, 0),
+                UpdateHistory.filterLabel(UpdateHistory.FILTER_FAIL, 0));
+        smoothUpdFilter.setOnCheckedChangeListener((g, id) -> {
+            if (id < UPD_FILTER || id > UPD_FILTER + 2) return;
+            updFilterSel = id - UPD_FILTER;
+            if (updFilterReady) refreshSmooth();
+        });
         // v0.4.6: forgets only the update check history — an opaque confirmation with the count, like the other clear buttons.
         smoothUpdHistClear = Ui.button(this, f7, Lang.f("s_upd_hist_clear", 0), false);
         Ui.gap(smoothUpdHistClear, 4);
         smoothUpdHistClear.setVisibility(View.GONE);
         smoothUpdHistClear.setOnClickListener(v -> confirmClearUpdateHistory());
+        // v0.5.0: the update-card diagnostic buttons — [진단 복사] / [진단 공유] on the masked unified diagnostic report
+        // (check records up to 5 + summary + next action + download result + install result, ACTION_SEND, no new permission).
+        final LinearLayout updDiagRow = Ui.actions(this, f7);
+        Ui.gap(updDiagRow, 8);
+        smoothUpdDiagCopy = Ui.button(this, updDiagRow, Lang.s("s_upd_diag_copy"), false);
+        smoothUpdDiagCopy.setOnClickListener(v -> copyUpdateDiagnostics());
+        smoothUpdDiagShare = Ui.button(this, updDiagRow, Lang.s("s_upd_diag_share"), false);
+        Ui.sep(smoothUpdDiagShare, 8);
+        smoothUpdDiagShare.setOnClickListener(v -> shareUpdateDiagnostics());
 
         // 8) Credits and license
         final LinearLayout f8 = Ui.fold(this, in, "credit_list", Lang.s("s_credit_fold"));
@@ -1322,6 +1347,9 @@ public class MainActivity extends Activity {
         Ui.sep(smoothSelf, 8);
         smoothSelf.setOnClickListener(v -> openUrl("https://github.com/" + Update.REPO));
         smoothFilling = false;
+        // v0.5.0: restore the chosen filter chip without a refresh during the build, then arm the listener.
+        if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+        updFilterReady = true;
     }
 
     /** v0.0.7: compact 48 dp ? button that opens the opaque glossary dialog for one term. */
@@ -1969,6 +1997,7 @@ public class MainActivity extends Activity {
         in.updateCheckLine = UpdateHistory.lastSummary(Update.lastCheckAt(), Update.lastCheckOk(), Update.lastCheckError());  // v0.4.6
         in.installResultLine = Update.installResultLine();  // v0.4.8: the last PackageInstaller result stays in the report after [기록 비우기]
         in.downloadResultLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason) in the report too
+        in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory());  // v0.5.0: up to five check records + summary + next action
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2016,15 +2045,61 @@ public class MainActivity extends Activity {
 
     /** v0.1.1: sends the masked 120Hz status report to another app (ACTION_SEND text/plain; no new permission). */
     private void shareReport() {
-        final String report = Vrr.mask(statusReport());
+        shareText(Lang.s("s_report_share_subject"), Vrr.mask(statusReport()), Lang.s("s_report_share"));
+    }
+
+    /**
+     * v0.5.0: the one share path for the masked reports — ACTION_SEND text/plain (no new permission). An empty or
+     * blank text never opens a chooser nor reports a copy success; no share target keeps the text on the clipboard.
+     */
+    private void shareText(String subject, String text, String chooserTitle) {
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, Lang.s("s_copy_empty"), Toast.LENGTH_SHORT).show();
+            return;
+        }
         final Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, Lang.s("s_report_share_subject"))
-                .putExtra(Intent.EXTRA_TEXT, report);
+                .putExtra(Intent.EXTRA_SUBJECT, subject)
+                .putExtra(Intent.EXTRA_TEXT, text);
         try {
-            startActivity(Intent.createChooser(send, Lang.s("s_report_share")));
+            startActivity(Intent.createChooser(send, chooserTitle));
         } catch (ActivityNotFoundException | SecurityException e) {
-            copy(Lang.s("s_report_share_none"), report);  // no share target: keep the report on the clipboard
+            copy(Lang.s("s_report_share_none"), text);  // no share target: keep the report on the clipboard
+        }
+    }
+
+    /** v0.5.0: the masked unified diagnostic report (check records, download result, install result, device state); "" when empty. */
+    private String updateDiagnostics() {
+        final String rep = Vrr.mask(statusReport());
+        return rep == null ? "" : rep.trim();
+    }
+
+    /** v0.5.0: [진단 복사] on the update card — copies the masked unified diagnostic report (never a fake success on empty). */
+    private void copyUpdateDiagnostics() {
+        final String rep = updateDiagnostics();
+        if (rep.isEmpty()) {
+            Toast.makeText(this, Lang.s("s_copy_empty"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        copy(Lang.s("s_upd_diag_copied"), rep);
+    }
+
+    /** v0.5.0: [진단 공유] on the update card — shares the same masked report through ACTION_SEND (no new permission). */
+    private void shareUpdateDiagnostics() {
+        shareText(Lang.s("s_report_share_subject"), updateDiagnostics(), Lang.s("s_upd_diag_share"));
+    }
+
+    /** v0.5.0: refreshes the three filter chip labels/counts and their TalkBack selected state (only when changed). */
+    private void updateUpdFilterChips(int[] counts) {
+        if (smoothUpdFilter == null || smoothUpdFilter.getChildCount() < 3 || counts == null || counts.length < 3) return;
+        for (int i = 0; i < 3; ++i) {
+            final android.view.View v = smoothUpdFilter.getChildAt(i);
+            if (!(v instanceof TextView)) continue;
+            final TextView chip = (TextView) v;
+            final String label = UpdateHistory.filterLabel(i, counts[i]);
+            Ui.say(chip, label);
+            final String cd = UpdateHistory.filterDescription(i, label, updFilterSel == i);
+            if (!cd.contentEquals(String.valueOf(chip.getContentDescription()))) chip.setContentDescription(cd);
         }
     }
 
@@ -2173,6 +2248,11 @@ public class MainActivity extends Activity {
      * throwing out of the click handler.
      */
     private void copy(String toast, String text) {
+        // v0.5.0 audit: copying an empty or blank value never reports a fake success — say there was nothing to copy.
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, Lang.s("s_copy_empty"), Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (copyToClipboard(text)) Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
         else Toast.makeText(this, Lang.s("s_copy_failed"), Toast.LENGTH_SHORT).show();
     }
@@ -2553,7 +2633,7 @@ public class MainActivity extends Activity {
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
-        final String updHistory = UpdateHistory.historyCard(updRecords);
+        final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
         // v0.4.9: the last download result (ok / failed with the classified six-language reason).
         final String updDownload = Update.downloadResultLine();
@@ -2570,6 +2650,9 @@ public class MainActivity extends Activity {
             smoothUpdHistClear.setAlpha(clearable ? 1f : .45f);
             if (hasHist) Ui.say(smoothUpdHistClear, Lang.f("s_upd_hist_clear", updRecords.size()));
         }
+        // v0.5.0: the filter chips follow the stored counts (whole history, not the filtered view) and hide with no history.
+        updateUpdFilterChips(UpdateHistory.filterCounts(updRecords));
+        if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty());
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that
@@ -3487,7 +3570,7 @@ public class MainActivity extends Activity {
         // app
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
-        final String appHistory = UpdateHistory.historyCard(Update.checkHistory());  // v0.4.9: bullets + summary + next action
+        final String appHistory = UpdateHistory.historyCard(Update.checkHistory(), updFilterSel);  // v0.5.0: same filter chip as the update card
         final String appDownload = Update.downloadResultLine();  // v0.4.9: last download result on the app card
         final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")

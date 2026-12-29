@@ -776,6 +776,8 @@ final class UpdateFeed {
     static final class Prep {
         boolean ok, reused, discarded;
         long bytes;
+        /** v0.5.0: how many download tries ran (1..tries); 0 for a reused cache, a discarded corrupt cache or a failure before downloading. */
+        int attempts;
         String why = "";
     }
 
@@ -860,6 +862,7 @@ final class UpdateFeed {
             }
             final Download got = downloadWithRetries(url, part, maxBytes, sha, tries, wait, maxHops, open, rule, refused,
                     progress, retry, sleeper, space);
+            p.attempts = got.attempts;  // v0.5.0: real try count for the download result line (success or last failure)
             if (!got.ok) {
                 p.why = got.why == null ? "" : got.why;
                 return p;

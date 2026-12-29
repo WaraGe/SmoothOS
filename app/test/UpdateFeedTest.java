@@ -797,6 +797,7 @@ public class UpdateFeedTest {
                 yes(prep.ok, "prepareApk downloads a fresh APK: " + prep.why);
                 yes(!prep.reused && !prep.discarded, "a fresh download is neither reused nor discarded");
                 is(prep.bytes, (long) apk46Text.length(), "prepareApk returns the byte count");
+                is(prep.attempts, 1, "v0.5.0: a fresh download reports one try");
                 is(rig.fs.read(APK46), apk46Text, "the APK slot holds the downloaded bytes");
                 no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl") || rig.fs.has(PREV46), "no .part/.dl/.prev file is left after a fresh download");
                 yes(p46.contains("99@1"), "prepareApk passes the download progress through: " + p46);
@@ -810,6 +811,7 @@ public class UpdateFeedTest {
                         UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
                 yes(prep.ok && prep.reused, "a cached APK whose checksum matches is reused");
                 is(prep.bytes, (long) apk46Text.length(), "a reused cache reports its byte count");
+                is(prep.attempts, 0, "v0.5.0: a reused cache reports zero tries");
                 is(s.seen.size(), 0, "a reused cache makes no request");
                 no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "stale .part/.dl leftovers are removed on reuse");
                 is(rig.fs.read(APK46), apk46Text, "the reused cache stays intact");
@@ -831,6 +833,7 @@ public class UpdateFeedTest {
                 UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 3, 3000, 5,
                         UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
                 yes(prep.ok && prep.discarded && !prep.reused, "a cached APK with a wrong checksum is discarded and downloaded again: " + prep.why);
+                is(prep.attempts, 1, "v0.5.0: the fresh download after a discard reports one try");
                 is(rig.fs.read(APK46), apk46Text, "the APK slot holds the fresh download");
                 is(rig.fs.read(PREV46), "GOOD-PREVIOUS", "the good .prev copy is not overwritten by the corrupt cache");
                 no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "no temp file survives the corrupt-cache replacement");
@@ -878,6 +881,7 @@ public class UpdateFeedTest {
                         UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
                 no(prep.ok, "a 404 download fails prepareApk");
                 is(prep.why, "HTTP 404", "the download failure reason is carried");
+                is(prep.attempts, 1, "v0.5.0: a failed download on its only try reports one try");
                 is(rig.fs.read(PREV46), "KEEP-ME", ".prev stays after a failed download");
                 no(rig.fs.has(APK46) || rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "a failed prepare leaves no APK or temp file");
             }
@@ -893,7 +897,21 @@ public class UpdateFeedTest {
                 yes(prep.ok, "a retried download inside prepareApk succeeds: " + prep.why);
                 is(String.join(",", pauses46), "800", "the first retry pauses 800 ms");
                 is(String.join(",", retry46), "1:HTTP 500:800", "the retry callback reports the failed try and reason");
+                is(prep.attempts, 2, "v0.5.0: a retried download that succeeded on try 2 reports two tries");
                 is(rig.fs.read(APK46), apk46Text, "the retried bytes land in the APK slot");
+            }
+
+            // v0.5.0: every try fails inside prepareApk -> attempts counts the last try (3), .part/.dl cleaned
+            try (Rig rig = new Rig()) {
+                final List<String> pauses50 = new ArrayList<>();
+                s.onSeq("/safe/prep/always500.apk", FakeServer.reply(500, "x"));
+                UpdateFeed.Prep prep = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, base + "/safe/prep/always500.apk", 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, ms -> pauses50.add(String.valueOf(ms)));
+                no(prep.ok, "all tries failing fails prepareApk");
+                is(prep.why, "HTTP 500");
+                is(prep.attempts, 3, "v0.5.0: a failed download reports all three tries");
+                is(String.join(",", pauses50), "800,1600", "the pauses are 800 ms and 1600 ms before the last try");
+                no(rig.fs.has(APK46) || rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "no APK or temp file survives the failed retries");
             }
 
             // commit failure: part deleted, nothing left over; direct commit keeps .prev and restores it on a failed final move

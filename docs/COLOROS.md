@@ -632,3 +632,13 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v049`(22,855검사), `UpdateFeedTest` 379검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,139참조 · 150클래스), 448문장.
 - **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`·LTPO-X-COS `e4eaa58`·v1.0.5·OShin `252c35a`·v17.1.3955·ColorX `35bc25f`·v1.1·Macyear `162e84d`·dsk66625 `b76df70`·Kangmori v1.3.2·OneOS `9c8fb94`·v0.5.79·SmoothNya v2.1.0·Framely v1.0.12·LSFG4-Android v0.1.6-dev15·Lkxuii v2.5.
 - **v0.4.9 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+---
+
+## v0.5.0 (2026-12-29): 확인 기록 5건·전체/성공/실패 필터 칩·받기 경과 시간·시도 횟수·업데이트 카드 [진단 복사]/[진단 공유]·심층 감사
+
+- **확인 기록 5건·필터 칩 (`UpdateHistory`·`MainActivity`):** `MAX_RECORDS` 3→5, `FILTER_ALL/OK/FAIL`, `filtered`·`filterCounts`·`filterLabel`·`filterEmpty`·`filterDescription`, `block(records, filter)`·`historyCard(records, filter)`. 요약 줄·다음 행동 줄은 항상 전체 기록 기준, 필터별 빈 상태 안내, TalkBack 선택 상태 설명, 360dp·1.15× 칩 1줄 폭(98dp) 검증. 5건 이모지 사유 최악 JSON 3,811자가 4096 상한 안에 듦을 테스트로 고정.
+- **받기 경과 시간·시도 횟수 (`Update`·`UpdateFeed`·`UpdateHistory`):** `UpdateFeed.Prep.attempts`, `Update.install`의 `System.nanoTime()` 경과 측정, `KEY_DOWNLOAD_MS`·`KEY_DOWNLOAD_TRY` 보존·정리, `durationText`(ms/초)·`attemptText`(시도 N회), 5인자 `downloadResultBlock`, 범위 밖 값 생략.
+- **업데이트 카드 [진단 복사]/[진단 공유] (`MainActivity`·`Vrr`):** `StatusIn.checkHistoryLine`·`UpdateHistory.reportBlock`, `Vrr.stateReport` 확인 기록 블록(줄마다 정제·200자 클립), 공용 `shareText`(ACTION_SEND, 새 권한 0), `copy`·`shareText`의 빈 값 거부(`s_copy_empty`).
+- **회귀:** `VrrTest v050`(23,308검사), `UpdateFeedTest` 389검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,234참조 · 150클래스), 448문장.
+- **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(release/engine-3 `6f69420`, release/engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`·v1.1.6·GPL-3.0, LTPO-X-COS `e4eaa58`·v1.0.5, OShin `252c35a`·v17.1.3955, ColorX `35bc25f`·v1.1, Macyear `162e84d`, dsk66625 `b76df70`, Kangmori v1.3.2, OneOS `9c8fb94`·v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5.
+- **v0.5.0 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
