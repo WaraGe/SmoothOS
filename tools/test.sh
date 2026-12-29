@@ -29,7 +29,7 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 47:
+if beta != 48:
     sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 47)')
 for r in sorted(Path('.').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
@@ -168,7 +168,7 @@ javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/
 java -cp out/test/classes dev.warage.smoothos.FeedbackTest
 python3 tools/feedback/devices_test.py
 echo "== SmoothOS ColorOS VRR"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java app/src/UpdateHistory.java app/src/SafePrefs.java app/test/stand-ins/packs/android/content/SharedPreferences.java live/Guard.java app/test/VrrTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java app/src/UpdateHistory.java app/src/SafePrefs.java app/src/UpdateCheck.java app/test/stand-ins/packs/android/content/SharedPreferences.java live/Guard.java app/test/VrrTest.java
 java -cp out/test/classes dev.warage.smoothos.VrrTest
 echo "== install session boundary"
 # v0.4.7: the pure-Java PackageInstaller session rules of Update.hand() / Update.Result (InstallSession) on a fake installer

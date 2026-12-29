@@ -41,6 +41,10 @@ final class UpdateFeed {
         String tag = "", apkUrl = "", shaUrl = "", notes = "", page = "", why = "";
         boolean shaListed;
         long apkSize;
+        /** v0.4.8 (PadFont v1.3.6 · PadGuard v0.3.1 · PadCTS v1.3.8 cross-patch): the SHA-256 hex of the chosen APK
+         *  asset's API "digest" field ("sha256:<hex>" or bare 64 hex), lower-cased; "" when absent or another
+         *  algorithm (sha512:, md5:, …) was published instead. */
+        String digestSha256 = "";
 
         boolean ok() {
             return why.isEmpty();
@@ -78,13 +82,16 @@ final class UpdateFeed {
             return r;
         }
         final Vrr.Node tagNode = root.obj.get("tag_name");
-        final String tag = tagNode != null && tagNode.kind == 's' ? News.tagVersion(tagNode.str) : null;
+        // v0.4.8: the release tag must be the canonical lower-case v<version> ("v0.4.8") — the same rule
+        // Vrr.releaseDownloadPath follows for the asset URL — so an uppercase V or a bare 0.4.8 cannot disagree
+        // with the tag inside the download URL (PadCTS v1.3.8 cross-patch).
+        final String tag = tagNode != null && tagNode.kind == 's' ? News.releaseTag(tagNode.str) : null;
         if (tag == null) {
             r.why = "tag";
             return r;
         }
         r.tag = tag;
-        String apk = "", sha = "";
+        String apk = "", sha = "", digest = "";
         boolean shaListed = false;
         long apkSize = 0;
         final String want = "SmoothOS-" + tag + ".apk";
@@ -105,6 +112,10 @@ final class UpdateFeed {
             if (name.equals(want)) {
                 apk = url;
                 apkSize = sizeOf(a);
+                // v0.4.8: only the chosen APK asset's own digest is taken (another asset's digest is never adopted);
+                // a non-string digest node is ignored like a missing one.
+                final Vrr.Node dg = a.obj.get("digest");
+                digest = dg != null && dg.kind == 's' ? parseDigest(dg.str) : "";
             }
             if (isSha) {
                 shaListed = true;
@@ -119,6 +130,7 @@ final class UpdateFeed {
         r.shaUrl = sha;
         r.shaListed = shaListed;
         r.apkSize = apkSize;
+        r.digestSha256 = digest;
         final Vrr.Node bodyNode = root.obj.get("body");
         final String notes = bodyNode != null && bodyNode.kind == 's' ? bodyNode.str : "";
         r.notes = Vrr.sanitizeReleaseNotes(notes, NOTES_FULL_MAX_CHARS);
@@ -126,6 +138,26 @@ final class UpdateFeed {
         final String page = pageNode != null && pageNode.kind == 's' ? pageNode.str : "";
         r.page = Vrr.releasePageUrl(page, tag);
         return r;
+    }
+
+    /**
+     * v0.4.8 (PadFont v1.3.6 · PadGuard v0.3.1 · PadCTS v1.3.8 cross-patch): the SHA-256 hex digest of GitHub API's
+     * asset "digest" field. Only "sha256:<64 hex>" (the algorithm name in any case, optional surrounding blanks) or
+     * a bare 64-hex string is accepted and returned lower-cased; any other algorithm ("sha512:", "md5:", …), a
+     * wrong length (63/66 hex, a SHA-512 digest) or a non-string value is refused as "" — another algorithm's hex
+     * must never be cut down to its first 64 characters and mistaken for a SHA-256.
+     */
+    static String parseDigest(Object raw) {
+        if (!(raw instanceof String)) return "";
+        String d = ((String) raw).trim();
+        if (d.isEmpty() || d.length() > 128) return "";
+        final int colon = d.indexOf(':');
+        if (colon >= 0) {
+            final String algo = d.substring(0, colon).trim().toLowerCase(java.util.Locale.ROOT);
+            if (!algo.equals("sha256")) return "";
+            d = d.substring(colon + 1).trim();
+        }
+        return Vrr.isSha256Hex(d) ? d.toLowerCase(java.util.Locale.ROOT) : "";
     }
 
     /**
@@ -151,18 +183,35 @@ final class UpdateFeed {
      * its simple class name (plus message when there is one).
      */
     static Release fetchRelease(String apiUrl, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused) {
+        return fetchRelease(apiUrl, wait, maxHops, open, rule, refused, Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK);
+    }
+
+    /**
+     * v0.4.8: the same release API request under one whole-chain deadline (monotonic nanoTime; NO_DEADLINE = none).
+     * The redirect loop, the body read timeout and the body read itself all stop once the budget is spent, so
+     * Update.check's 5 s first attempt + 1 s pause + 10 s retry really is bounded (before, each hop could take
+     * connect + read on its own and a 5-hop check ran for minutes).
+     */
+    static Release fetchRelease(String apiUrl, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
+            long deadlineNanos, Redirects.Clock clock) {
         final Release r = new Release();
         HttpURLConnection h = null;
         try {
-            h = Redirects.follow(apiUrl, wait, maxHops, open, rule, refused);
+            h = Redirects.follow(apiUrl, wait, maxHops, open, rule, refused, deadlineNanos, clock);
             final int code = h.getResponseCode();
             if (code != 200) {
                 r.why = "HTTP " + code + (code == 403 || code == 404 ? " (GitHub API)" : "");
                 return r;
             }
+            final int readWait = Redirects.hopTimeout(wait, deadlineNanos, clock);
+            if (readWait <= 0) {
+                r.why = "IOException: timeout";  // the budget is spent before the body is read
+                return r;
+            }
+            h.setReadTimeout(readWait);
             final String s;
             try (InputStream in = h.getInputStream()) {
-                s = new String(read(in, MAX_JSON), StandardCharsets.UTF_8);
+                s = new String(read(in, MAX_JSON, deadlineNanos, clock), StandardCharsets.UTF_8);
             }
             return parse(s);
         } catch (Exception e) {
@@ -848,9 +897,23 @@ final class UpdateFeed {
 
     /** Reads at most `max` bytes from `in` (one bounded buffer, never the whole stream). */
     private static byte[] read(InputStream in, int max) throws IOException {
+        return read(in, max, Redirects.NO_DEADLINE, null);
+    }
+
+    /**
+     * v0.4.8: the same bounded read under the whole-chain deadline — the elapsed time is checked between reads, so a
+     * slow drip of body bytes cannot stretch a release API check far past its budget (IOException "timeout").
+     */
+    private static byte[] read(InputStream in, int max, long deadlineNanos, Redirects.Clock clock) throws IOException {
         final byte[] b = new byte[Math.min(65536, Math.max(1, max))];
         final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        for (int k; out.size() < max && (k = in.read(b, 0, Math.min(b.length, max - out.size()))) > 0; ) out.write(b, 0, k);
+        final Redirects.Clock c = clock == null ? Redirects.SYSTEM_CLOCK : clock;
+        for (int k; out.size() < max; ) {
+            if (deadlineNanos != Redirects.NO_DEADLINE && c.nanoTime() >= deadlineNanos) throw new IOException("timeout");
+            k = in.read(b, 0, Math.min(b.length, max - out.size()));
+            if (k <= 0) break;
+            out.write(b, 0, k);
+        }
         return out.toByteArray();
     }
 

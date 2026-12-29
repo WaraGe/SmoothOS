@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.7";
+    static final String VERSION = "0.4.8";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -173,19 +173,10 @@ public class Update extends JobService {
                 // v0.4.6 audit: a caller that arrives while a check is already running (launch popup + the check
                 // button, or a recreated activity) used to be dropped silently — its callback never ran and the
                 // launch popup never appeared. Queue it so every caller's `done` runs when this check finishes.
-                if (done != null) {
-                    final Runnable prev = afterCheck;
-                    afterCheck = prev == null ? done : () -> {
-                        try {
-                            prev.run();
-                        } catch (RuntimeException | Error ignored) {
-                        }
-                        try {
-                            done.run();
-                        } catch (RuntimeException | Error ignored) {
-                        }
-                    };
-                }
+                // v0.4.8: the queue is a bounded array (UpdateCheck.enqueue, max 4): the old chained lambda grew
+                // without bound and ran recursively (deep chains could StackOverflowError on the main thread);
+                // when full, the oldest waiting callback is dropped so the newest one still runs.
+                afterCheck = UpdateCheck.enqueue(afterCheck, done);
                 return;
             }
             checking = true;
@@ -194,12 +185,16 @@ public class Update extends JobService {
         try {
             new Thread(() -> {
                 why = "";
+                // v0.4.8: one deadline bounds the whole check (UpdateCheck.TOTAL_MS = 5 s + 1 s pause + 10 s retry).
+                // Before, `wait` was a per-hop timeout of the 5-hop redirect loop, so a black-holed network could
+                // stretch one check to ~151 s; now every hop's timeout is capped by the time left.
+                final long deadline = UpdateCheck.deadline(System.nanoTime());
                 // Upstream v0.25: if there is no answer within 5 s, ask once more and keep the reason in diagnostics.
                 try {
-                    String got = fetch(app, 5000);
-                    if (got == null) {
-                        android.os.SystemClock.sleep(1000);
-                        got = fetch(app, 10000);
+                    String got = fetch(app, UpdateCheck.FIRST_WAIT_MS, deadline);
+                    if (got == null && UpdateCheck.canRetry(UpdateCheck.remainingMs(deadline, System.nanoTime()))) {
+                        android.os.SystemClock.sleep(UpdateCheck.RETRY_PAUSE_MS);
+                        got = fetch(app, UpdateCheck.RETRY_WAIT_MS, deadline);
                     }
                     final String body = got;
                     // v0.4.5: every finished check is recorded (success or failure, time, cleaned reason) — the update
@@ -211,13 +206,13 @@ public class Update extends JobService {
                         } else {
                             checked = newest(app) != null ? "newer" : "same";
                         }
-                        final Runnable extra;
+                        final Runnable[] extra;
                         synchronized (Update.class) {
                             checking = false;  // still true while the result is applied, so a late caller is queued
                             extra = afterCheck;
                             afterCheck = null;
                         }
-                        runCallbacks(done, extra);
+                        UpdateCheck.runAll(done, extra);
                     });
                 } catch (Throwable e) {
                     // v0.0.9 audit: checking must never stay true forever (the buttons would be dead until a restart).
@@ -230,14 +225,14 @@ public class Update extends JobService {
                         recordCheck(app, false, failed);
                     } catch (RuntimeException ignored) {
                     }
-                    final Runnable extra;
+                    final Runnable[] extra;
                     synchronized (Update.class) {
                         checking = false;
                         extra = afterCheck;
                         afterCheck = null;
                     }
                     try {
-                        if (done != null || extra != null) app.getMainExecutor().execute(() -> runCallbacks(done, extra));
+                        if (done != null || extra != null) app.getMainExecutor().execute(() -> UpdateCheck.runAll(done, extra));
                     } catch (Throwable ignored) {
                     }
                 }
@@ -245,7 +240,7 @@ public class Update extends JobService {
         } catch (RuntimeException | Error e) {
             why = String.valueOf(e);
             checked = "offline";
-            final Runnable extra;
+            final Runnable[] extra;
             synchronized (Update.class) {
                 checking = false;
                 extra = afterCheck;
@@ -257,28 +252,14 @@ public class Update extends JobService {
             }
             // v0.4.6 audit: the synchronous failure path also runs the caller's callback (it used to leave the
             // caller waiting for a check that had already ended).
-            runCallbacks(done, extra);
+            // v0.4.8: the queue is a bounded array run iteratively (UpdateCheck.runAll).
+            UpdateCheck.runAll(done, extra);
         }
     }
 
-    /** v0.4.6: queued check callbacks the current check is holding; guarded by Update.class. */
-    private static Runnable afterCheck;
-
-    /** v0.4.6: runs each finished-check callback on its own; one throwing callback never blocks the next. */
-    private static void runCallbacks(Runnable done, Runnable extra) {
-        if (done != null) {
-            try {
-                done.run();
-            } catch (RuntimeException | Error ignored) {
-            }
-        }
-        if (extra != null) {
-            try {
-                extra.run();
-            } catch (RuntimeException | Error ignored) {
-            }
-        }
-    }
+    /** v0.4.8: queued check callbacks the current check is holding (max UpdateCheck.MAX_QUEUED_CALLBACKS); guarded
+     *  by Update.class. Before it was one chained Runnable lambda (unbounded, recursive). */
+    private static Runnable[] afterCheck;
 
     /**
      * v0.4.5 (PayCal v0.4.9 parity): records one finished update check in prefs — time (last_check), last_ok, the
@@ -290,8 +271,11 @@ public class Update extends JobService {
             final android.content.SharedPreferences p = prefs(c);
             final long now = System.currentTimeMillis();
             final String err = ok ? "" : UpdateHistory.sanitizeError(error);
-            p.edit().putLong("last_check", now).putBoolean("last_ok", ok).putString("last_error", err)
-                    .putString("check_history", UpdateHistory.append(p.getString("check_history", ""), ok, now, err)).apply();
+            // v0.4.8: the stored keys live in UpdateHistory (one place for the card, the clear action and the report).
+            p.edit().putLong(UpdateHistory.KEY_LAST_CHECK, now).putBoolean(UpdateHistory.KEY_LAST_OK, ok)
+                    .putString(UpdateHistory.KEY_LAST_ERROR, err)
+                    .putString(UpdateHistory.KEY_HISTORY, UpdateHistory.append(p.getString(UpdateHistory.KEY_HISTORY, ""), ok, now, err))
+                    .apply();
         } catch (RuntimeException ignored) {
             // v0.4.5: a preference failure must never turn a successful check into a failed one (or crash the worker)
         }
@@ -303,7 +287,7 @@ public class Update extends JobService {
 
     static java.util.List<UpdateHistory.Record> checkHistory() {
         if (Link.prefs == null) return java.util.Collections.emptyList();
-        final String raw = Link.prefs.getString("check_history", "");
+        final String raw = Link.prefs.getString(UpdateHistory.KEY_HISTORY, "");
         if (raw.equals(historyRaw)) return historyParsed;
         // v0.4.5: parsed only when the stored text changed — the once-a-second refresh must not parse JSON every tick
         final java.util.List<UpdateHistory.Record> parsed = UpdateHistory.parse(raw);
@@ -312,11 +296,13 @@ public class Update extends JobService {
         return parsed;
     }
 
-    private static String fetch(Context c, int wait) {
+    private static String fetch(Context c, int wait, long deadlineNanos) {
         // v0.4.3: the request, the strict JSON selection and the notes cleaning live in the pure Java UpdateFeed
         // (local fake HTTP server round-trip test UpdateFeedTest). Only the preferences are Android's here.
+        // v0.4.8: the whole-chain deadline (UpdateCheck.TOTAL_MS) is handed into the redirect loop and body read.
         why = "";
-        final UpdateFeed.Release r = UpdateFeed.fetchRelease(API, wait, Vrr.MAX_REDIRECT_HOPS, Update::open, CHECK_RULE, "check-url");
+        final UpdateFeed.Release r = UpdateFeed.fetchRelease(API, wait, Vrr.MAX_REDIRECT_HOPS, Update::open, CHECK_RULE, "check-url",
+                deadlineNanos, Redirects.SYSTEM_CLOCK);
         why = r.why;
         if (!r.ok()) return null;
         final android.content.SharedPreferences p = prefs(c);
@@ -324,6 +310,9 @@ public class Update extends JobService {
         final android.content.SharedPreferences.Editor ed = p.edit().putString("latestVersion", r.tag).putString("latestApkUrl", r.apkUrl)
                 .putString("latestShaUrl", r.shaUrl).putBoolean("latestShaListed", r.shaListed)
                 .putString("latestNotes", r.notes).putLong("latestApkSize", r.apkSize)
+                // v0.4.8: the API asset digest ("sha256:<hex>", already validated by UpdateFeed.parseDigest; "" when
+                // absent or another algorithm) is stored beside the asset URLs and re-validated before installing.
+                .putString("latestApkDigest", r.digestSha256)
                 .putString("latestPage", r.page);
         // v0.4.5 pref hygiene: when the latest release is not newer than the installed app, or the tag changed to a
         // different version, the dialog's saved expand states (updateNotesOpen, updateShaOpen) are cleared.
@@ -489,10 +478,20 @@ public class Update extends JobService {
                 // proceed without any checksum check. Refuse and retry instead of silently skipping verification.
                 if (shaListed && wantSha.isEmpty())
                     throw new IOException(t("체크섬을 받지 못했습니다.", "Could not fetch the checksum."));
+                // v0.4.8 (PadFont v1.3.6 · PadGuard v0.3.1 · PadCTS v1.3.8 cross-patch): the API asset digest is a
+                // second independent source. The stored value is re-validated (parseDigest — sha256: or 64-hex only,
+                // never trusting prefs blindly); when both the .sha256 asset and the digest are known they must
+                // agree (a swapped asset cannot pass), and when only the digest is known it becomes the expected
+                // checksum instead of downloading unverified.
+                final String digestSha = UpdateFeed.parseDigest(prefs(app).getString("latestApkDigest", ""));
+                if (!digestSha.isEmpty() && !wantSha.isEmpty() && !digestSha.equals(wantSha.toLowerCase(java.util.Locale.ROOT)))
+                    throw new IOException(t("체크섬과 API 다이제스트가 서로 다릅니다.", "The checksum and the API digest disagree."));
+                final String expectSha = wantSha.isEmpty() ? digestSha : wantSha;
+                final boolean needSha = shaListed || !expectSha.isEmpty();
                 // v0.4.6: directory setup, cleanup, cache reuse / corrupt-cache discard, the retry loop, size cap,
                 // checksum, .dl/.part cleanup and the .prev backup / restore all live in pure-Java
                 // UpdateFeed.prepareApk (pinned by UpdateFeedTest on a fake filesystem and a local fake server).
-                final UpdateFeed.Prep prep = UpdateFeed.prepareApk(dir, v, shaListed, wantSha, url, MAX_APK, 3, 15000,
+                final UpdateFeed.Prep prep = UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK, 3, 15000,
                         Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url", UpdateFeed.DISK_FS,
                         (p, a) -> {
                             attempt = a;
@@ -521,7 +520,7 @@ public class Update extends JobService {
                     UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)));
                 }
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
-                final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
+                final String why = UpdateHistory.sanitizeError(e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage());
                 problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 try {
@@ -564,9 +563,10 @@ public class Update extends JobService {
         if (c == null) return;
         try {
             final long now = System.currentTimeMillis();
-            if (now <= 0L || now > Vrr.RevoteBackoff.MAX_TIME_MS) return;
+            if (now <= 0L || now > UpdateHistory.MAX_AT_MS) return;
             final String msg = status == UpdateHistory.INSTALL_SUCCESS ? "" : UpdateHistory.sanitizeError(message);
-            prefs(c).edit().putInt("install_status", status).putLong("install_at", now).putString("install_msg", msg).apply();
+            prefs(c).edit().putInt(UpdateHistory.KEY_INSTALL_STATUS, status).putLong(UpdateHistory.KEY_INSTALL_AT, now)
+                    .putString(UpdateHistory.KEY_INSTALL_MSG, msg).apply();
         } catch (RuntimeException ignored) {
             // a preference failure must never crash the installer broadcast receiver
         }
@@ -576,7 +576,9 @@ public class Update extends JobService {
     static void clearInstallResult(Context c) {
         if (c == null) return;
         try {
-            prefs(c).edit().remove("install_status").remove("install_at").remove("install_msg").apply();
+            // v0.4.8: a new install attempt clears only the previous install result (one retention rule in UpdateHistory).
+            prefs(c).edit().remove(UpdateHistory.KEY_INSTALL_STATUS).remove(UpdateHistory.KEY_INSTALL_AT)
+                    .remove(UpdateHistory.KEY_INSTALL_MSG).apply();
         } catch (RuntimeException ignored) {
         }
     }
@@ -585,9 +587,10 @@ public class Update extends JobService {
     static String installResultLine() {
         if (Link.prefs == null) return "";
         try {
-            final int st = Link.prefs.getInt("install_status", Integer.MIN_VALUE);
+            final int st = Link.prefs.getInt(UpdateHistory.KEY_INSTALL_STATUS, Integer.MIN_VALUE);
             if (st == Integer.MIN_VALUE) return "";
-            return UpdateHistory.installResultBlock(st, Link.prefs.getLong("install_at", 0L), Link.prefs.getString("install_msg", ""));
+            return UpdateHistory.installResultBlock(st, Link.prefs.getLong(UpdateHistory.KEY_INSTALL_AT, 0L),
+                    Link.prefs.getString(UpdateHistory.KEY_INSTALL_MSG, ""));
         } catch (RuntimeException e) {
             return "";
         }
@@ -599,8 +602,12 @@ public class Update extends JobService {
         if (c == null) return 0;
         try {
             final android.content.SharedPreferences p = prefs(c);
-            final int n = UpdateHistory.parse(p.getString("check_history", "")).size();
-            p.edit().remove("check_history").apply();
+            final int n = UpdateHistory.parse(p.getString(UpdateHistory.KEY_HISTORY, "")).size();
+            // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
+            // check and the last install result stay as diagnostics state and the report prints them.
+            final android.content.SharedPreferences.Editor ed = p.edit();
+            for (String key : UpdateHistory.CLEARED_BY_HISTORY_RESET) if (UpdateHistory.clearedByHistoryReset(key)) ed.remove(key);
+            ed.apply();
             historyRaw = "\u0000";
             historyParsed = java.util.Collections.emptyList();
             return n;
@@ -611,15 +618,15 @@ public class Update extends JobService {
 
     /** v0.4.6: the persisted last update check (last_check / last_ok / last_error) for the diagnostics and report. */
     static long lastCheckAt() {
-        return Link.prefs == null ? 0L : Link.prefs.getLong("last_check", 0L);
+        return Link.prefs == null ? 0L : Link.prefs.getLong(UpdateHistory.KEY_LAST_CHECK, 0L);
     }
 
     static boolean lastCheckOk() {
-        return Link.prefs != null && Link.prefs.getBoolean("last_ok", false);
+        return Link.prefs != null && Link.prefs.getBoolean(UpdateHistory.KEY_LAST_OK, false);
     }
 
     static String lastCheckError() {
-        return Link.prefs == null ? "" : Link.prefs.getString("last_error", "");
+        return Link.prefs == null ? "" : Link.prefs.getString(UpdateHistory.KEY_LAST_ERROR, "");
     }
 
     private static android.content.SharedPreferences prefs(Context c) {
@@ -689,7 +696,9 @@ public class Update extends JobService {
                     }
                 }
             }
-            problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + (e.getMessage() == null ? String.valueOf(e) : e.getMessage()) + ")";
+            final String detail = UpdateHistory.sanitizeError(e.getMessage() == null ? String.valueOf(e) : e.getMessage());
+            final String base = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+            problem = detail.isEmpty() ? base : base + " (" + detail + ")";
             // v0.4.6: an installer that could not be opened is a failed install result too (shown on the update card).
             recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
             busy = false;
@@ -744,8 +753,14 @@ public class Update extends JobService {
             // card shows it — also after a successful update replaced this process.
             recordInstall(c, o.recordStatus, o.recordMessage);
             if (o.problem == InstallSession.PROBLEM_CLEAR) problem = "";  // a successful install leaves no stale text
-            else if (o.problem == InstallSession.PROBLEM_FAILED)
-                problem = t("설치하지 못했습니다. (", "Could not install. (") + (msg == null ? "" : msg) + ")";
+            else if (o.problem == InstallSession.PROBLEM_FAILED) {
+                // v0.4.8: EXTRA_STATUS_MESSAGE ("INSTALL_FAILED_*") was pasted raw into the card text (control chars,
+                // bidi, unbounded length). Now it is sanitized and classified into six-language sentences
+                // (UpdateHistory.installReasonText), and an empty message reads as the plain install-failed kind.
+                final String reason = UpdateHistory.installReasonText(msg);
+                problem = reason.isEmpty() ? Lang.s("s_install_failed")
+                        : t("설치하지 못했습니다. (", "Could not install. (") + reason + ")";
+            }
         }
     }
 }

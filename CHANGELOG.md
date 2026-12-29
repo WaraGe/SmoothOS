@@ -1,5 +1,40 @@
 # 변경 내역
 
+## 0.4.8 (2026-12-29)
+
+`v0.4.7` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 48). **업데이트 확인 16초 총 예산 `UpdateCheck`·리다이렉트 홉별 제한 시간 축소·버튼 연타 방어·콜백 큐 상한, `INSTALL_FAILED_*` 설치 실패 사유 6개 언어 분류·보존 규칙 통합, `UpdateFeed.parse` digest 엄격 검증·정규 소문자 태그·JSON `MAX_DEPTH=64`·`MAX_AT_MS`, 심층 감사** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### ① 업데이트 확인 시간 예산·연타 방어·콜백 큐 상한 (`UpdateCheck`, `Redirects`, `UpdateFeed`, `Update`)
+
+- **실제 버그 수정 — 한 번의 확인이 최악 약 151초까지 걸릴 수 있던 문제:** `Update.check`는 `fetch(5 s)` → 1초 대기 → `fetch(10 s)`를 불렀고 `wait`는 리다이렉트 5홉의 **홉 하나**에 대한 connect/read 제한 시간이었습니다(응답 없는 망에서 첫 시도 약 50초, 재시도까지 약 151초). 이제 순수 Java **`UpdateCheck`**가 한 예산(`TOTAL_MS = 5 s + 1 s pause + 10 s retry = 16 s`)을 정하고, **`Redirects.hopTimeout`**이 홉마다 `min(설정값, 남은 예산)`을 주며(예산 소진 시 연결 전 `IOException("timeout")`), **`UpdateFeed.fetchRelease`**의 본문 읽기(`read`)도 읽기 사이에 예산을 확인해 느린 drip 응답을 `timeout`으로 끊습니다.
+- **실제 버그 수정 — 쌓이는 확인 콜백의 재귀 체인:** 확인 중 도착한 콜백은 `afterCheck = prev == null ? done : () -> { prev.run(); done.run(); }`로 무한정 이어 붙어 N단 재귀 호출이 되었습니다. 이제 **`UpdateCheck.enqueue`**가 최대 4개(`MAX_QUEUED_CALLBACKS`) 배열로 관리하고 가득 차면 가장 오래된 것을 버리며, **`UpdateCheck.runAll`**이 반복문으로 각각 try/catch 실행합니다.
+- **버튼 연타 방어:** 120Hz 설정·앱 카드의 확인 버튼 클릭 핸들러에 `if (Update.checking || Update.busy) return;` 가드 추가.
+- **검증:** `VrrTest v048`(상수·`deadline` clamp·`remainingMs`·`canRetry`·큐 6번→`[3,4,5,6]`·던지는 콜백 격리·가득 찬 큐 drop-oldest), `RedirectTest` 34→52검사(`hopTimeout` 경계, 지난 deadline은 요청 0건 `timeout`, 3초 예산에서 2홉만 요청 후 `timeout`, 5초 예산은 200).
+
+### ② 설치 실패 사유 6개 언어 분류·보존 규칙 통합 (`UpdateHistory`, `Update`, `ColorOs`, `MainActivity`)
+
+- **`INSTALL_FAILED_*` 9종 분류:** PackageInstaller `EXTRA_STATUS_MESSAGE`를 `UpdateHistory.installReasonKind`(저장 공간·서명 불일치·버전 낮춤·충돌·잘못된 APK·정책 차단·검증 실패·세션/내부 오류·중단)와 `installReasonText`(6개 언어)로 분류합니다. 모르는 메시지는 `sanitizeError` 원문, 빈 메시지는 사유 없음.
+- **카드·problem 문구 정제:** `installResultBlock`이 분류 문장을 쓰고 `Update.Result.onReceive`의 `problem`도 `installReasonText(msg)`로 정제합니다(전에는 `EXTRA_STATUS_MESSAGE` 원문이 `( )` 안에 그대로 붙었습니다). `hand()` 실패 문구의 예외 메시지도 정제합니다.
+- **보존 규칙 한 곳으로:** `UpdateHistory.KEY_*`·`CLEARED_BY_HISTORY_RESET = {check_history}`·`KEPT_FOR_REPORT = {last_check, last_ok, last_error, install_status, install_at, install_msg}`·`clearedByHistoryReset`/`keptForReport`. `[기록 비우기]`는 `check_history`만 지우고, 마지막 확인(`lastSummary`)과 마지막 설치 결과(`installResultBlock`)는 진단 요약(`- 설치 결과:` 줄)과 통합 보고서(`s_report_install_result` 줄)에 남습니다. 새 설치 시도는 이전 설치 결과만 지웁니다.
+- 6개 언어 문자열 10개 추가(`s_report_install_result`, `s_install_reason_*` 9개).
+
+### ③ 교차 패치 (`PadFont v1.3.6` · `PadGuard v0.3.1` · `PadCTS v1.3.8`)
+
+- **`UpdateFeed.parseDigest`:** API 자산 `digest`는 `sha256:<64 hex>`(대소문자 무관, 앞뒤 공백 허용) 또는 맨 64-hex만 인정하고 `sha512:`·`md5:`·`sha1:`·길이 불일치·비문자열은 `""`로 거부합니다. 선택된 APK 자산의 digest만 `Release.digestSha256`에 담습니다.
+- **digest 대조:** `Update.fetch`가 `latestApkDigest`로 저장, `Update.install`이 다시 `parseDigest`로 검증해 `.sha256` 자산과 둘 다 알면 일치해야 다운로드(다르면 거부), 자산이 없으면 digest를 기대 체크섬으로 씁니다.
+- **정규 소문자 태그 규칙 (`News.releaseTag`):** 소문자 `v` + 정확한 버전만 허용. `UpdateFeed.parse`의 `tag_name`과 `Vrr.releaseDownloadPath`가 같은 함수를 씁니다(대문자 `V0.4.8`·맨 `0.4.8`·`vv0.4.8` 거부).
+- **JSON 중첩 깊이 `Vrr.MAX_DEPTH = 64`:** 깊이 상한 40→64, 65단계 이상은 `Bad("depth@…")`으로 거부해 StackOverflowError를 막습니다.
+- **`UpdateHistory.MAX_AT_MS`:** `Vrr.RevoteBackoff.MAX_TIME_MS`와 같은 이름 있는 상수로 `parse`·`append`·`lastSummary`·`installResultBlock`을 통일, `1e300`·`1e309`·거대 정수·`MAX_AT_MS+1` 거부.
+- **실제 GitHub 302 `Location` 통과 라이브 검증 유지.**
+
+### ④ 심층 감사
+
+- **실제 버그 수정 — `EXTRA_STATUS_MESSAGE` 원문이 카드에 그대로 들어가던 문제 (`Update.Result.onReceive`):** 제어 문자·bidi·무한 길이 텍스트가 `problem`에 붙을 수 있었습니다. `installReasonText`(정제 + 6개 언어 분류)로 거치고 빈 메시지는 `s_install_failed`만 표시.
+- **실제 버그 수정 — 체크섬과 API digest 불일치를 통과시키던 경로 (`Update.install`):** 두 출처를 대조하지 않았습니다. 이제 둘 다 알면 일치를 요구하고, 자산이 없으면 digest로 검증합니다.
+- 360dp·1.15× 글꼴 예산(설치 실패 줄 6개 언어×9종 3줄 이내) 고정, 참고 스킬 5종 점검.
+- **`VrrTest` 21,553 → 21,968검사(+415)**, **`UpdateFeedTest` 300 → 348검사(+48)**, **`RedirectTest` 34 → 52검사(+18)**, `InstallSessionTest` 115검사, `PacksFsTest` 204검사.
+- `api_check` ok(minSdk 31, 12,948참조 · 149클래스), 6개 언어 463문장 OK, `44 plans equal`.
+
 ## 0.4.7 (2026-12-29)
 
 `v0.4.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 47). **설치 세션 경계 순수 Java `InstallSession`(`plan`·`receive`·`usableApk`), Activity 약한 콜백 `Vrr.weakRunnable`, `SafePrefs` 타입 안전 pref 읽기, `UpdateHistory` 실패 사유 6개 언어 분류, 빈 200 응답·ENOSPC 공간 부족 감지·재시도 중단, `hand()` 실패 뒤 `.prev` 보존 정책** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

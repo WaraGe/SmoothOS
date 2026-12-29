@@ -609,3 +609,15 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v047`(21,553검사), `InstallSessionTest` 115검사, `UpdateFeedTest` 300검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 12,831참조 · 147클래스).
 - **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53 병합)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0·Lkxuii v2.5 변동 없음.
 - **v0.4.7 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.4.8 (2026-12-29): 업데이트 확인 시간 예산·설치 실패 사유 6개 언어·파서 보안·심층 감사
+
+- **`UpdateCheck` (순수 Java) + `Redirects.hopTimeout` + `UpdateFeed` 예산 읽기:** `Update.check`를 5초 + 1초 대기 + 10초 재시도(총 16초)의 한 예산 안으로 묶었습니다. 리다이렉트 5홉의 connect/read 제한 시간을 남은 예산으로 줄이고, 예산이 떨어지면 연결 전 `IOException("timeout")`, 응답 본문 읽기 중에도 예산을 넘으면 `timeout`으로 끊습니다(전에는 홉마다 connect+read가 별도라 한 번의 확인이 최악 약 151초). 확인 버튼 연타 가드 2곳(`if (Update.checking || Update.busy) return;`)과 최대 4개 콜백 큐(`UpdateCheck.enqueue`, 가득 차면 가장 오래된 것 버림)·반복 실행(`UpdateCheck.runAll`)으로 재귀 체인을 없앴습니다.
+- **`INSTALL_FAILED_*` 6개 언어 분류·보존 규칙 통합:** `UpdateHistory.installReasonKind`·`installReasonText`로 저장 공간·서명 불일치·버전 낮춤·충돌·잘못된 APK·정책 차단·검증 실패·세션 오류·중단 9종을 6개 언어로 표시하고, 카드(`installResultBlock`)·problem 문구(`Update.Result`)·진단 요약(`- 설치 결과:` 줄)·통합 보고서(`s_report_install_result`)에 같은 문장을 씁니다. 저장 키와 `CLEARED_BY_HISTORY_RESET`(`check_history`만)·`KEPT_FOR_REPORT`(마지막 확인 3키 + 설치 결과 3키)를 `UpdateHistory` 한 곳에 두어 `[기록 비우기]` 뒤에도 마지막 확인·설치 결과가 보고서에 남습니다.
+- **교차 패치(`PadFont v1.3.6`·`PadGuard v0.3.1`·`PadCTS v1.3.8`):** `UpdateFeed.parseDigest` — API 자산 `digest`는 `sha256:` 또는 64-hex만 인정, `sha512:`/`md5:` 거부, 선택된 APK 자산의 digest만 `Release.digestSha256`에 담고 `Update.install`이 `.sha256` 자산과 대조(다르면 거부, 자산이 없으면 digest로 검증). `News.releaseTag` 정규 소문자 `v<버전>` 태그 규칙을 `UpdateFeed.parse`·`Vrr.releaseDownloadPath`가 공유. `Vrr.MAX_DEPTH = 64`(JSON 깊이 상한), `UpdateHistory.MAX_AT_MS`(`1e300` 등 거부). 실제 GitHub 302 `Location` 통과 라이브 검증 유지.
+- **심층 감사:** `EXTRA_STATUS_MESSAGE` 원문이 카드 문구에 그대로 들어가던 것 정제·분류, 체크섬과 API digest 불일치를 통과시키던 경로 차단, 360dp·1.15× 설치 실패 줄 3줄 예산 고정.
+- **회귀:** `VrrTest v048`(21,968검사), `UpdateFeedTest` 348검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 12,948참조 · 149클래스), 6개 언어 463문장 OK.
+- **해외 동향(2026-12-29 저녁 재확인):** 상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`(12-29 04:25 PR #53 병합·GPL-3.0 추가, v1.1.6)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·v0.5.79·SmoothNya v2.1.0·Lkxuii v2.5.
+- **v0.4.8 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

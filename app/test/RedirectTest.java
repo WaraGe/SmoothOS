@@ -305,6 +305,67 @@ public class RedirectTest {
             h = Redirects.follow(base + "/safe/final", 3000, 1, RedirectTest::open, rule, "refused");
             is(h.getResponseCode(), 200, "one hop still allows a direct 200");
             h.disconnect();
+
+            // 10) v0.4.8: whole-chain deadline — hopTimeout caps each hop's timeout by the budget left, and a spent
+            // budget stops the loop before another connection (the old per-hop wait let 5 hops run 5 × connect+read)
+            final long[] now = {1_000_000_000L};
+            final Redirects.Clock clock = () -> now[0];
+            is(Redirects.hopTimeout(5000, Redirects.NO_DEADLINE, clock), 5000, "no deadline keeps the configured wait");
+            is(Redirects.hopTimeout(5000, now[0] + 3_000_000_000L, clock), 3000, "the wait is capped by the time left (3 s)");
+            is(Redirects.hopTimeout(5000, now[0] + 5_000_000_000L, clock), 5000, "a larger budget never extends the wait past wait");
+            is(Redirects.hopTimeout(5000, now[0] + 200_000L, clock), 1, "a sub-millisecond remainder counts as 1 ms");
+            is(Redirects.hopTimeout(5000, now[0] + 1L, clock), 1, "one nanosecond left is still 1 ms");
+            is(Redirects.hopTimeout(5000, now[0], clock), 0, "an exactly spent budget is 0");
+            is(Redirects.hopTimeout(5000, now[0] - 1L, clock), 0, "a passed deadline is 0");
+            is(Redirects.hopTimeout(0, now[0] + 1_000_000_000L, clock), 0, "a non-positive wait is 0");
+            is(Redirects.hopTimeout(-5, Redirects.NO_DEADLINE, clock), 0, "a negative wait is 0");
+            is(Redirects.hopTimeout(5000, Redirects.NO_DEADLINE, null), 5000, "a null clock with no deadline keeps wait");
+            final long realNow = System.nanoTime();
+            final int realLeft = Redirects.hopTimeout(5000, realNow + 2_000_000_000L, null);
+            yes(realLeft >= 1 && realLeft <= 2000, "a null clock falls back to System.nanoTime (" + realLeft + ")");
+
+            // an already spent budget throws timeout BEFORE connecting: the fake server sees no request
+            s.seen.clear();
+            s.on("/safe/dead", 200, null, "never");
+            try {
+                final HttpURLConnection dead = Redirects.follow(base + "/safe/dead", 3000, 5, RedirectTest::open, rule, "refused",
+                        now[0] - 1L, clock);
+                dead.disconnect();
+                yes(false, "an expired deadline must throw timeout");
+            } catch (IOException e) {
+                is(e.getMessage(), "timeout", "an expired deadline throws timeout");
+            }
+            is(s.seen.size(), 0, "no connection is opened once the whole-chain budget is spent");
+
+            // a redirect chain running past its deadline stops before the next hop: each hop "takes" 2 s, budget 3 s
+            final long[] tick = {0L};
+            final Redirects.Open ticking = url -> {
+                tick[0] += 2_000_000_000L;
+                return RedirectTest.open(url);
+            };
+            s.seen.clear();
+            s.on("/safe/d0", 302, "/safe/d1", null);
+            s.on("/safe/d1", 302, "/safe/d2", null);
+            s.on("/safe/d2", 302, "/safe/d3", null);
+            s.on("/safe/d3", 200, null, "late");
+            try {
+                Redirects.follow(base + "/safe/d0", 3000, 5, ticking, rule, "refused", 3_000_000_000L, () -> tick[0]).disconnect();
+                yes(false, "a chain past its deadline must throw timeout");
+            } catch (IOException e) {
+                is(e.getMessage(), "timeout", "the chain stops as timeout when the budget is spent");
+            }
+            is(String.join(",", s.seen), "/safe/d0,/safe/d1", "only the hops inside the budget (3 s budget, 2 s per hop) are requested");
+
+            // a chain that finishes inside the budget still returns the final 200 (5 s budget, 2 s per hop)
+            tick[0] = 0L;
+            s.seen.clear();
+            s.on("/safe/e0", 302, "/safe/e1", null);
+            s.on("/safe/e1", 200, null, "in time");
+            h = Redirects.follow(base + "/safe/e0", 3000, 5, ticking, rule, "refused", 5_000_000_000L, () -> tick[0]);
+            is(h.getResponseCode(), 200, "a chain inside the deadline returns the final 200");
+            is(readBody(h), "in time");
+            h.disconnect();
+            is(String.join(",", s.seen), "/safe/e0,/safe/e1", "both hops inside the budget are requested");
         }
         System.out.println("redirect ok (" + checks + " checks)");
     }

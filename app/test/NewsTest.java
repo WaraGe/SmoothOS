@@ -90,6 +90,21 @@ public class NewsTest {
         is(News.tagVersion(Boolean.TRUE), null);
         is(News.tagVersion(new Object()), null);
         is(News.tagVersion(null), null);
+        // v0.4.8 (PadCTS v1.3.8 cross-patch): the canonical release tag is lower-case "v" + the exact version text.
+        is(News.releaseTag("v0.4.8"), "0.4.8");
+        is(News.releaseTag("v1.2.3.4"), "1.2.3.4");
+        is(News.releaseTag("V0.4.8"), null);
+        is(News.releaseTag("0.4.8"), null);
+        is(News.releaseTag("vv0.4.8"), null);
+        is(News.releaseTag("v0.4.8 "), null);
+        is(News.releaseTag(" v0.4.8"), null);
+        is(News.releaseTag("v0.4.8-beta"), null);
+        is(News.releaseTag("v"), null);
+        is(News.releaseTag("v1"), null);
+        is(News.releaseTag(""), null);
+        is(News.releaseTag(null), null);
+        is(News.releaseTag(Integer.valueOf(4)), null);
+        is(News.releaseTag("v" + "1".repeat(70)), null);
         final StringBuilder veryLong = new StringBuilder("v");
         while (veryLong.length() < 100) veryLong.append('1');
         is(News.tagVersion(veryLong.toString()), null);

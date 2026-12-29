@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 47;
+    static final int VERSION_CODE = 48;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -505,6 +505,11 @@ final class Vrr {
         }
     }
 
+    /** v0.4.8 (PadFont v1.3.6 · PadGuard v0.3.1 · PadCTS v1.3.8 cross-patch): the deepest JSON container nesting
+     *  accepted by {@link #parse(String)} — a hostile response or stored pref with thousands of '[' would otherwise
+     *  recurse until StackOverflowError. 64 containers + the scalar inside them is still accepted; 65 is refused. */
+    static final int MAX_DEPTH = 64;
+
     private static final class P {
         final String s;
         int i;
@@ -526,7 +531,7 @@ final class Vrr {
         }
 
         Node value(int depth) throws Bad {
-            if (depth > 40) throw err("depth");
+            if (depth > MAX_DEPTH) throw err("depth");  // v0.4.8: MAX_DEPTH (was 40)
             ws();
             if (i >= s.length()) throw err("eof");
             final char c = s.charAt(i);
@@ -2896,6 +2901,8 @@ final class Vrr {
         ReadCounts reads;
         /** v0.4.6: the persisted last update check (UpdateHistory.lastSummary: ok/failed · time — reason), "" omits. */
         String updateCheckLine = "";
+        /** v0.4.8: the persisted last install result (UpdateHistory.installResultBlock), "" omits. */
+        String installResultLine = "";
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3016,6 +3023,10 @@ final class Vrr {
         // check state used to live only in the process and vanished from the report after a restart.
         b.append(Lang.f("s_report_update_check", in.updateCheckLine == null || in.updateCheckLine.trim().isEmpty()
                 ? Lang.s("s_report_update_none") : clip(clean(in.updateCheckLine), 200))).append('\n');
+        // v0.4.8: the last PackageInstaller result (success / canceled / refused / failed reason) is diagnostics state
+        // too: [기록 비우기] clears only check_history, so the report keeps this line even after a reset.
+        if (in.installResultLine != null && !in.installResultLine.trim().isEmpty())
+            b.append(Lang.f("s_report_install_result", clip(clean(in.installResultLine), 200))).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
@@ -3238,9 +3249,8 @@ final class Vrr {
         final int slash = rest.indexOf('/');
         if (slash <= 0 || slash == rest.length() - 1 || rest.indexOf('/', slash + 1) >= 0) return false;
         final String tag = rest.substring(0, slash), asset = rest.substring(slash + 1);
-        if (tag.startsWith("v")) {
-            final String ver = News.tagVersion(tag);
-            if (ver == null) return false;
+        final String ver = News.releaseTag(tag);  // v0.4.8: one canonical lowercase v<version> tag rule (PadCTS v1.3.8)
+        if (ver != null) {
             return asset.equals("SmoothOS-" + ver + ".apk") || asset.equals("SmoothOS-" + ver + ".apk.sha256")
                     || asset.equals("SmoothOS-" + ver + ".sha256");
         }

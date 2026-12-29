@@ -403,7 +403,7 @@ public class UpdateFeedTest {
             is(String.join(",", s.seen), "/safe/api/latest,/safe/api/rel", "the 302 redirect was followed once");
 
             // alternate checksum name SmoothOS-<tag>.sha256 is accepted too
-            final String altSha = releaseJson("0.4.3", apkUrl, shaUrl, "SmoothOS-0.4.3.sha256", 1000L, "짧은 노트", "https://evil.example/x");
+            final String altSha = releaseJson("v0.4.3", apkUrl, shaUrl, "SmoothOS-0.4.3.sha256", 1000L, "짧은 노트", "https://evil.example/x");
             UpdateFeed.Release alt = UpdateFeed.parse(altSha);
             yes(alt.ok(), "the alternate SmoothOS-<tag>.sha256 name parses");
             is(alt.shaUrl, shaUrl, "the alternate checksum asset is selected");
@@ -423,6 +423,13 @@ public class UpdateFeedTest {
             is(evilSha.apkUrl, apkUrl);
             is(UpdateFeed.parse("{\"assets\":[]}").why, "tag", "missing tag_name is tag");
             is(UpdateFeed.parse("{\"tag_name\":\"vv1\"}").why, "tag", "a malformed tag is tag");
+            // v0.4.8: only the canonical lower-case v<version> release tag is accepted (the same rule as the asset URL)
+            is(UpdateFeed.parse(releaseJson("0.4.3", apkUrl, shaUrl, "SmoothOS-0.4.3.apk.sha256", 1000L, "x", "https://github.com/WaraGe/SmoothOS/releases/tag/v0.4.3")).why,
+                    "tag", "a bare-version release tag (0.4.3) is refused");
+            is(UpdateFeed.parse(releaseJson("V0.4.3", apkUrl, shaUrl, "SmoothOS-0.4.3.apk.sha256", 1000L, "x", "https://github.com/WaraGe/SmoothOS/releases/tag/v0.4.3")).why,
+                    "tag", "an uppercase V release tag is refused");
+            is(UpdateFeed.parse(releaseJson("v0.4.3 ", apkUrl, shaUrl, "SmoothOS-0.4.3.apk.sha256", 1000L, "x", "https://github.com/WaraGe/SmoothOS/releases/tag/v0.4.3")).why,
+                    "tag", "a release tag with a trailing space is refused");
             is(UpdateFeed.parse("[1,2]").why, "json", "a non-object root is json");
             is(UpdateFeed.parse("{bad").why.substring(0, 3), "Bad", "malformed JSON names the strict parser error");
             is(UpdateFeed.parse(null).why, "json", "null JSON is json");
@@ -1059,6 +1066,104 @@ public class UpdateFeedTest {
                 is(rig.fs.read(APK46), apk46Text, "the fresh download fills the APK slot");
                 is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev survived the whole sequence");
             }
+
+            // 16) v0.4.8: digest algorithm strictness, JSON depth cap, canonical tag and the whole-chain deadline
+            final String shaHex48 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48), shaHex48, "sha256:<64 hex> digest is accepted");
+            is(UpdateFeed.parseDigest("SHA256:" + shaHex48.toUpperCase(java.util.Locale.ROOT)), shaHex48, "SHA256: (any case) is accepted and lower-cased");
+            is(UpdateFeed.parseDigest("  sha256: " + shaHex48 + "  "), shaHex48, "surrounding blanks are trimmed");
+            is(UpdateFeed.parseDigest(shaHex48), shaHex48, "a bare 64-hex digest is accepted");
+            is(UpdateFeed.parseDigest(shaHex48.toUpperCase(java.util.Locale.ROOT)), shaHex48, "a bare digest is lower-cased");
+            is(UpdateFeed.parseDigest("sha512:" + shaHex48 + shaHex48), "", "a sha512: digest is refused");
+            is(UpdateFeed.parseDigest("sha512:" + shaHex48), "", "a short sha512: digest is never cut to 64 hex");
+            is(UpdateFeed.parseDigest("md5:" + shaHex48), "", "an md5: digest is refused");
+            is(UpdateFeed.parseDigest("sha1:" + shaHex48), "", "a sha1: digest is refused");
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48.substring(1)), "", "a 63-hex sha256 digest is refused");
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48 + "f"), "", "a 65-hex sha256 digest is refused");
+            is(UpdateFeed.parseDigest("sha256:"), "", "an empty sha256 digest is refused");
+            is(UpdateFeed.parseDigest(":" + shaHex48), "", "an empty algorithm is refused");
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48 + ":x"), "", "trailing text after the digest is refused");
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48 + " x"), "", "a space and text after the digest is refused");
+            is(UpdateFeed.parseDigest("sha256:" + shaHex48 + shaHex48), "", "a 128-hex digest with sha256: is refused");
+            is(UpdateFeed.parseDigest(null), "", "null digest");
+            is(UpdateFeed.parseDigest(123), "", "a non-string digest is refused");
+            is(UpdateFeed.parseDigest(new Object()), "", "an object digest is refused");
+
+            // the chosen APK asset's own digest is carried (never another asset's); another algorithm is ignored
+            final String apk48 = "https://github.com/WaraGe/SmoothOS/releases/download/v0.4.8/SmoothOS-0.4.8.apk";
+            final String page48 = "https://github.com/WaraGe/SmoothOS/releases/tag/v0.4.8";
+            final String baseJson48 = releaseJson("v0.4.8", apk48, apk48 + ".sha256", "SmoothOS-0.4.8.apk.sha256", 1000L, "notes", page48);
+            final String apkEntry48 = "{\"name\":\"SmoothOS-0.4.8.apk\",\"browser_download_url\":\"" + apk48 + "\",\"size\":1000}";
+            yes(baseJson48.contains(apkEntry48), "the fixture carries the APK asset entry");
+            final String digestJson48 = baseJson48.replace(apkEntry48,
+                    "{\"name\":\"SmoothOS-0.4.8.apk\",\"browser_download_url\":\"" + apk48 + "\",\"size\":1000,\"digest\":\"sha256:" + shaHex48 + "\"}");
+            UpdateFeed.Release dr48 = UpdateFeed.parse(digestJson48);
+            yes(dr48.ok(), "a release with a sha256: digest parses: " + dr48.why);
+            is(dr48.digestSha256, shaHex48, "the chosen APK asset's digest is carried");
+            is(dr48.apkUrl, apk48, "the APK URL is unchanged by the digest");
+            UpdateFeed.Release dr512 = UpdateFeed.parse(digestJson48.replace("sha256:", "sha512:"));
+            yes(dr512.ok(), "a release whose digest uses sha512: still parses");
+            is(dr512.digestSha256, "", "a sha512: digest is ignored, not cut to 64 hex");
+            is(dr512.apkUrl, apk48, "the APK asset stays available with another algorithm's digest");
+            is(dr512.shaUrl, apk48 + ".sha256", "the .sha256 asset stays available too");
+            is(UpdateFeed.parse(digestJson48.replace("sha256:", "md5:")).digestSha256, "", "an md5: digest is ignored");
+            is(UpdateFeed.parse(digestJson48.replace("sha256:" + shaHex48, "sha256:" + shaHex48.substring(1))).digestSha256, "",
+                    "a malformed digest leaves digestSha256 empty");
+            // a digest on the .sha256 asset (not the APK) is never adopted as the APK's digest
+            final String shaEntry48 = "{\"name\":\"SmoothOS-0.4.8.apk.sha256\",\"browser_download_url\":\"" + apk48 + ".sha256\",\"size\":90}";
+            yes(baseJson48.contains(shaEntry48), "the fixture carries the sha256 asset entry");
+            final String digestOnSha48 = baseJson48.replace(shaEntry48,
+                    "{\"name\":\"SmoothOS-0.4.8.apk.sha256\",\"browser_download_url\":\"" + apk48 + ".sha256\",\"size\":90,\"digest\":\"sha256:" + shaHex48 + "\"}");
+            is(UpdateFeed.parse(digestOnSha48).digestSha256, "", "a digest on the .sha256 asset is not adopted");
+            is(UpdateFeed.parse(digestOnSha48).apkUrl, apk48, "the APK asset stays selected");
+
+            // JSON depth cap: 64 nested arrays parse, 65 are refused; a 5,000-deep body is a Bad, never StackOverflowError
+            yes(Vrr.parse("[".repeat(64) + "1" + "]".repeat(64)) != null, "64 nested arrays (scalar at depth 64) still parse");
+            boolean depthRefused = false;
+            try {
+                Vrr.parse("[".repeat(65) + "1" + "]".repeat(65));
+            } catch (Vrr.Bad e) {
+                depthRefused = e.getMessage() != null && e.getMessage().startsWith("depth@");
+            }
+            yes(depthRefused, "65 nested arrays are refused with the depth error");
+            is(Vrr.MAX_DEPTH, 64, "Vrr.MAX_DEPTH is 64");
+            final String deep5000 = "[".repeat(5000) + "]".repeat(5000);
+            UpdateFeed.Release deepR = UpdateFeed.parse(deep5000);
+            no(deepR.ok(), "a 5,000-deep JSON body is refused");
+            yes(deepR.why != null && deepR.why.startsWith("Bad"), "the depth refusal names the strict parser: " + deepR.why);
+
+            // whole-chain deadline in fetchRelease: an expired deadline makes no request and is IOException: timeout
+            s.on("/safe/api/latest", 302, "/safe/api/rel", null);
+            s.on("/safe/api/rel", 200, null, baseJson48);
+            s.seen.clear();
+            UpdateFeed.Release expired48 = UpdateFeed.fetchRelease(base + "/safe/api/latest", 3000, 5, UpdateFeedTest::open, rule,
+                    "refused", -1L, () -> 0L);
+            no(expired48.ok(), "an expired deadline fails the release fetch");
+            is(expired48.why, "IOException: timeout", "an expired deadline is reported as IOException: timeout");
+            is(s.seen.size(), 0, "no request is made with an expired whole-chain deadline");
+
+            // a body read that runs past the deadline stops as timeout (the fake clock advances 1 s per call)
+            final String bigJson48 = releaseJson("v0.4.8", apk48, apk48 + ".sha256", "SmoothOS-0.4.8.apk.sha256", 1000L,
+                    "x".repeat(150_000), page48);
+            s.on("/safe/api/big", 200, null, bigJson48);
+            final long[] slowNow = {0L};
+            final Redirects.Clock slowClock = () -> {
+                final long v = slowNow[0];
+                slowNow[0] += 1_000_000_000L;
+                return v;
+            };
+            UpdateFeed.Release slowR48 = UpdateFeed.fetchRelease(base + "/safe/api/big", 3000, 5, UpdateFeedTest::open, rule,
+                    "refused", 2_500_000_000L, slowClock);
+            no(slowR48.ok(), "a slow body read past the deadline fails");
+            is(slowR48.why, "IOException: timeout", "a slow body read is reported as IOException: timeout");
+
+            // the same release inside a generous budget parses normally
+            slowNow[0] = 0L;
+            UpdateFeed.Release bigOk48 = UpdateFeed.fetchRelease(base + "/safe/api/big", 3000, 5, UpdateFeedTest::open, rule,
+                    "refused", 60_000_000_000L, () -> slowNow[0]);
+            yes(bigOk48.ok(), "a release inside the budget parses: " + bigOk48.why);
+            is(bigOk48.digestSha256, "", "no digest in this fixture");
+            is(bigOk48.tag, "0.4.8", "the canonical tag yields the plain version");
 
             java.nio.file.Files.deleteIfExists(part.toPath());
             java.nio.file.Files.deleteIfExists(dl.toPath());

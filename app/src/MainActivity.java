@@ -1284,6 +1284,7 @@ public class MainActivity extends Activity {
         });
         smoothUpdateCheck = Ui.button(this, f7, Lang.s("s_update_check"), false);
         smoothUpdateCheck.setOnClickListener(v -> {
+            if (Update.checking || Update.busy) return;  // v0.4.8: rapid repeated taps are ignored (bounded queue is the second guard)
             Update.check(this, onActivity(MainActivity::refresh));
             refresh();
         });
@@ -1966,6 +1967,7 @@ public class MainActivity extends Activity {
         in.doctor = ColorOs.doctor;
         in.lastCheckAt = ColorOs.lastCheckAt(this);
         in.updateCheckLine = UpdateHistory.lastSummary(Update.lastCheckAt(), Update.lastCheckOk(), Update.lastCheckError());  // v0.4.6
+        in.installResultLine = Update.installResultLine();  // v0.4.8: the last PackageInstaller result stays in the report after [기록 비우기]
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2968,6 +2970,7 @@ public class MainActivity extends Activity {
         engineNow = Ui.note(this, in, "", 4);
         check = Ui.button(this, in, t("업데이트 확인", "Check for updates"), false);
         check.setOnClickListener(v -> {
+            if (Update.checking || Update.busy) return;  // v0.4.8: rapid repeated taps are ignored (bounded queue is the second guard)
             Update.check(this, onActivity(MainActivity::refresh));
             refresh();
         });

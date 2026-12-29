@@ -184,6 +184,20 @@ final class News {
         return tag;
     }
 
+    /**
+     * v0.4.8 (PadCTS v1.3.8 cross-patch): the canonical release tag of this repository — a lower-case "v" followed by
+     * the exact version text ("v0.4.8" → "0.4.8"). Uppercase "V", a bare version, a double "v", surrounding spaces or
+     * any suffix is refused (null). UpdateFeed.parse and Vrr.releaseDownloadPath share this one rule so the tag the
+     * API names and the tag in the asset URL can never disagree.
+     */
+    static String releaseTag(Object raw) {
+        if (!(raw instanceof String)) return null;
+        final String tag = (String) raw;
+        if (tag.length() < 2 || tag.length() > 64 || tag.charAt(0) != 'v') return null;
+        final String ver = tag.substring(1);
+        return isVersion(ver) ? ver : null;
+    }
+
     /** 0.10 comes after 0.9. Missing or non-numeric parts count as 0; any size of number is compared without overflow. */
     static boolean newer(String a, String b) {
         if (a == null || b == null) return false;

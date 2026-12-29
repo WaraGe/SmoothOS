@@ -1772,9 +1772,15 @@ final class ColorOs {
         // v0.4.6: the in-process check state plus the persisted last record (last_check / last_ok / last_error) as one line.
         b.append(Lang.ko("- 업데이트 확인: ")).append(Update.checked.isEmpty() ? Lang.ko("아직 안 함") : Update.checked)
                 .append(Update.why.isEmpty() ? "" : " (" + Update.why + ")");
-        final String lastUpd = UpdateHistory.lastSummary(p.getLong("last_check", 0L), p.getBoolean("last_ok", false), p.getString("last_error", ""));
+        final String lastUpd = UpdateHistory.lastSummary(p.getLong(UpdateHistory.KEY_LAST_CHECK, 0L),
+                p.getBoolean(UpdateHistory.KEY_LAST_OK, false), p.getString(UpdateHistory.KEY_LAST_ERROR, ""));
         if (!lastUpd.isEmpty()) b.append(Lang.ko(" · 마지막 기록 ")).append(lastUpd);
         b.append("\n");
+        // v0.4.8: the last PackageInstaller result is diagnostics state too — [기록 비우기] keeps it and the report prints
+        // the same UpdateHistory.installResultBlock line the card shows (classified INSTALL_FAILED_* reason included).
+        final String lastInstall = UpdateHistory.installResultBlock(p.getInt(UpdateHistory.KEY_INSTALL_STATUS, UpdateHistory.INSTALL_PENDING),
+                p.getLong(UpdateHistory.KEY_INSTALL_AT, 0L), p.getString(UpdateHistory.KEY_INSTALL_MSG, ""));
+        if (!lastInstall.isEmpty()) b.append(Lang.ko("- 설치 결과: ")).append(lastInstall).append("\n");
         b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- TouchIdle 패치 마운트: ")).append(!rooted ? Lang.ko("확인 불가(비루팅)") : mnt ? Lang.ko("적용됨 (bind-mount)") : Lang.ko("미적용")).append("\n");
         if (!mountLine.isEmpty()) b.append(Lang.ko("  mount: ")).append(mountLine).append("\n");
