@@ -53,7 +53,7 @@
 
 - `bash tools/test.sh` 전체 통과: `VrrTest` **24,616검사**(v0.5.2 24,054 → +420, 신규 `v053` 포함), `UpdateFeedTest` **474검사**(433 → +41), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok, 6개 언어 · `44 plans equal`.
 - 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 53 / versionName 0.5.3, 권한 9개 그대로.
-- 라이브 프로브: 아래 docs/releases/v0.5.3.md 검증 절에 기록.
+- 라이브 프로브(2026-12-29 22:28 KST): `releases/latest` tag `v0.5.3`(Latest, draft/prerelease false), `SmoothOS-0.5.3.apk` 1,056,664바이트(1,056.66 KB·1.06 MB)·`.apk.sha256` 85바이트, API digest == APK SHA-256 == `.sha256` == `d7e11b30…5fe7e9b`, `UpdateFeed.parse` ok·`r.tag=0.5.3`·`News.newer(0.5.3, 0.5.2)=true`, 실제 GitHub 302 `Location` 945자 `Vrr.downloadRedirect`/`downloadUrl` 통과·그 주소로 받은 파일 SHA 일치·`isIntactApk=true`, 새 기능(성공률 줄·실패 줄 상세 다이얼로그·integrity/취소 문구·짧은 헤더 마스킹·재시도 1/2 안내) 출력 확인, `/workspace/downloads` 복사 `sha256sum -c` OK. 상세는 docs/releases/v0.5.3.md.
 
 ## 0.5.2 (2026-12-29)
 
