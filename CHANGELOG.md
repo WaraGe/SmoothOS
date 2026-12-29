@@ -39,6 +39,12 @@
 - **손상·적대 다운로드 기록:** `shaWant`/`shaGot`은 읽을 때도 `cleanSha`를 거쳐 제어문자·비16진 문자·과도한 길이를 잘라내며, 최악 3건(400자 상세 + 두 해시)도 `MAX_DOWNLOAD_RAW_CHARS`(16,384) 안에 듭니다.
 - **해외 ColorOS 17 / OPD2515 동향(2026-12-29 23:xx KST 확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`/`engine-3`/`v0.25` 변동 없음. **xizt159/LTPO-X-COS** 새 커밋 `7b0a167`(PR #44 병합, 2026-12-29 22:41 KST — "optimize app, reduce background work, refactor UI and code": `AdaptivePolicy`·패널/접이식 헤딩 컴포넌트 UI 정리·백그라운드 작업 감소, 새 릴리스는 아직 v1.0.5). 나머지 저장소(tryptz `999feda`·OShin v17.1.3955·ColorX v1.1·Macyear `162e84d`·dsk66625 `b76df70`·OneOS v0.5.79·SmoothNya v2.1.0·Framely v1.0.12·LSFG4-Android v0.1.6-dev15·Lkxuii v2.5·Kangmori v1.3.2)는 변동 없습니다. ColorOS 17 포팅(Xiaomi Pad 6 `pipa-cos17-port` v13)의 OPPO donor가 OPD2515 `17.0.1.201(CN01)` 그대로임도 확인했습니다.
 
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **25,202검사**(v0.5.4 24,792 → +410, 신규 `v055` 포함), `UpdateFeedTest` **536검사**(489 → +47), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,976참조 · 156클래스), 6개 언어 448문장 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 55 / versionName 0.5.5, 권한 9개 그대로.
+- 라이브 프로브(2026-12-29 23:26 KST): `releases/latest` tag `v0.5.5`(Latest, draft/prerelease false), `SmoothOS-0.5.5.apk` 1,064,856바이트(1,064.86 KB·1.06 MB)·`.apk.sha256` 85바이트, API digest == APK SHA-256 == `.sha256` == `85884e502f8b70f5b4e477bc5df787eef94778c0d617457c2e0546f03f22bbf5`, `UpdateFeed.parse` ok·`r.tag=0.5.5`·`News.newer(0.5.5, 0.5.4)=true`, 실제 GitHub 302 `Location` 945자 `Vrr.downloadRedirect`/`downloadUrl` 통과·그 주소로 받은 파일 SHA 일치·`isIntactApk=true`, 새 기능(`announceBucket` 10% / 1 MB·상세 SHA 줄·6개 언어 `s_dl_detail_sha`·전체 해시 숨김·기록 왕복) 출력 확인, `/workspace/downloads` 복사 `sha256sum -c` OK. 상세는 docs/releases/v0.5.5.md.
+
 ## 0.5.4 (2026-12-29)
 
 `v0.5.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 54). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
