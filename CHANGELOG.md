@@ -26,7 +26,7 @@
 - **`httpStatus`/`httpCode` 단어 경계:** 이제 사유 안 `http <3자리>`를 단어 시작에서만 찾습니다 — `myhttp 500`(주소가 우연히 http로 끝남)과 `HTTPS 403`은 상태 코드로 읽지 않고, `IOException: HTTP 503`·`redirect HTTP 404`처럼 사유 뒤쪽의 코드는 찾습니다(100–599, 3자리, 뒤에 숫자가 없어야 함).
 - **호스트-only 오프라인 오분류 수정 (`isHostOnlyOffline`):** 오류 문구가 GitHub 호스트 이름만으로 된 DNS 실패(`api.github.com` / `api.github.com / github.com`)는 오프라인으로 보고, 구분자(` / , `)·공백만 있는 문구는 오프라인으로 보지 않습니다(호스트가 실제로 하나 있어야 함).
 - **저장 버전 `isValidVersion` 검증 (`News.isValidVersion`):** `Update.latest()`가 저장된 `latestVersion`을 그대로 보여 주고 `News.newer`·릴리스 페이지 URL에 쓰던 것을, 유효한 점 표기 버전(`0.4.9`, 최대 64자, 앞뒤 공백·`v` 접두사·접미사·보이지 않는 문자 금지)만 통과시키도록 고쳤습니다. `Update.installed`의 버전 이름도 같은 검증을 거칩니다.
-- **실제 GitHub 302 `Location`(서명 쿼리 947자) 통과 라이브 검증 + 회귀 픽스처 고정:** v0.4.9 릴리스의 `/releases/latest` → 자산 URL → 실제 302 `Location`(release-assets.githubusercontent.com, 서명 쿼리 포함 947자) → `Vrr.downloadRedirect`·`Vrr.downloadUrl` 통과 → 내려받은 APK의 SHA-256 == `.sha256` 자산 == API `digest`를 라이브 프로브로 확인했습니다. 같은 모양의 947자 서명 `Location` 픽스처를 `VrrTest v049`에 고정해 `DOWNLOAD_URL_MAX`(2048)·`downloadUrl`·`downloadRedirect`가 줄지 않도록 했습니다.
+- **실제 GitHub 302 `Location`(서명 쿼리 949자 (v0.4.9 실측)) 통과 라이브 검증 + 회귀 픽스처 고정:** v0.4.9 릴리스의 `/releases/latest` → 자산 URL → 실제 302 `Location`(release-assets.githubusercontent.com, 서명 쿼리 포함 949자) → `Vrr.downloadRedirect`·`Vrr.downloadUrl` 통과 → 내려받은 APK의 SHA-256 == `.sha256` 자산 == API `digest`를 라이브 프로브로 확인했습니다. 같은 모양의 947자 서명 `Location` 픽스처를 `VrrTest v049`에 고정해 `DOWNLOAD_URL_MAX`(2048)·`downloadUrl`·`downloadRedirect`가 줄지 않도록 했습니다.
 
 ### ④ 심층 감사 (`reference-skills/README.md` 5종 체크리스트)
 
@@ -45,6 +45,7 @@
 
 - `bash tools/test.sh` 전체 통과: `VrrTest` **22,855검사**(v0.4.8 21,968 → +887), `UpdateFeedTest` **379검사**(348 → +31), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개(13,139참조 · 150클래스), 6개 언어 448문장 OK, `44 plans equal`.
 - 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 49 / versionName 0.4.9, 권한 9개 그대로.
+- 라이브 프로브(2026-12-29 20:16 KST, 공개 릴리스 기준): `releases/latest` → tag `v0.4.9`·draft false·prerelease false, 자산 `SmoothOS-0.4.9.apk` 1,031,860바이트(1.03 MB)·`.apk.sha256` 85바이트, `UpdateFeed.parse` ok·`r.tag=0.4.9`·`News.newer(0.4.9, 0.4.8)=true`, API `digest`=`sha256:db7823b9…f5ce4db7` == APK SHA-256 == `.sha256` 자산(`parseSha256` 통과·`digestAgrees=true`), 실제 GitHub 302 `Location` **949자**(고유 서명 쿼리, `release-assets.githubusercontent.com`) → `Vrr.downloadRedirect`·`Vrr.downloadUrl` 통과 → 그 Location으로 내려받은 1,031,860바이트의 SHA-256 `db7823b9…f5ce4db7` 일치. `/workspace/downloads/SmoothOS-0.4.9.apk`·`.sha256` 복사 후 `sha256sum -c` OK.
 - **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 직접 확인하지 않았습니다(분류된 받기 실패 문구·받기 결과 줄·요약 줄·다음 행동 줄의 실제 표시와 TalkBack, 재시도 중 사유 표시, `[기록 비우기]` 뒤 받기 결과 줄 유지, 실제 예외 메시지의 분류). 다운로드·설치 방송은 실행하지 않았습니다.
 
 ### 파일
