@@ -278,22 +278,33 @@ final class Link {
                     d.writeInt(from);
                     d.writeByteArray(part);
                     d.writeByteArray(p == null ? null : p.key);  // of a maker the user trusts
-                    if (!b.transact(Broker.ENGINE, d, r, 0)) return;
+                    // v0.3.8: a failed upload is recorded for the engine card and diagnostics (the next connection sends
+                    // the engine again on its own) instead of disappearing without a trace.
+                    if (!b.transact(Broker.ENGINE, d, r, 0)) {
+                        Packs.noteUpload(Packs.UPLOAD_REFUSED, "");
+                        return;
+                    }
                     r.readException();
                     final String wrong = r.readString();
                     if (wrong != null && !wrong.isEmpty()) {
                         Packs.problem = wrong;
+                        Packs.noteUpload(Packs.UPLOAD_OK, "");  // the reason is already in Packs.problem
                         return;
                     }
                 } catch (RemoteException | RuntimeException e) {  // its end is dealt with elsewhere
+                    Packs.noteUpload(Packs.UPLOAD_ERROR, String.valueOf(e));
                     return;
                 } finally {
                     d.recycle();
                     r.recycle();
                 }
-                if (broker != b) return;  // it went away mid-upload: the next connection sends the whole engine again
+                if (broker != b) {  // it went away mid-upload: the next connection sends the whole engine again
+                    Packs.noteUpload(Packs.UPLOAD_MOVED, "");
+                    return;
+                }
                 from = Vrr.engineChunkEnd(all.length, from);
             } while (from < all.length);
+            Packs.noteUpload(Packs.UPLOAD_OK, "");  // the whole engine reached the helper
         });
     }
 

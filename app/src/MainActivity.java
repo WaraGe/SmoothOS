@@ -1580,7 +1580,8 @@ public class MainActivity extends Activity {
         final Packs.State engState = Packs.stateSnapshot();
         in.engineState = engState.kind;
         in.engineDetail = engState.detail;
-        in.engineProblem = Packs.problem;
+        final String uploadNow = Packs.uploadProblem;
+        in.engineProblem = Packs.problem.isEmpty() ? uploadNow : uploadNow.isEmpty() ? Packs.problem : Packs.problem + " · " + uploadNow;
         // v0.3.3: the last automatic engine recovery (Packs.recovered) goes into the unified report too.
         in.engineRecovered = Packs.recovered;
         in.doctor = ColorOs.doctor;
@@ -2438,7 +2439,9 @@ public class MainActivity extends Activity {
         // v0.3.3 audit: one snapshot of the volatile engine state for the whole card, so the text and the warning
         // colour cannot come from two different moments (recovered text with a DIM colour and the like).
         // v0.3.4: the state kind comes from the same immutable (kind, detail) snapshot Packs exposes.
-        final String recovered = Packs.recovered, problem = Packs.problem;
+        final String recovered = Packs.recovered, upload = Packs.uploadProblem;
+        // v0.3.8: an unfinished engine upload to the helper is shown beside the engine problem (cleared on the next good upload)
+        final String problem = Packs.problem.isEmpty() ? upload : upload.isEmpty() ? Packs.problem : Packs.problem + " · " + upload;
         final int state = Packs.stateSnapshot().kind;
         final boolean foreign = p != null && !p.maker.isEmpty();
         final String about = p == null ? "" : t(p.korean, p.english);

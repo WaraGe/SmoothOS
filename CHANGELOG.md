@@ -1,5 +1,54 @@
 # 변경 내역
 
+## 0.3.8 (2026-12-29)
+
+`v0.3.7` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 38). **재적용 필요 개수 계산 경량화(프리퍼런스 1회 순회·부팅 ID 캐시)**, **`Packs.Fs.delete` 결과 반환과 `engine.dll` 삭제 실패의 정직한 보고(`ENGINE_LEFTOVER`)**, **`custom(false)`·`take` 마무리의 id 지정 외부 엔진 제거**, **`Link.engine()` 업로드 실패 시 다음 연결 자동 재시도 안내(엔진 카드·진단)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0%)와 기존 기능은 그대로이며, **권한 9개 유지**·기존 서명키 v3-only·`.github/workflows` 추가 없음.
+
+### ① 재적용 필요 개수 계산 경량화 + 부팅 ID 캐시 (`Vrr.presetsNeedReapply`, `ColorOs.bootId`)
+
+- **1초 새로고침에서 `appRates` 맵을 새로 만들지 않음:** v0.3.7까지 `ColorOs.presetsNeedReapply`는 1초마다 `appRates(c)`로 정렬된 `TreeMap`을 새로 만들고 프리셋마다 `getString("appRateBoot." + pkg)`를 따로 읽었습니다. v0.3.8은 `Vrr.presetsNeedReapply(Map<String,?> all, String curBootKey)` 순수 함수가 `SharedPreferences.getAll()` 맵을 **한 번만** 순회해 `appRate.<pkg>`(정수 rateId, `validPreset`)와 `appRateBoot.<pkg>`(문자열)을 같은 맵에서 바로 찾습니다. 판정 규칙(`Vrr.presetReapplyNeeded`)은 v0.3.6과 같습니다 — 기록된 부팅 키가 없거나 문자열이 아니면 세지 않음.
+- **부팅 ID 캐시:** `ColorOs.bootId()`가 `/proc/sys/kernel/random/boot_id`를 매초 읽던 것을, 유효한 값을 읽으면 프로세스가 사는 동안 캐시(`bootIdCache`)하도록 바꿨습니다(커널 부팅 ID는 프로세스 생존 중 바뀌지 않음). 읽기에 실패하면 캐시하지 않아 다음 호출에서 다시 시도합니다. `bootKeyNow`·`checkReboot`·`appRateResult`가 같은 캐시를 씁니다.
+
+### ② `Packs.Fs.delete` 결과 반환 · `engine.dll` 삭제 실패의 정직한 보고 (`Packs`, `Vrr.ENGINE_LEFTOVER`, `Vrr.engineLeftover`)
+
+- **실제 버그:** v0.3.7까지 `Fs.delete`는 결과가 없어 `Packs.drop`이 `engine.dll` 삭제 실패를 알 수 없었습니다. 삭제가 실패하면 깔끔하게 앱 내장 엔진으로 돌아간 것처럼 `clearState`로 상태를 비웠지만, 파일은 디스크에 남아 다음 `Packs.load`가 그 엔진을 다시 읽어 되살렸습니다.
+- **`Fs.delete` → `boolean`:** 파일이 호출 뒤 실제로 없는지 돌려줍니다(`Disk`는 `File.delete() || !exists()`, `FakeFs`는 `failDeletes` 집합으로 특정 이름 삭제 실패 주입).
+- **`ENGINE_LEFTOVER`(4):** `drop`이 `engine.dll`을 지우지 못했고 복원 이동도 파일을 대체하지 못했으면 새 상태 `ENGINE_LEFTOVER`와 `Packs.stateMessage`의 6개 언어 문구("engine.dll을 지우지 못해 … 다음 시작 때 다시 지웁니다")를 남깁니다. `Vrr.engineStateText`/`engineStateKo`와 새 키 `s_engine_state_leftover`(6개 언어)로 진단·보고서·엔진 카드에 표시됩니다.
+- **다음 `load`의 삭제 재시도:** `Vrr.engineLeftover(kind, engineFile)`이 참이면(`ENGINE_LEFTOVER`, 또는 `ENGINE_ROLLBACK_FAILED`인데 `engine.dll`이 아직 있는 경우 = 삭제가 먼저 실패) `load`는 `engine.dll`을 **읽기 전에** 삭제를 다시 시도합니다. 실패하면 상태·문제를 유지하고 엔진 파일을 읽지 않고 돌아옵니다(떨어진 엔진이 되살아나지 않음). 성공하면 `ENGINE_LEFTOVER`는 비우고 내장 엔진으로, `ENGINE_ROLLBACK_FAILED`는 `engine-before.dll` 복구 경로로 이어집니다.
+- **복원 실패 + 삭제 실패:** `drop`의 복원 이동도 실패하면 `ENGINE_ROLLBACK_FAILED` 상세에 "engine.dll을 지우지 못해 남아 있습니다"를 덧붙입니다. 복원 이동이 성공했다면(`REPLACE_EXISTING`) 삭제 실패와 무관하게 정상 상태입니다.
+- **외부 엔진 제거를 id로 지정 (`Packs.dropForeign`):** v0.3.7의 `if (foreign()) drop(c, "")`는 검사와 삭제 사이에 새 공식 엔진이 설치되면 그 공식 엔진을 뺄 수 있었습니다. 이제 현재 외부 엔진의 `id`를 넘겨 `drop(c, expectedId, "")`로만 제거합니다(`customOff`와 `take` 마무리 공통).
+
+### ③ `Link.engine()` 업로드 실패의 자동 재시도 상태 표시 (`Packs.noteUpload`·`uploadProblem`)
+
+- `Link.engine()`이 `transact` 거부·`RemoteException`/런타임 오류·업로드 도중 보간 도우미 교체로 끝나면 `Packs.noteUpload(UPLOAD_REFUSED/UPLOAD_MOVED/UPLOAD_ERROR, 이유)`로 기록하고, 끝까지 올라가면 `UPLOAD_OK`로 지웁니다. 문구는 "… 다음 연결에서 자동으로 다시 시도합니다"(보간 도우미 교체는 "다음 연결에서 자동으로 다시 보냅니다")이며 사유는 160자로 정리합니다. 보간 도우미가 거부 사유를 보낸 경우는 기존대로 `Packs.problem`에 그대로 표시합니다.
+- 표시 위치: 엔진 카드(`MainActivity.engine`), 진단 요약 `- 엔진 업로드:` 줄(`ColorOs.diagnoseLocked`), 통합 상태 보고서의 엔진 문제 줄(`MainActivity.reportInputs`), 피드백 보고서(`Starter.engineStateReport`).
+
+### ④ 해외 ColorOS 17 동향 · `reference-skills/README.md` 5종 심층 감사
+
+- **해외 동향(원리·관찰만 참고, 코드 미복사):**
+  - [xizt159/LTPO-X-COS](https://github.com/xizt159/LTPO-X-COS) 개발판 `v1.1.0`(미출시) README(저장소 2026-12-28 갱신): **Battery Saver에서 선택적 60Hz 상한**, 프로필(Battery 90/90/120Hz·Balanced 120/120/165Hz·Performance 165Hz·Custom), 앱별 적응형 상한(시스템 유지/60/90/120/144/165Hz), 명시한 앱·표면 주사율은 기본 최대를 넘길 수 있으나 **열·생체·시스템 안전 제한은 그대로** 적용. 공개판은 아직 v1.0.5(12-23)이고 dev 1.1.0 베이스라인은 CPH2747(OxygenOS 16)·CPH2745(ColorOS 17)에서 시험했다고 기록합니다.
+  - [suqi8/OShin](https://github.com/suqi8/OShin) `v17.1.3955`(2026-12-27, 빌드 목록 `OShin-Builds`도 같은 태그): ColorOS 17 적응·OriginOS 7 트랙에 더해 **'省电高刷'(절전 고주사율) 설정 통합**, 시스템 프레임워크의 '최고 주사율 잠금 해제·강제 덮어쓰기·전역 최대 고정'과 '오디오 재생 중 강제 하향 해제' 스위치.
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation): v0.3.7 이후 **새 커밋·릴리스·댓글 없음** — 최신 `2eb63c9`(2026-12-27), `engine-3`·`engine-ayn-5` 2026-12-28 07:21 UTC 유지, PR #68(2026-12-28 07:37 갱신, 경량 NPU 실험·기본 적용 보류)·PR #66 댓글 0개.
+  - **반영:** 배터리 절약(절전) 중 시스템이 최고 주사율을 60Hz로 제한할 수 있다는 주의를 `s_vote_note` 6개 언어에 추가했습니다(LTPO-X-COS 개발판의 선택형 절전 60Hz 상한과 같은 계열, OPD2515 미측정). v0.3.6 히어로 '절전 중' 배지는 이미 실제 절전 상태만 표시합니다.
+- **참고 스킬 5종 심층 감사(변경·저장소 전체):** ① `ponytail` — 재적용 개수 판정을 `Vrr.presetsNeedReapply` 순수 함수 한 곳에 두고, 삭제 결과는 `Fs` 경계 한 곳에서 돌려주며, 외부 엔진 제거는 `dropForeign` 한 곳으로 모음. 각 분기마다 `VrrTest`/`PacksFsTest` JVM 단언 추가. ② `security-audit-skill` — 엔진 파일 라이프사이클(삭제 실패→다음 load 재시도→복구/내장 전환, `custom(false)`·`take` 경합의 id 고정), 업로드 실패 사유 160자 정리·마스킹 경로 유지, 새 권한·전송 0. ③ `impeccable` — 새 UI 없음(기존 1dp 행·단색·48dp 터치·아코디언 유지, 그라데이션 0%). ④ `taste-skill` — 결과가 바뀌는 상태(삭제 실패·업로드 재시도)를 엔진 카드와 진단 첫 줄에 바로 표시. ⑤ `ECC` — plan → test → implement → verify: `VrrTest v038`·`PacksFsTest` 회귀 고정 후 릴리스.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 38`, `Update.VERSION = "0.3.8"`, `AndroidManifest.xml` versionCode 38 / versionName 0.3.8, `tools/test.sh` 기대값 38.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **18,597검사**(v0.3.7 18,519 → `v038()` 78검사 추가), `PacksFsTest` **193검사**(145 → 193), `api_check` minSdk 31 초과 0개, 6개 언어 검사 OK.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.8 블록, 6개 언어 새 소식·출처 텍스트 갱신. 용량 표기는 `KB`/`MB`/`GB`만. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only, `.github/workflows` 추가 없음.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 재적용 개수 1회 순회·부팅 ID 캐시, `ENGINE_LEFTOVER` 삭제 재시도와 `dropForeign` id 지정 제거, `Link.engine()` 업로드 재시도 안내는 `VrrTest v038`·`PacksFsTest` JVM 검사·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다. 실제 파일 삭제 실패는 정상 기기에서 드물어 `FakeFs.failDeletes`로만 재현했습니다.
+- 절전 중 60Hz 상한 안내는 해외 모듈 관찰에 기반한 주의 문구이며 OPD2515에서 측정하지 않았습니다. 절전 중 자동 재투표 중지 자체는 이번 버전에서 구현하지 않았습니다(배터리 15% 미만·충전 중 판정은 기존 그대로).
+
+### 다음 버전(v0.3.9) 개선 후보
+
+1. **절전 중 자동 재투표 정책:** 앱이 읽는 `PowerManager.isPowerSaveMode()`(권한 없음, 20초 캐시)를 보간 도우미의 자동 재투표 게이트에 연결해 절전 중 자동 재투표를 쉬게 할지, 배터리 15% 미만 하한만 둘지 결정하고 `Vrr.shouldRevote` 14인자 순수 함수와 `Broker.maybeRevote` 재전송(앱이 꺼져 있을 때 절전 해제를 놓치지 않는지 포함)을 설계·테스트.
+2. **실기기 피드백 후속:** OPD2515에서 v0.3.7~v0.3.8의 배지 원탭 재적용·아코디언 키 유지·전체 펼치기/접기, 엔진 카드의 업로드/남은 파일 안내, 360dp/태블릿·큰 글꼴·TalkBack 배치를 직접 확인하고 재적용 개수 계산을 프리퍼런스 변경 감지나 짧은 캐시로 더 줄일지 측정.
+3. **`customOff` busy 대기 경로와 배터리 절약 상한 안내 UI:** `custom(false)`가 `take` 진행 중일 때 남은 정리를 `take` 마무리(`dropForeign`)에 맡기는 현재 구조를 문서화하고, 선택적으로 `customOff` 자체를 짧게 재시도하도록 정리. 절전 중 60Hz 상한 주의를 히어로 '절전 중' 배지의 접근성 설명이나 Doctor 행에 1줄로 노출할지 검토.
+
 ## 0.3.7 (2026-12-29)
 
 `v0.3.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 37). 히어로의 **'재부팅 후 재적용 필요 N개' 배지 원탭 → 프리셋 다시 적용**, **아코디언 안정 키(화면+제목 해시+순번)와 페이지별 전체 펼치기/접기**, **`Packs.take`/`drop`까지 `FakeFs` JVM 회귀 테스트 확장(145검사)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0%)와 기존 기능은 그대로이며, **권한 9개 유지**·기존 서명키 v3-only·`.github/workflows` 추가 없음.

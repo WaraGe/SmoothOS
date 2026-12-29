@@ -77,9 +77,19 @@ final class Vrr {
      * engine.dll is never quietly reported as a success. 0 = the built-in engine or a sound engine.dll is in use,
      * 1 = engine.dll is missing while engine-before.dll was left behind (interrupted / failed restore),
      * 2 = engine.dll could not be used (damaged, wrong signature or edition) and the built-in engine is back,
-     * 3 = restoring the previous engine failed, so the built-in engine is back.
+     * 3 = restoring the previous engine failed, so the built-in engine is back,
+     * 4 = v0.3.8: a dropped engine's engine.dll could not be removed and stays on disk until the next load retries.
      */
-    static final int ENGINE_OK = 0, ENGINE_ABSENT = 1, ENGINE_CORRUPT = 2, ENGINE_ROLLBACK_FAILED = 3;
+    static final int ENGINE_OK = 0, ENGINE_ABSENT = 1, ENGINE_CORRUPT = 2, ENGINE_ROLLBACK_FAILED = 3, ENGINE_LEFTOVER = 4;
+
+    /**
+     * v0.3.8: a state whose engine.dll may still be the engine we dropped but could not delete. load() retries the
+     * delete before reading engine.dll, so the dropped engine is never read back silently. (A rollback-failed state
+     * with engine.dll still on disk can only come from a delete that failed before the restore move.)
+     */
+    static boolean engineLeftover(int kind, boolean engineFile) {
+        return engineFile && (kind == ENGINE_LEFTOVER || kind == ENGINE_ROLLBACK_FAILED);
+    }
 
     /**
      * v0.3.2: what Packs.load should do with the engine files on disk, decided from what is there (pure, so VrrTest
@@ -187,7 +197,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 37;
+    static final int VERSION_CODE = 38;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2535,6 +2545,29 @@ final class Vrr {
     }
 
     /**
+     * v0.3.8: how many saved per-app presets were applied in another boot, read in ONE pass over the preferences map
+     * instead of building the whole appRates map and looking up each boot key separately every second on the main
+     * thread. `all` is a SharedPreferences.getAll() map: a preset is "appRate.<pkg>" with an Integer rate id that
+     * passes validPreset; its boot key is "appRateBoot.<pkg>" in the same map. An unknown or non-string key never
+     * counts (same rule as presetReapplyNeeded). Null map or empty current boot key → 0.
+     */
+    static int presetsNeedReapply(java.util.Map<String, ?> all, String curBootKey) {
+        if (all == null || curBootKey == null || curBootKey.isEmpty()) return 0;
+        final String ratePrefix = "appRate.", bootPrefix = "appRateBoot.";
+        int n = 0;
+        for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+            final String k = e.getKey();
+            if (k == null || !k.startsWith(ratePrefix) || !(e.getValue() instanceof Integer)) continue;
+            final String pkg = k.substring(ratePrefix.length());
+            if (!validPreset(pkg, (Integer) e.getValue())) continue;
+            final Object boot = all.get(bootPrefix + pkg);
+            final String applied = boot instanceof String ? (String) boot : "";
+            if (presetReapplyNeeded(true, applied, curBootKey)) ++n;
+        }
+        return n;
+    }
+
+    /**
      * v0.3.6: the short hero status badges under the 42 sp rate — only states that are really true right now:
      * presets lost to a reboot (N), thermal auto-pause engaged, Android power saving, or a battery under the 15 %
      * automatic re-vote floor while not charging. Nothing to say is "" (no placeholder or fake green light).
@@ -2776,7 +2809,8 @@ final class Vrr {
     static String engineStateText(int kind, String detail) {
         final String key = kind == ENGINE_ABSENT ? "s_engine_state_missing"
                 : kind == ENGINE_CORRUPT ? "s_engine_state_corrupt"
-                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback" : "";
+                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback"
+                : kind == ENGINE_LEFTOVER ? "s_engine_state_leftover" : "";
         if (key.isEmpty()) return "";
         final String base = Lang.s(key);
         final String d = clip(clean(detail == null ? "" : detail), 120);
@@ -2787,7 +2821,8 @@ final class Vrr {
     static String engineStateKo(int kind, String detail) {
         final String key = kind == ENGINE_ABSENT ? "s_engine_state_missing"
                 : kind == ENGINE_CORRUPT ? "s_engine_state_corrupt"
-                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback" : "";
+                : kind == ENGINE_ROLLBACK_FAILED ? "s_engine_state_rollback"
+                : kind == ENGINE_LEFTOVER ? "s_engine_state_leftover" : "";
         if (key.isEmpty()) return "";
         final String base = Lang.raw(key, 1);
         if (base == null) return "";

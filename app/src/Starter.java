@@ -848,10 +848,11 @@ public class Starter extends JobService {
      */
     private static String engineStateReport() {
         final Packs.State st = Packs.stateSnapshot();
-        final String recovered = Packs.recoveredKo, problem = Packs.problem;
+        final String recovered = Packs.recoveredKo, problem = Packs.problem, upload = Packs.uploadProblem;
         return (st.kind == Vrr.ENGINE_OK ? "" : "\n엔진 상태: " + Vrr.engineStateKo(st.kind, st.detail))
                 + (recovered.isEmpty() ? "" : "\n엔진 복구: " + recovered)
-                + (problem.isEmpty() ? "" : "\n엔진 문제: " + problem);
+                + (problem.isEmpty() ? "" : "\n엔진 문제: " + problem)
+                + (upload.isEmpty() ? "" : "\n엔진 업로드: " + Vrr.clip(upload, 200));
     }
 
     static String expiry(Context c) {

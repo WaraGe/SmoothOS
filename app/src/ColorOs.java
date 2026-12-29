@@ -684,14 +684,22 @@ final class ColorOs {
 
     // ------------------------------------------------------------------ reboot detection (v0.0.5, no permission)
 
+    /** v0.3.8: the kernel boot id never changes while this process lives, so a valid reading is kept (no file read every second). */
+    private static volatile String bootIdCache = "";
+
     /** The kernel boot id, a plain proc file readable without any permission; "" when it cannot be read. */
     static String bootId() {
+        final String cached = bootIdCache;
+        if (!cached.isEmpty()) return cached;
         try (InputStream in = new java.io.FileInputStream("/proc/sys/kernel/random/boot_id")) {
             final byte[] b = new byte[128];
             final int n = in.read(b);
             if (n > 0) {
                 final String s = new String(b, 0, n, StandardCharsets.UTF_8).trim();
-                if (Vrr.validBootId(s)) return s;
+                if (Vrr.validBootId(s)) {
+                    bootIdCache = s;
+                    return s;
+                }
             }
         } catch (IOException | RuntimeException ignored) {
         }
@@ -967,12 +975,9 @@ final class ColorOs {
         final SharedPreferences p = prefs(c);
         final String cur = bootKeyNow(c);
         if (cur.isEmpty()) return 0;
-        int n = 0;
-        for (String pkg : appRates(c).keySet()) {
-            final String applied = p.getString(PREF_APP_RATE_BOOT + pkg, "");
-            if (Vrr.presetReapplyNeeded(true, applied, cur)) ++n;
-        }
-        return n;
+        // v0.3.8: one pass over the cached preferences (Vrr.presetsNeedReapply) instead of building the sorted
+        // appRates map and looking up every boot key separately on each one-second refresh.
+        return Vrr.presetsNeedReapply(p.getAll(), cur);
     }
 
     /**
@@ -1484,6 +1489,9 @@ final class ColorOs {
         // v0.2.2 (self discovery, upstream CHANGELOG 0.25: a failed update now leaves its reason in the diagnostics): the
         // reason an engine change was refused or failed belongs in the diagnostics summary too (the whole text is masked below).
         if (!engProblem.isEmpty()) b.append(Lang.ko("- 엔진 문제: ")).append(engProblem).append("\n");
+        // v0.3.8: an unfinished engine upload to the helper (next connection retries on its own) is stated here too.
+        final String engUpload = Packs.uploadProblem;
+        if (!engUpload.isEmpty()) b.append(Lang.ko("- 엔진 업로드: ")).append(engUpload).append("\n");
         b.append(Lang.ko("- 실기기 검증: 미검증 (OPD2515 순정/임시 루팅 실기기 확인 전, 코드·단위 테스트만)\n"));
         b.append(Lang.ko("- 모드: ")).append(rooted ? Lang.ko("임시 루팅(su) 사용 가능 — TouchIdle 완전 해제 가능") : Lang.ko("비루팅(순정) — 기본 보간 + 주사율 방어 (TouchIdle JSON은 수정 불가)")).append("\n");
         b.append(Lang.ko("- 기기: ")).append(Build.MANUFACTURER).append(' ').append(Build.MODEL)

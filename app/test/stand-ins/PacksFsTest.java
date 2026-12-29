@@ -327,9 +327,14 @@ public class PacksFsTest {
             files.put(n, data.clone());
         }
 
+        /** v0.3.8: deletes of these names fail and leave the file on disk. */
+        final Set<String> failDeletes = new HashSet<>();
+
         @Override
-        public void delete(String n) {
+        public boolean delete(String n) {
+            if (files.containsKey(n) && failDeletes.contains(n)) return false;
             files.remove(n);
+            return !files.containsKey(n);
         }
 
         @Override
@@ -685,6 +690,111 @@ public class PacksFsTest {
         Packs.busy = false;
         Packs.load(ctx);
         no(r.fs.exists("engine-new.dll"), "load removes a leftover engine-new.dll when idle");
+
+        // 25) v0.3.8 drop: engine.dll delete fails with no previous engine -> honest ENGINE_LEFTOVER, next load retries
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        yes(Packs.pack != null && Packs.pack.number == num, "setup: engine taken before the delete-failure drop");
+        r.fs.failDeletes.add("engine.dll");
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_LEFTOVER, "failed engine.dll delete -> ENGINE_LEFTOVER");
+        yes(Packs.pack == null, "no engine in use after the failed delete");
+        yes(r.fs.exists("engine.dll"), "the engine file stays on the fake disk when the delete fails");
+        yes(Packs.problem.contains("engine.dll") && Packs.problem.contains("다음"), "the problem says the engine file is still there and will be removed next start");
+        is(r.prefs.getInt("engineState", -1), Vrr.ENGINE_LEFTOVER, "leftover state persisted");
+        is(Vrr.engineStateText(Vrr.ENGINE_LEFTOVER, "").isEmpty(), false, "leftover state has a sentence");
+        yes(Vrr.engineLeftover(Vrr.ENGINE_LEFTOVER, true), "engineLeftover(LEFTOVER, file) is true");
+        no(Vrr.engineLeftover(Vrr.ENGINE_LEFTOVER, false), "engineLeftover(LEFTOVER, no file) is false");
+        yes(Vrr.engineLeftover(Vrr.ENGINE_ROLLBACK_FAILED, true), "engineLeftover(ROLLBACK_FAILED, file) is true");
+        no(Vrr.engineLeftover(Vrr.ENGINE_OK, true), "engineLeftover(OK, file) is false");
+        final int callsBeforeLeftoverLoad = Link.engineCalls;
+        Packs.load(ctx);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_LEFTOVER, "load with the delete still failing keeps ENGINE_LEFTOVER");
+        yes(Packs.pack == null, "the dropped engine is NOT read back while the delete fails");
+        yes(Packs.problem.contains("engine.dll"), "load keeps an honest leftover problem");
+        is(Link.engineCalls, callsBeforeLeftoverLoad, "no broker resync while the leftover stays");
+        r.fs.failDeletes.clear();
+        Packs.load(ctx);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "once the delete works the leftover state clears");
+        no(r.fs.exists("engine.dll"), "load retries the delete and removes the leftover engine.dll");
+        yes(Packs.pack == null, "the built-in engine is in use after the leftover is removed");
+        is(Packs.problem, "", "no problem once the leftover is removed");
+        is(r.prefs.getInt("engineState", Vrr.ENGINE_OK), Vrr.ENGINE_OK, "cleared leftover state persisted");
+
+        // 26) drop with a previous engine: a failed engine.dll delete is harmless when the restore move replaces it
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        r.fs.failDeletes.add("engine.dll");
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "restore move replaces engine.dll even when delete failed -> OK");
+        yes(Packs.pack != null && Packs.pack.number == num, "the previous engine is in use");
+        yes(java.util.Arrays.equals(r.fs.files.get("engine.dll"), dllOk), "engine.dll is exactly the previous engine");
+        is(Packs.before(), "", "no before after the restored drop");
+        is(Packs.problem, "", "no problem when the restore move replaced the file");
+
+        // 27) drop: delete fails and the restore move fails too -> ROLLBACK_FAILED with the leftover noted, load retries first
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        Packs.take(ctx, 0, () -> dllOk2);
+        r.fs.failDeletes.add("engine.dll");
+        r.fs.failMoves.add("engine-before.dll>engine.dll");
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_ROLLBACK_FAILED, "delete + restore failure -> ENGINE_ROLLBACK_FAILED");
+        yes(Packs.stateDetail().contains("EXDEV") && Packs.stateDetail().contains("engine.dll"), "detail names the restore error and the leftover engine.dll");
+        yes(Packs.pack == null, "no engine in use");
+        yes(r.fs.exists("engine.dll") && r.fs.exists("engine-before.dll"), "both files remain after the double failure");
+        Packs.load(ctx);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_ROLLBACK_FAILED, "load keeps ROLLBACK_FAILED while the leftover delete still fails");
+        yes(Packs.pack == null, "the dropped engine is not read back before its delete succeeds");
+        r.fs.failDeletes.clear();
+        r.fs.failMoves.clear();
+        Packs.load(ctx);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "load removes the leftover, then recovers the backup");
+        yes(Packs.pack != null && Packs.pack.number == num, "the previous engine is back in use after the recovery");
+        no(r.fs.exists("engine-before.dll"), "the backup is consumed by the recovery");
+        yes(Packs.recovered.contains("test-eng"), "the recovery notice names the engine");
+
+        // 28) customOff leaves an official engine alone and still drops the foreign one it saw (named by id)
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        r.prefs.edit().putBoolean("custom", false).remove("makers").apply();
+        Packs.customOff(ctx);
+        yes(Packs.pack != null && Packs.pack.number == num && r.fs.exists("engine.dll"), "customOff keeps an official engine in use");
+        is(Link.engineCalls, 1, "no extra resync for an official engine in customOff");
+        r = new Rig(ctx);
+        r.prefs.edit().putBoolean("custom", true).putStringSet("makers", new HashSet<>(Collections.singleton(maker))).apply();
+        r.fs.put("engine.dll", dllForeign);
+        Packs.load(ctx);
+        yes(Packs.pack != null && Packs.foreign(), "setup: foreign engine in use");
+        r.prefs.edit().putBoolean("custom", false).remove("makers").apply();
+        Packs.customOff(ctx);
+        yes(Packs.pack == null && !r.fs.exists("engine.dll"), "customOff drops the foreign engine by its id");
+
+        // 29) v0.3.8 noteUpload: cleared on success, honest next-connection retry note on failures, clipped reason
+        Packs.noteUpload(Packs.UPLOAD_REFUSED, "");
+        yes(Packs.uploadProblem.contains("다음 연결") && Packs.uploadProblem.contains("다시"), "refused upload names the next-connection retry");
+        Packs.noteUpload(Packs.UPLOAD_MOVED, "");
+        yes(Packs.uploadProblem.contains("바뀌어") && Packs.uploadProblem.contains("다음 연결"), "helper changed mid-upload says so and that it is resent");
+        Packs.noteUpload(Packs.UPLOAD_ERROR, "DeadObjectException");
+        yes(Packs.uploadProblem.contains("DeadObjectException") && Packs.uploadProblem.contains("다음 연결"), "upload error carries the reason and the retry note");
+        final StringBuilder huge = new StringBuilder();
+        for (int i = 0; i < 400; ++i) huge.append('x');
+        Packs.noteUpload(Packs.UPLOAD_ERROR, huge.toString());
+        yes(Packs.uploadProblem.length() < 260, "a long upload error is clipped");
+        Packs.noteUpload(Packs.UPLOAD_OK, "");
+        is(Packs.uploadProblem, "", "a good upload clears the upload problem");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "upload notes leave the engine state alone");
+
+        // 30) a leftover engine state is cleared by a new take
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        r.fs.failDeletes.add("engine.dll");
+        Packs.drop(ctx, "");
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_LEFTOVER, "setup: leftover state before a new take");
+        Packs.take(ctx, 0, () -> dllOk2);
+        is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "a new take clears the leftover state");
+        yes(Packs.pack != null && Packs.pack.number == num2 && r.fs.exists("engine.dll"), "the new engine is in use after the leftover");
 
         if (failed > 0) throw new AssertionError(failed + " of " + checks + " checks failed");
         System.out.println("PacksFsTest ok (" + checks + " checks on the real Packs code over FakeFs)");

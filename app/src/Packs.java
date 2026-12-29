@@ -67,7 +67,8 @@ final class Packs {
 
         void write(String name, byte[] data) throws IOException;
 
-        void delete(String name);
+        /** v0.3.8: returns true when the file is gone afterwards (deleted, or it was not there). */
+        boolean delete(String name);
 
         void move(String from, String to) throws IOException;
     }
@@ -100,8 +101,9 @@ final class Packs {
         }
 
         @Override
-        public void delete(String name) {
-            at(name).delete();
+        public boolean delete(String name) {
+            final File f = at(name);
+            return f.delete() || !f.exists();
         }
 
         @Override
@@ -131,6 +133,37 @@ final class Packs {
     /** v0.3.1: the short reason kept with {@link #state()} ("" when there is none). */
     static String stateDetail() {
         return state.detail;
+    }
+
+    /**
+     * v0.3.8: the last engine upload to the helper did not finish (refused, cut short, error). "" when it did.
+     * Shown in the engine card and diagnostics; the next connection sends the engine again on its own.
+     */
+    static volatile String uploadProblem = "";
+    static final int UPLOAD_OK = 0, UPLOAD_REFUSED = 1, UPLOAD_MOVED = 2, UPLOAD_ERROR = 3;
+
+    /** v0.3.8: records the engine upload state — cleared on success, an honest retry note on a failure. */
+    static void noteUpload(int kind, String why) {
+        if (kind == UPLOAD_OK) {
+            uploadProblem = "";
+            return;
+        }
+        final String base;
+        switch (kind) {
+            case UPLOAD_REFUSED:
+                base = t("보간 도우미가 엔진을 받지 못했습니다. 다음 연결에서 자동으로 다시 시도합니다.",
+                        "The helper did not take the engine. It will be tried again automatically at the next connection.");
+                break;
+            case UPLOAD_MOVED:
+                base = t("보간 도우미가 바뀌어 엔진 보내기를 멈췄습니다. 다음 연결에서 자동으로 다시 보냅니다.",
+                        "The helper changed mid-upload, so sending the engine stopped. It will be sent again automatically at the next connection.");
+                break;
+            default:
+                base = t("보간 도우미에 엔진을 보내지 못했습니다. 다음 연결에서 자동으로 다시 시도합니다.",
+                        "The engine could not be sent to the helper. It will be tried again automatically at the next connection.");
+        }
+        final String w = clipMessage(why == null ? "" : why);
+        uploadProblem = w.isEmpty() ? base : base + " " + w;
     }
 
     /** v0.3.5: sets the recovery notice (English, Korean) and persists it across restarts; "" clears the stored one. */
@@ -183,6 +216,10 @@ final class Packs {
             case Vrr.ENGINE_ROLLBACK_FAILED:
                 base = t("직전 엔진 복원에 실패해 앱에 든 엔진으로 돌아왔습니다. ",
                         "Restoring the previous engine failed, so the engine in the app is back. ");
+                break;
+            case Vrr.ENGINE_LEFTOVER:
+                base = t("engine.dll을 지우지 못해 다시 넣은 엔진 파일이 남아 있습니다. 다음 시작 때 다시 지웁니다. ",
+                        "engine.dll could not be removed, so the engine file is still on disk; the next start tries to remove it again. ");
                 break;
             default:
                 return "";
@@ -296,7 +333,7 @@ final class Packs {
                 }
             }
         }
-        if (foreign()) drop(c, "");
+        if (foreign()) dropForeign(c);
         // v0.3.1 audit: do not wipe the problem drop() has just recorded (a failed rollback); with the state OK
         // and nothing wrong, clear the old message as before.
         final State st = state;
@@ -307,6 +344,16 @@ final class Packs {
     static boolean foreign() {
         final Pack p = pack;
         return p != null && !p.maker.isEmpty();
+    }
+
+    /**
+     * v0.3.8: drops the foreign engine that is in use right now (custom engines turned off), naming that exact engine
+     * so a late call cannot take out a different, freshly installed official engine. Skips while another engine
+     * change is busy; the running take() checks again in its finally.
+     */
+    private static void dropForeign(Context c) {
+        final Pack cur = pack;
+        if (cur != null && !cur.maker.isEmpty()) drop(c, cur.id, "");
     }
 
     /** Which choices are for this device. */
@@ -406,6 +453,22 @@ final class Packs {
                 final String rs = Link.prefs.getString(RECOVERED, ""), rk = Link.prefs.getString(RECOVERED_KO, "");
                 recovered = rs == null ? "" : rs;
                 recoveredKo = rk == null ? "" : rk;
+            }
+        }
+        // v0.3.8: a dropped engine whose engine.dll could not be deleted stays on disk (ENGINE_LEFTOVER, or a
+        // rollback-failed state left with the file because the delete failed first). Retry the delete before
+        // reading engine.dll, so the engine we dropped is never read back as if nothing had happened.
+        if (pack == null && Vrr.engineLeftover(state.kind, disk.exists(ENGINE_FILE))) {
+            final State left = state;
+            if (!disk.delete(ENGINE_FILE)) {
+                rememberState(c, left.kind, left.detail);
+                final State st = state;
+                problem = stateMessage(st.kind, st.detail);
+                return;
+            }
+            if (left.kind == Vrr.ENGINE_LEFTOVER) {
+                clearState(c);
+                problem = "";
             }
         }
         // v0.3.2 audit: one pure decision (Vrr.engineFix) for what the files on disk call for.
@@ -685,7 +748,8 @@ final class Packs {
             if (d.exists(NEXT)) d.delete(NEXT);
             // v0.3.7 audit: customOff() skips drop() while busy; if custom engines were turned off mid-take and a
             // foreign engine is still in use, take it out now instead of leaving it running with custom engines off.
-            if (!custom() && foreign()) drop(c, "");
+            // v0.3.8: drops only the foreign engine seen now (named by id), never a newer official one.
+            if (!custom()) dropForeign(c);
         }
     }
 
@@ -714,13 +778,17 @@ final class Packs {
             before = null;
             rememberRecovered(c, "", "");
             final Fs d = files(c);
-            d.delete(ENGINE_FILE);
+            // v0.3.8: fs.delete now reports whether the file is really gone; a failed delete of engine.dll must not
+            // be hidden as a clean drop (the file would be read back at the next start).
+            boolean removed = d.delete(ENGINE_FILE);
             boolean restoreFailed = false;
+            boolean restored = false;
             String restoreWhy = "";
             if (to != null) {
                 try {
                     d.move(BEFORE_FILE, ENGINE_FILE);
                     pack = to;
+                    restored = true;
                 } catch (IOException | RuntimeException e) {  // then the one in the app
                     // v0.3.1 audit: this restore failure used to be silent whenever `why` was empty (the user's "go
                     // back" button, or custom engines off): the backup was deleted and the app quietly fell back
@@ -734,10 +802,18 @@ final class Packs {
                 d.delete(BEFORE_FILE);  // an orphan backup with no engine before it
             }
             if (restoreFailed) {
-                rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, restoreWhy);
+                // v0.3.8: when engine.dll could not be removed either, say it stays on disk (load retries the delete)
+                final String detail = removed || restored ? restoreWhy
+                        : clipMessage(restoreWhy + " · " + t("engine.dll을 지우지 못해 남아 있습니다. 다음 시작 때 다시 지웁니다.", "engine.dll could not be removed and stays on disk; the next start tries again."));
+                rememberState(c, Vrr.ENGINE_ROLLBACK_FAILED, detail);
                 problem = (why.isEmpty() ? "" : why + " ")
                         + t("직전 엔진을 되돌리지 못해 앱에 든 엔진으로 돌아왔습니다. ",
-                        "Could not go back to the previous engine, so the one in the app is back. ") + restoreWhy;
+                        "Could not go back to the previous engine, so the one in the app is back. ") + detail;
+            } else if (!removed && !restored) {
+                // v0.3.8: the dropped engine.dll could not be deleted and no backup replaced it: honest leftover state
+                rememberState(c, Vrr.ENGINE_LEFTOVER, "");
+                final State st = state;
+                problem = (why.isEmpty() ? "" : why + " ") + stateMessage(st.kind, st.detail);
             } else {
                 clearState(c);
                 problem = why.isEmpty() ? "" : (pack == null
@@ -795,6 +871,7 @@ final class Packs {
             stateLoaded = false;
             recovered = "";
             recoveredKo = "";
+            uploadProblem = "";
             fs = null;
         }
     }

@@ -497,3 +497,17 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀 테스트:** `VrrTest` `v037()` **126검사 추가**(총 18,519검사) — versionCode 37, 새 키 4종 6개 언어, `s_badge_reapply_start` 슬롯, `Vrr.foldBase`/`foldKey`/`validFoldKey` 안정성·경계·거부 입력, 출처 텍스트, 6개 언어 새 소식. `PacksFsTest` **145검사**.
 - **v0.3.7 미검증:** 위 배지 원탭·아코디언 안정 키·전체 펼치기/접기·FakeFs take/drop 확장·동시성 수정은 `VrrTest v037`·`PacksFsTest` JVM 검사·코드 점검·컴파일 기준이며 OPD2515에서 직접 확인하지 않았습니다. **권한 9개 그대로, `.github/workflows` 추가 없음.**
 
+
+## 재적용 개수 경량화 · engine.dll 삭제 정직 보고 · 업로드 재시도 상태 · 해외 동향 (v0.3.8)
+
+- **재적용 필요 개수 경량화:** `Vrr.presetsNeedReapply(Map<String,?> all, String curBootKey)`가 `SharedPreferences.getAll()`을 한 번 순회해 `appRate.<pkg>`(정수 rateId·`validPreset`)와 `appRateBoot.<pkg>`(문자열)을 같은 맵에서 판정합니다(1초마다 정렬 `TreeMap`을 새로 만들지 않음). `ColorOs.bootId()`는 유효한 커널 부팅 ID를 프로세스 동안 캐시(`bootIdCache`)해 매초 `/proc/sys/kernel/random/boot_id`를 읽지 않습니다.
+- **`Packs.Fs.delete` → boolean:** `Disk`는 `File.delete() || !exists()`, `FakeFs`는 `failDeletes`로 특정 이름 삭제 실패를 주입합니다. `Packs.drop`이 `engine.dll`을 지우지 못하고 복원 이동도 파일을 대체하지 못하면 `Vrr.ENGINE_LEFTOVER`(4) 상태와 6개 언어 문구(`s_engine_state_leftover`, `Packs.stateMessage`)를 남깁니다. `Vrr.engineLeftover(kind, engineFile)`이 참이면(`ENGINE_LEFTOVER`, 또는 `ENGINE_ROLLBACK_FAILED`인데 파일이 남은 경우) 다음 `load`가 `engine.dll`을 읽기 전에 삭제를 재시도하고, 실패하면 파일을 읽지 않고 돌아옵니다(떨어진 엔진이 되살아나지 않음). 복원 실패 상세에는 삭제 실패 사실을 덧붙입니다.
+- **id 지정 외부 엔진 제거(`Packs.dropForeign`):** `customOff`와 `take` 마무리가 현재 외부 엔진의 `id`를 넘겨 `drop(c, expectedId, "")`로만 제거합니다(검사 후 새 공식 엔진이 설치된 경우를 보호).
+- **업로드 재시도 상태(`Packs.noteUpload`·`uploadProblem`):** `Link.engine()`의 `transact` 거부·오류·보간 도우미 교체를 기록하고 성공 시 비웁니다. 엔진 카드·진단 요약(`- 엔진 업로드:`)·통합 보고서·피드백에 "다음 연결에서 자동으로 다시 시도합니다" 안내로 표시합니다.
+- **해외 동향(공개 자료 관찰 — 원리만 참고, 코드 미복사):**
+  - [xizt159/LTPO-X-COS](https://github.com/xizt159/LTPO-X-COS) 개발판 v1.1.0(미출시, 저장소 2026-12-28 갱신): Battery Saver 선택적 60Hz 상한, 프로필(Battery 90/90/120·Balanced 120/120/165·Performance 165·Custom), 앱별 적응형 상한, 명시한 앱·표면 주사율은 기본 최대를 넘길 수 있으나 열·생체·안전 제한 유지. 공개 최신 태그는 v1.0.5(2026-12-23).
+  - [suqi8/OShin](https://github.com/suqi8/OShin) v17.1.3955(2026-12-27): '省电高刷'(절전 고주사율) 통합 설정, 최고 주사율 잠금 해제·강제 덮어쓰기·전역 최대 고정, 오디오 재생 중 강제 하향 해제.
+  - 상류 qoqoqi/android-frame-interpolation: 새 커밋·릴리스·댓글 없음(최신 `2eb63c9` 2026-12-27, `engine-3`·`engine-ayn-5` 2026-12-28 07:21 UTC, PR #68 2026-12-28 07:37 갱신·댓글 0, PR #66 댓글 0).
+- **배터리 절약 주의:** `s_vote_note` 6개 언어에 "배터리 절약(절전) 중에는 시스템이 최고 주사율을 60Hz로 제한할 수 있음" 주의를 추가했습니다(OPD2515 미측정).
+- **회귀 테스트:** `VrrTest v038` — `presetsNeedReapply` 한 번 순회 판정(다른 부팅·같은 부팅·기록 없음·비문자열·비정수·잘못된 rateId/패키지·관련 없는 키), `engineLeftover` 조합, `s_engine_state_leftover`·`s_vote_note` 6개 언어, credit 이력. `PacksFsTest` — `failDeletes`로 `drop` 삭제 실패→`ENGINE_LEFTOVER`→다음 `load` 재시도(실패 유지·읽지 않음, 성공 시 정리), 복원 이동이 대체하면 정상, 삭제+복원 동시 실패→`ROLLBACK_FAILED`→재시도 후 복구, `customOff` 공식 엔진 유지·외부 엔진 id 제거, `noteUpload` 문구·정리·절단, 남은 파일 상태 뒤 새 `take`가 상태를 비움.
+- **v0.3.8 미검증:** 위 변경은 `VrrTest v038`·`PacksFsTest` JVM 검사·코드 점검·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
