@@ -1,5 +1,57 @@
 # 변경 내역
 
+## 0.4.0 (2026-12-29)
+
+`v0.3.9` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 40). **주사율 설정 적용 이력·원탭 되돌리기(Undo)**, **절전 상태 `dumpsys power` 대체 읽기 폴백**, **패널 최대 감지(144/165Hz) 프리셋 칩**, **숫자 칸 입력 초안(`Draft`) 보존(PadCTS v1.3.0 교차 패치)** — 감사·테스트·서명·릴리스.
+
+### ① `settings put` 적용 이력 · 원탭 되돌리기(Undo) (`Vrr.SettingChange`, `ColorOs.settingLog`·`undoLastSettings`)
+
+- **이력:** 주사율 설정을 쓸 때마다(적용·원상복구·되돌리기) **적용한 값·직전 값(쓰기 직전 기기의 `readSetting` 값)·시각·결과(성공/실패 + 실패 이유)** 를 `Vrr.SettingChange`로 남깁니다. 한 번의 [설정 적용]/[원상복구]/[되돌리기] 누름은 같은 `at`(시각)을 공유하는 **한 묶음**이고, `settingLog` SharedPreferences에 JSON(`schema 1`, 최대 `SETTING_LOG_MAX=16`건, `SETTING_LOG_BYTES=8 KB`)으로 저장합니다. 직전 값이 `null`이면 "원래 설정이 없던 항목", 읽기 실패(`?`)면 `""`(모름 → 되돌릴 수 없음)입니다.
+- **원탭 되돌리기:** `Vrr.undoIndices(log)`가 **마지막으로 성공한 묶음**(같은 `at`) 가운데 되돌릴 수 있는 항목(`ok && validStoredValue(previous)`)의 인덱스를 고릅니다. 실패한 쓰기는 아무것도 바꾸지 않았으니 건너뛰고, 되돌릴 항목이 없는 묶음은 통째로 건너뛰어 그 앞 묶음을 봅니다. `ColorOs.undoLastSettings(c)`가 각 항목의 직전 값을 `putSetting(restore=true)`로 씁니다 — 직전 값이 `null`이면 `settings delete`로 삭제(설정 해제), 아니면 값 복원. **되돌리기 자체도 `SET_OP_UNDO` 이력으로 남아 다시 되돌릴 수 있고**, 실패한 항목은 키와 이유를 결과 문구에 나열합니다(`s_setlog_undo_failed`). 새 권한 없음.
+- **UI(설정 접이식, 6개 언어):** `최근 적용 이력 · 되돌리기` 제목 + 설명 + 이력 줄(최신순, 최대 16건: `12-29 16:02:11 · 적용 · peak_refresh_rate: 144 (이전 120)`, 실패는 `… · 실패 — 이유`) + `[최근 적용 되돌리기: peak_refresh_rate → 120 · …]` 버튼(되돌릴 것이 없으면 비활성, `Ui.say`로 접근성 이름 동기화). 1초 새로고침(`renderSetLog`)은 SharedPreferences만 읽습니다.
+- **직접 정리한 규칙(`Vrr`):** `settingChange`(키·적용 값 allowlist 검증, 미상 직전 값 → `""`, 실패 이유 `clean`+`clip(120)`, 시각 `0..MAX_TIME_MS`), `appendSettingChange`(최대 16건, 오래된 것부터 버림), `exportSettingChanges`/`parseSettingChanges`(8 KB·16건 상한, 손상된 텍스트는 빈 목록, 알 수 없는 키·범위 밖 값·음수 시각·잘못된 타입의 항목은 버림, 음수/과대 시각 정규화, 내보내기 고정점), `undoTarget`·`undoIndices`·`undoSummary`, `settingOpText`·`settingChangeLine`·`settingChangesText`.
+
+### ② 절전 상태 대체 읽기 폴백 (`Vrr.parseDumpsysPower`, `Broker.readPowerSave`)
+
+- `Broker.readPowerSave()`가 `settings get global low_power`를 먼저 읽고, 그 출력이 **미상(`null`·빈 값·0/1 아님)일 때만** `dumpsys power`를 읽어 `PowerManagerService`의 `mLowPowerModeEnabled=true/false`(또는 `=1/=0`, `:` 구분자)를 `Vrr.parseDumpsysPower`로 해석합니다. 둘 다 미상이면 이전 상태 유지(절대 멈추지 않음). 처음 256 KiB만 검사하고, 줄 시작의 그 키만 인정하며, `true/false/1/0` 다음에 영숫자·밑줄이 붙으면(`truely`) 거부합니다.
+- **작은 버그 수정:** `asks` 실행기가 예약을 거부하면 `powerPending`만 풀고 `powerSaveAt`이 20초 캐시로 남아 다음 재시도가 20초 뒤로 밀리던 경로 → `powerSaveAt = 0`으로 다음 틱에 바로 재시도합니다.
+
+### ③ 패널 최대 감지(144/165Hz) 프리셋 칩 · `NumberField.Draft` 입력 초안 보존 (PadCTS v1.3.0 교차 패치)
+
+- **프리셋 칩(`Vrr.ratePresets`·`ratePresetName`):** 주사율 설정 4칸의 프리셋 버튼이 `ColorOs.maxHz`(표시 장치가 보고한 최대 주사율)를 따릅니다 — 항상 `0`·`60`, 120 이상이면 `120`, 그리고 패널 최대값(`144`·`165`·`90`…). 120Hz 패널(OPD2515)은 `0·60·120`, 144Hz는 `0·60·120·144`, 165Hz는 `0·60·120·165`. 최대값 미상(0·NaN·음수·165 초과)은 기존 `0·60·120·165` 그대로. 엄격히 증가하고 2~4개, 0~165 안.
+- **`NumberField.Draft`·`stateOf`:** 숫자 칸 입력이 아직 적용되지 않은 상태(빈 칸, 범위 밖, 또는 [설정 적용] 버튼으로만 쓰는 칸의 유효한 입력)를 `text`(숫자·`.`·`-`·공백만, 최대 12자) + `state`(EMPTY/VALID/INVALID/RANGE)로 표현. `draft`·`stateOf`로 분류하며 `Ui.NumberControl.validate`도 `stateOf` 한 곳을 씁니다. `encodeDrafts`/`decodeDrafts`는 `id + U+001F + text` 줄 형식(`[a-z_]{1,16}`, 최대 8건, 512자 상한, 잘못된 줄은 버림)으로 앱 SharedPreferences `numDrafts`에 저장합니다.
+- **`Ui.NumberControl` 초안 가드:** 사용자가 글자를 입력하면 `pending` 초안을 잡고(값 변경 콜백이 있는 칸에서 유효한 값은 즉시 적용되므로 초안 아님), 스텝·프리셋으로 [설정 적용]식 칸을 바꾸면 그 값도 초안으로 남습니다. `restoreDraft(text)`는 **값 변경 콜백 없이** 글자와 (현재 언어로 다시 만든) 인라인 오류를 되살립니다. `setText`(기기에서 읽은 값)·`clearDraft`·`applyValue(…, false)`는 초안을 지웁니다.
+- **`MainActivity`:** `captureNumDrafts()`가 각 칸의 초안을 `numDrafts`로 모아 저장하고(`build()` 시작, `onPause`, `onSaveInstanceState`), `onCreate`에서 `loadNumDrafts()` 후 `build()`가 새 칸에 `applyNumDraft`로 되돌려 놓습니다. [설정 적용]·[원상복구]·[되돌리기]·[값 읽기]·[고주사율 전략]이 **성공**하면(`act(work, onOk)`) 초안을 지웁니다. 테마·언어 전환, 회전(`onConfigurationChanged` → `build()`), 백그라운드 킬 뒤 재시작에도 입력 글자와 오류가 그대로 남습니다.
+- **감사 수정:** ① `NumberField.stateWhole`/`parseDecimal`이 `-0`·`-0.0`을 유효로 통과시켜 `[설정 적용]`의 셸 allowlist(`Vrr.validSettingValue`, `-` 불허)와 어긋나던 문제 → `-0`을 INVALID로 분류(실제 음수는 RANGE 유지, `parseWhole("-0")`는 스텝용으로 0 유지). ② `Ui.NumberControl.applyValue`에 NaN이 들어오면 `Math.min/max`로 NaN이 그대로 남아 칸이 `0` 또는 빈 텍스트가 되던 경로 → NaN이면 최소값으로 대체. ③ `Ui.NumberControl`의 상태 분류 중복(validate·peekValid)을 `NumberField.stateOf` 한 곳으로 통합.
+
+### ④ 해외 ColorOS 17 동향 · 참고 스킬 5종 감사
+
+- **해외 동향(공개 자료 관찰 — 원리만 참고, 코드 미복사):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation): v0.3.9 이후 **새 커밋·릴리스·댓글 없음** — 최신 `2eb63c9`(2026-12-27), `engine-3`·`engine-ayn-5` 2026-12-28 07:21 UTC 유지, PR #68(2026-12-28 07:37 갱신, 댓글 0)·PR #66(댓글 0)·PR #54(닫힘, 댓글 0) 그대로.
+  - [tryptz/Force165hz-Oneplus-15-NoRoot](https://github.com/tryptz/Force165hz-Oneplus-15-NoRoot)('165 Armer'): **새 활동** — v1.1.6(2026-12-27 21:09 UTC): 프리셋(앱 그룹별 주사율 일괄 전환), **Hold 165 Hz**(정지 화면에서도 최고 주사율 유지, 배터리 더 사용), **165 Hz on motion**(움직일 때만 165 Hz, 실험적), Unarmed 필터·정렬, 새로 설치한 앱 즉시 표시(issues #36·#50). 2026-12-29 04:21 UTC GPL-3.0 라이선스 추가·PR #53 병합. 앱별 165 Hz 잠금 모드 선택은 **Usage access**, Hold는 **다른 앱 위에 표시** 권한이 필요 — 해외 165Hz 기기 보고로 OPD2515(120Hz 패널·비루팅)에 그대로 적용된다고 단정하지 않고 문서 근거로만 기록합니다.
+  - [xizt159/LTPO-X-COS](https://github.com/xizt159/LTPO-X-COS)(저장소 2026-12-28 13:30 UTC)·[suqi8/OShin](https://github.com/suqi8/OShin)(v17.1.3955, 2026-12-27)·[salokrwhite/ColorX-120fps-165Hz](https://github.com/salokrwhite/ColorX-120fps-165Hz)·[Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)·[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)·[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch)·[fahadalijaved/OneOS](https://github.com/fahadalijaved/OneOS)(`9c8fb94`, 2026-12-22) 변동 없음.
+- **참고 스킬 5종(`reference-skills/README.md`) 점검:** ① ponytail — 초안·이력 규칙을 `NumberField`·`Vrr` 한 곳에 두고 `Ui.NumberControl`·`ColorOs`는 얇게, 상태 분류 중복을 `stateOf`로 통합. ② security-audit-skill — 이력 파싱을 셸 allowlist(`validStoredValue`)·키 allowlist(`knownKey`)와 같은 검증으로 강화, 초안 저장은 숫자·`.`·`-`·공백 12자·id `[a-z_]{1,16}`·8건으로 제한, `dumpsys power`는 읽기 전용. ③ impeccable — 기존 단색·아코디언·48dp 버튼(`Ui.button`)·8dp 간격 그대로, 새 중첩 박스 없음. ④ taste-skill — 상태·이력은 결과 옆에(`직전 값 · 결과 · 시각`), 되돌리기 버튼이 무엇을 되돌리는지 라벨에 함께 표시. ⑤ ECC — 실패한 경로(`-0`·NaN·executor 거부·깨진 이력)를 각각 회귀 검사로 고정.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 40`, `Update.VERSION = "0.4.0"`, `AndroidManifest.xml` versionCode 40 / versionName 0.4.0, `tools/test.sh` 기대값 40.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **19,474검사**(v0.3.9 19,038 → `v040()`·새 6개 언어 행 포함 436검사 추가), `PacksFsTest` **193검사**, `api_check` minSdk 31 초과 0개(11,609참조·122클래스), 6개 언어 460문장 OK.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.4.0 블록, 6개 언어 새 소식(`s_whats_new_*`)·출처 텍스트(`s_credit_text`) 갱신. 용량 표기는 `KB`/`MB`/`GB`/`TB`만. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 적용 이력·원탭 되돌리기(직전 값 복원·`null` 삭제·실패 이유 표시·되돌리기의 되돌리기), `dumpsys power`의 `mLowPowerModeEnabled` 줄 형식이 OPD2515에서 어떻게 나오는지(설정 읽기가 막힐 때 실제로 폴백이 쓰이는지), 패널 최대 감지 프리셋 칩, 숫자 초안 보존(onPause·재생성·언어 전환·프로세스 재시작·TalkBack)은 `VrrTest v040` JVM 검사·코드 점검·컴파일 기준입니다.
+- 되돌리기는 직전 값을 `readSetting`(앱의 ContentResolver 읽기)으로 기기에 직접 읽어 기록하므로, 읽기가 막히는 기기에서는 해당 항목이 "모름"으로 이력에 남고 되돌릴 수 없습니다.
+- `dumpsys power` 폴백도 OPD2515에서 실측하지 않았으며, 해외 모듈 관찰과 AOSP `PowerManagerService` 덤프 형식에 근거합니다.
+
+### 다음 버전(v0.4.1) 후보
+
+- ① 실기기 피드백 후속 + 이력 비우기 버튼·이력 내보내기(진단 보고서에 최근 적용 이력 요약 추가).
+- ② `main` 스레드 밖 `readSetting` 일관성: `ColorOs.readSetting`이 앱 ContentResolver로 읽는 값과 adb 셸(`settings get`)이 다를 수 있는지 점검·대체 읽기.
+- ③ 숫자 초안·텍스트 칸 검증 통일 확장: 앱 검색·패키지명·ADB 시리얼 등 텍스트 칸의 오류 안내 패턴 정리, PairActivity 초안 보존.
+
+# 변경 내역
+
 ## 0.3.9 (2026-12-29)
 
 `v0.3.8` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 39). **모든 숫자 입력 칸 통일(프리셋·[−]/[+] 1단위 스텝·숫자 탭 키패드 편집·범위 초과 인라인 오류)**, **안드로이드 절전 모드 중 자동 재투표 일시 중단·해제 시 자동 재개**, **교차 패치(업데이트 `html_url`·릴리스 노트 정제·탭 바 터치·확대 알약 클리핑·960dp 본문·`?` 도움말 라이브 리전)**를 담았습니다.

@@ -861,6 +861,8 @@ final class Ui {
         private boolean valid = true;
         private boolean silent;
         private Runnable change;
+        /** v0.4.0: typed text not applied yet (blank, rejected, or a valid number waiting for [설정 적용]); null when none. */
+        private NumberField.Draft pending;
 
         NumberControl(Activity a, LinearLayout into, String label, double value, double min, double max, double step, int decimals, int exactDigits, float topGapDp) {
             this.act = a;
@@ -915,7 +917,12 @@ final class Ui {
                 @Override public void onTextChanged(CharSequence s, int st, int b, int c) { }
                 @Override public void afterTextChanged(android.text.Editable s) {
                     if (silent) return;
-                    validate(s == null ? "" : s.toString());
+                    final String raw = s == null ? "" : s.toString();
+                    validate(raw, true);
+                    // v0.4.0: keep the typed text as a pending draft while it is not applied — always for a blank or
+                    // rejected entry, and for a valid number in a field that only [설정 적용]/[등록] writes (no change
+                    // callback). A valid entry of a field whose change saves it at once (cooldown) is applied, not a draft.
+                    pending = valid && change != null ? null : NumberField.draft(raw, min, max, decimals, exactDigits);
                 }
             });
             final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1008,7 +1015,8 @@ final class Ui {
 
         /** Sets the field (stepper, preset, or a read from the device) without showing an error. */
         void applyValue(double v, boolean notify) {
-            final double cl = Math.max(min, Math.min(max, v));
+            final double safe = Double.isNaN(v) ? min : v;  // v0.4.0 audit: a NaN never reaches the box (0 or empty text before)
+            final double cl = Math.max(min, Math.min(max, safe));
             value = cl;
             valid = true;
             silent = true;
@@ -1016,6 +1024,8 @@ final class Ui {
             edit.setSelection(edit.getText().length());
             silent = false;
             error.setVisibility(View.GONE);
+            // v0.4.0: a stepper or preset click in a field that a separate Apply button writes is still a pending draft.
+            pending = notify && change == null ? NumberField.draft(edit.getText().toString(), min, max, decimals, exactDigits) : null;
             if (notify && change != null) change.run();
         }
 
@@ -1026,10 +1036,12 @@ final class Ui {
             silent = false;
             error.setVisibility(View.GONE);
             valid = false;
+            pending = null;
         }
 
         /** Replaces the text as the device reported it (may be invalid — then the error shows and Apply is blocked). */
         void setText(String raw) {
+            pending = null;  // v0.4.0: a value read from the device replaces any pending draft
             silent = true;
             edit.setText(raw == null ? "" : raw);
             final android.text.Editable e = edit.getText();
@@ -1038,11 +1050,36 @@ final class Ui {
             validate(raw == null ? "" : raw);
         }
 
+        /**
+         * v0.4.0 (cross-patch with PadCTS v1.3.0 Draft): puts a pending typed draft back on screen without firing the
+         * change callback — a draft is shown with its inline error (rebuilt in the current language) and never applied.
+         */
+        void restoreDraft(String raw) {
+            pending = NumberField.draft(raw, min, max, decimals, exactDigits);
+            silent = true;
+            edit.setText(pending.text);
+            final android.text.Editable e = edit.getText();
+            if (e != null) edit.setSelection(e.length());
+            silent = false;
+            validate(pending.text, false);
+        }
+
+        /** v0.4.0: the typed text not applied yet (blank, rejected, or a valid number waiting for [설정 적용]), or null. */
+        NumberField.Draft draft() {
+            return pending;
+        }
+
+        /** v0.4.0: drops the pending draft (after the value was applied, re-read or restored). */
+        void clearDraft() {
+            pending = null;
+        }
+
         private void validate(String raw) {
-            final int st;
-            if (exactDigits > 0) st = NumberField.stateCode(raw);
-            else if (decimals > 0) st = NumberField.stateDecimal(raw, min, max, decimals);
-            else st = NumberField.stateWhole(raw, (int) min, (int) max);
+            validate(raw, true);
+        }
+
+        private void validate(String raw, boolean notify) {
+            final int st = NumberField.stateOf(raw, min, max, decimals, exactDigits);
             if (st == NumberField.STATE_VALID) {
                 final double parsed = exactDigits > 0 ? NumberField.parseWhole(raw)
                         : decimals > 0 ? NumberField.parseDecimal(raw, decimals) : NumberField.parseWhole(raw);
@@ -1050,7 +1087,7 @@ final class Ui {
                     value = parsed;
                     valid = true;
                     error.setVisibility(View.GONE);
-                    if (change != null) change.run();
+                    if (notify && change != null) change.run();
                     return;
                 }
             }
@@ -1076,11 +1113,7 @@ final class Ui {
         /** Re-validates without firing the change callback (for a confirm button that shows a toast itself). */
         boolean peekValid() {
             final String raw = edit.getText() == null ? "" : edit.getText().toString();
-            final int st;
-            if (exactDigits > 0) st = NumberField.stateCode(raw);
-            else if (decimals > 0) st = NumberField.stateDecimal(raw, min, max, decimals);
-            else st = NumberField.stateWhole(raw, (int) min, (int) max);
-            return st == NumberField.STATE_VALID;
+            return NumberField.stateOf(raw, min, max, decimals, exactDigits) == NumberField.STATE_VALID;
         }
 
         int intValue() {

@@ -909,6 +909,8 @@ public class Broker extends Binder {
     /**
      * v0.3.9: reads `settings get global low_power` off the main thread (at most one read in flight, cached 20 s) and
      * returns the last known power-saving state. Unknown output (`null`, empty, anything but 0/1) keeps the last state.
+     * v0.4.0: when the setting cannot be read at all, `dumpsys power` (mLowPowerModeEnabled, Vrr.parseDumpsysPower)
+     * answers instead; unknown output from that too keeps the last state.
      */
     private boolean readPowerSave() {
         final long now = SystemClock.elapsedRealtime();
@@ -918,7 +920,9 @@ public class Broker extends Binder {
             try {
                 asks.execute(() -> {
                     try {
-                        final int v = Vrr.parseLowPower(ask("/system/bin/settings", "get", "global", "low_power"));
+                        int v = Vrr.parseLowPower(ask("/system/bin/settings", "get", "global", "low_power"));
+                        // v0.4.0: the settings read is blocked or empty on some devices — ask `dumpsys power` instead.
+                        if (v == Vrr.LOWPOWER_UNKNOWN) v = Vrr.parseDumpsysPower(ask("/system/bin/dumpsys", "power"));
                         if (v == Vrr.LOWPOWER_ON) powerSave = true;
                         else if (v == Vrr.LOWPOWER_OFF) powerSave = false;
                     } catch (Throwable ignored) {
@@ -930,6 +934,7 @@ public class Broker extends Binder {
                 });
             } catch (RuntimeException | Error e) {
                 powerPending.set(false);  // executor refused: never stay pending for good
+                powerSaveAt = 0;          // v0.4.0: retry on the next tick rather than waiting out the 20 s cache
             }
         }
         return powerSave;

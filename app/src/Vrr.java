@@ -197,7 +197,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 39;
+    static final int VERSION_CODE = 40;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -3144,6 +3144,24 @@ final class Vrr {
     }
 
     /**
+     * v0.4.0 (v0.3.9 candidate ①): the fallback read for power saving when `settings get global low_power` cannot be
+     * read (blocked, empty, "null", a ROM that hides it). `dumpsys power` prints PowerManagerService's
+     * mLowPowerModeEnabled=true/false line (also accepted: =1 / =0 and a ':' separator). The first such line wins;
+     * output without it, empty output, or a huge dump (only the first 256 KiB is read) is unknown, which never
+     * pauses a re-vote — the same fail-open rule as before.
+     */
+    static int parseDumpsysPower(String out) {
+        if (out == null || out.isEmpty()) return LOWPOWER_UNKNOWN;
+        final String text = out.length() > 256 * 1024 ? out.substring(0, 256 * 1024) : out;
+        final java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?m)^" + HWS + "*mLowPowerModeEnabled" + HWS + "*[=:]" + HWS + "*(true|false|1|0)(?![A-Za-z0-9_])")
+                .matcher(text);
+        if (!m.find()) return LOWPOWER_UNKNOWN;
+        final String v = m.group(1);
+        return "true".equals(v) || "1".equals(v) ? LOWPOWER_ON : LOWPOWER_OFF;
+    }
+
+    /**
      * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): a download URL we are willing to fetch — https
      * on GitHub's own hosts only (github.com or a subdomain, githubusercontent.com or a subdomain), no userinfo,
      * only the default https port, no backslash, no control or space characters, at most 500 characters.
@@ -3301,6 +3319,264 @@ final class Vrr {
             }
         }
         return b.toString();
+    }
+
+    // ------------------------------------------------------------------ v0.4.0: settings apply history & one-tap undo
+
+    static final int SETTING_LOG_SCHEMA = 1;
+    /** Most entries kept in the history (the oldest drop first). */
+    static final int SETTING_LOG_MAX = 16;
+    /** The stored history never grows past this many characters. */
+    static final int SETTING_LOG_BYTES = 8 * 1024;
+    static final int SETTING_PROBLEM_MAX = 120;
+    static final int SET_OP_APPLY = 0, SET_OP_RESTORE = 1, SET_OP_UNDO = 2;
+
+    /**
+     * v0.4.0 (v0.3.9 candidate ②): one refresh-rate settings write we attempted — what was written, what the device
+     * held right before, when, and how it ended. `previous` "null" means the setting was unset (undo deletes it);
+     * "" means the earlier value could not be read, so the entry cannot be undone.
+     */
+    static final class SettingChange {
+        long at;
+        String key = "";
+        String applied = "";
+        String previous = "";
+        int op = SET_OP_APPLY;
+        boolean ok;
+        String problem = "";
+
+        SettingChange() {
+        }
+
+        SettingChange(long at, String key, String applied, String previous, int op, boolean ok, String problem) {
+            this.at = Math.max(0L, Math.min(at, RevoteBackoff.MAX_TIME_MS));
+            this.key = key == null ? "" : key;
+            this.applied = applied == null ? "" : applied;
+            this.previous = previous == null ? "" : previous;
+            this.op = op == SET_OP_RESTORE || op == SET_OP_UNDO ? op : SET_OP_APPLY;
+            this.ok = ok;
+            this.problem = problem == null ? "" : problem;
+        }
+
+        /** True when one tap can put this entry back: the write succeeded and the value before it is known. */
+        boolean undoable() {
+            return undoTarget(this) != null;
+        }
+    }
+
+    /**
+     * Builds a history entry, or null when the key or the written value is not a settings value this app may write.
+     * A previous value that is not a storable settings value (e.g. the "?" of a failed read) becomes "" (unknown,
+     * not undoable). A failure reason is cleaned and clipped; a success keeps no reason.
+     */
+    static SettingChange settingChange(long at, String key, String applied, String previous, int op, boolean ok, String problem) {
+        if (key == null || !knownKey(key)) return null;
+        if (applied == null || !validStoredValue(key, applied)) return null;
+        final String prev = previous != null && validStoredValue(key, previous) ? previous : "";
+        final String why = ok ? "" : clip(clean(problem), SETTING_PROBLEM_MAX);
+        return new SettingChange(at, key, applied, prev, op, ok, why);
+    }
+
+    /** Adds one entry, dropping the oldest beyond SETTING_LOG_MAX. */
+    static void appendSettingChange(List<SettingChange> log, SettingChange e) {
+        if (log == null || e == null) return;
+        log.add(new SettingChange(e.at, e.key, e.applied, e.previous, e.op, e.ok, e.problem));
+        while (log.size() > SETTING_LOG_MAX) log.remove(0);
+    }
+
+    /** The value [되돌리기] writes for one entry — its previous value ("null" = delete the setting), or null when it cannot be undone. */
+    static String undoTarget(SettingChange e) {
+        if (e == null || !e.ok || e.previous == null || e.previous.isEmpty()) return null;
+        if (e.key == null || !knownKey(e.key) || !validStoredValue(e.key, e.previous)) return null;
+        return e.previous;
+    }
+
+    /**
+     * v0.4.0: the entries one [되돌리기] tap reverts, as indices into `log` (oldest of the batch first) — the newest
+     * batch (all entries sharing one `at`, one Apply/Restore/Undo press) that contains at least one undoable entry.
+     * A write that failed changed nothing and is skipped; a batch with nothing undoable is skipped as a whole and
+     * the one before it is considered. Empty when there is nothing to undo.
+     */
+    static int[] undoIndices(List<SettingChange> log) {
+        if (log == null || log.isEmpty()) return new int[0];
+        int end = log.size();
+        while (end > 0) {
+            final SettingChange last = log.get(end - 1);
+            if (last == null) {
+                --end;
+                continue;
+            }
+            final long at = last.at;
+            int start = end - 1;
+            while (start > 0 && log.get(start - 1) != null && log.get(start - 1).at == at) --start;
+            int n = 0;
+            for (int i = start; i < end; ++i) if (log.get(i).undoable()) ++n;
+            if (n > 0) {
+                final int[] out = new int[n];
+                int k = 0;
+                for (int i = start; i < end; ++i) if (log.get(i).undoable()) out[k++] = i;
+                return out;
+            }
+            end = start;
+        }
+        return new int[0];
+    }
+
+    /** "peak_refresh_rate → 120 · min_refresh_rate → 0" for the batch [되돌리기] would undo; "" when none. */
+    static String undoSummary(List<SettingChange> log) {
+        final int[] idx = undoIndices(log);
+        if (idx.length == 0) return "";
+        final StringBuilder b = new StringBuilder();
+        for (int i : idx) {
+            final SettingChange e = log.get(i);
+            if (b.length() > 0) b.append(" · ");
+            b.append(e.key).append(" → ").append(e.previous);
+        }
+        return b.toString();
+    }
+
+    /** "적용" / "복원" / "되돌리기" in the current language. */
+    static String settingOpText(int op) {
+        switch (op) {
+            case SET_OP_RESTORE: return Lang.s("s_setlog_op_restore");
+            case SET_OP_UNDO: return Lang.s("s_setlog_op_undo");
+            default: return Lang.s("s_setlog_op_apply");
+        }
+    }
+
+    /** One history line: "12-29 16:02:11 · 적용 · peak_refresh_rate: 144 (이전 120)" or "… · 실패 — reason". */
+    static String settingChangeLine(SettingChange e) {
+        if (e == null) return "";
+        final String prev = e.previous.isEmpty() ? Lang.s("s_unknown") : e.previous;
+        if (e.ok) return Lang.f("s_setlog_line_ok", time(e.at), settingOpText(e.op), e.key, e.applied, prev);
+        return Lang.f("s_setlog_line_fail", time(e.at), settingOpText(e.op), e.key, e.applied, prev,
+                e.problem.isEmpty() ? Lang.s("s_unknown") : e.problem);
+    }
+
+    /** The newest up-to-`max` history lines (newest first); "" when none. `max` is capped at SETTING_LOG_MAX. */
+    static String settingChangesText(List<SettingChange> entries, int max) {
+        if (entries == null || entries.isEmpty() || max <= 0) return "";
+        final int lim = Math.min(max, SETTING_LOG_MAX);
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (int i = entries.size() - 1; i >= 0 && n < lim; --i) {
+            final SettingChange e = entries.get(i);
+            if (e == null) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(settingChangeLine(e));
+            ++n;
+        }
+        return b.toString();
+    }
+
+    private static String settingChangeJson(SettingChange e) {
+        final long at = Math.max(0L, Math.min(e.at, RevoteBackoff.MAX_TIME_MS));
+        return "{\"at\":" + at + ",\"key\":" + q(e.key) + ",\"applied\":" + q(e.applied) + ",\"previous\":" + q(e.previous)
+                + ",\"op\":" + e.op + ",\"ok\":" + e.ok + ",\"problem\":" + q(clip(clean(e.problem), SETTING_PROBLEM_MAX)) + "}";
+    }
+
+    /** Writes the history as compact ASCII JSON no larger than SETTING_LOG_BYTES, dropping the oldest entries first. */
+    static String exportSettingChanges(List<SettingChange> entries) {
+        final List<SettingChange> keep = new ArrayList<>();
+        if (entries != null) {
+            for (SettingChange e : entries) {
+                if (e == null) continue;
+                // v0.4.0: every exported entry is normalised by the same factory the parser trusts, so an export
+                // always reads back as itself (an invalid previous value becomes "", a reason is cleaned and clipped).
+                final SettingChange n = settingChange(e.at, e.key, e.applied, e.previous, e.op, e.ok, e.problem);
+                if (n != null) keep.add(n);
+            }
+        }
+        while (keep.size() > SETTING_LOG_MAX) keep.remove(0);
+        for (; ; ) {
+            final StringBuilder b = new StringBuilder("{\"schema\":").append(SETTING_LOG_SCHEMA).append(",\"entries\":[");
+            for (int i = 0; i < keep.size(); ++i) {
+                if (i > 0) b.append(',');
+                b.append(settingChangeJson(keep.get(i)));
+            }
+            final String json = b.append("]}").toString();
+            if (json.length() <= SETTING_LOG_BYTES || keep.isEmpty()) return json;
+            keep.remove(0);
+        }
+    }
+
+    private static SettingChange settingChangeFrom(Node n) {
+        if (n == null || n.kind != 'o') return null;
+        final Node at = n.obj.get("at"), key = n.obj.get("key"), applied = n.obj.get("applied"), previous = n.obj.get("previous"),
+                op = n.obj.get("op"), ok = n.obj.get("ok"), problem = n.obj.get("problem");
+        final long t = histLong(at, RevoteBackoff.MAX_TIME_MS);
+        if (t < 0 || key == null || key.kind != 's' || applied == null || applied.kind != 's') return null;
+        if (previous != null && previous.kind != 's') return null;
+        if (problem != null && problem.kind != 's') return null;
+        int o = SET_OP_APPLY;
+        if (op != null) {
+            if (op.kind != 'n' || !op.num.matches("[0-2]")) return null;
+            o = Integer.parseInt(op.num);
+        }
+        boolean good = true;
+        if (ok != null) {
+            if (ok.kind != 'b') return null;
+            good = ok.bool;
+        }
+        return settingChange(t, key.str, applied.str, previous == null ? "" : previous.str, o, good, problem == null ? "" : problem.str);
+    }
+
+    /**
+     * Reads the saved settings history. Never throws: a damaged or cut text reads as an empty history (the next
+     * write replaces it), and every entry passes the same checks as {@link #settingChange} — an unknown key, a value
+     * the shell allowlist would refuse, a negative time or a non-string field drops that entry. At most
+     * SETTING_LOG_MAX entries, never more than SETTING_LOG_BYTES characters read.
+     */
+    static List<SettingChange> parseSettingChanges(String json) {
+        final List<SettingChange> out = new ArrayList<>();
+        if (json == null || json.isEmpty()) return out;
+        final Node root;
+        try {
+            root = parse(json.length() > SETTING_LOG_BYTES ? json.substring(0, SETTING_LOG_BYTES) : json);
+        } catch (Bad e) {
+            return out;
+        }
+        if (root != null && root.kind == 'o') {
+            final long schema = histLong(root.obj.get("schema"), 1000);
+            final Node arr = root.obj.get("entries");
+            if (schema == SETTING_LOG_SCHEMA && arr != null && arr.kind == 'a') {
+                for (Node e : arr.arr) {
+                    final SettingChange c = settingChangeFrom(e);
+                    if (c != null) out.add(c);
+                }
+                while (out.size() > SETTING_LOG_MAX) out.remove(0);
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ v0.4.0: panel-maximum preset chips
+
+    /**
+     * v0.4.0 (v0.3.9 candidate ③): preset chips for the refresh-rate fields from the panel maximum the display
+     * reports — always 0 and 60; 120 when the panel reaches 120 Hz; and the panel maximum itself when it is another
+     * rate (90, 144, 165 …). An unknown maximum (0, NaN, negative, or over the settable 165) keeps the old 0 · 60 · 120 ·
+     * 165 row.
+     * Strictly increasing and at most 4 values: OPD2515 (120 Hz panel) shows 0 · 60 · 120, a 144 Hz panel 0 · 60 ·
+     * 120 · 144 and a 165 Hz panel 0 · 60 · 120 · 165.
+     */
+    static double[] ratePresets(float maxHz) {
+        final long top = Float.isNaN(maxHz) ? 0L : Math.round(maxHz);
+        if (top < 1L || top > 165L) return new double[]{0, 60, 120, 165};  // unknown or beyond the settable range: the old row
+        final java.util.TreeSet<Long> set = new java.util.TreeSet<>();
+        set.add(0L);
+        set.add(60L);
+        if (top >= 120) set.add(120L);
+        set.add(top);
+        final double[] out = new double[set.size()];
+        int i = 0;
+        for (Long v : set) out[i++] = v;
+        return out;
+    }
+
+    /** The chip label of a preset value: a whole number without a trailing ".0" ("0", "60", "120", "144"). */
+    static String ratePresetName(double hz) {
+        return String.valueOf(Math.round(hz));
     }
 
     // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)

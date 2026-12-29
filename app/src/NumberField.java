@@ -1,6 +1,8 @@
 package dev.warage.smoothos;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * v0.3.9 (user steering: "눌려서 숫자편집도 가능하게해야해", "13월이나 32일 이상눌리면 잘못됬다고 알려줘야하고"):
@@ -67,6 +69,7 @@ final class NumberField {
         if (s.length() - k > 1 && s.charAt(k) == '0') return STATE_INVALID;  // leading zero refused ("01"), like validSettingValue
         final int v = parseWhole(raw);
         if (v == NO_WHOLE) return STATE_INVALID;
+        if (k == 1 && v == 0) return STATE_INVALID;  // v0.4.0 audit: "-0" is not a whole number the shell allowlist takes ("0".."7"), and validSettingValue refuses the minus sign
         if (max < min) return STATE_INVALID;
         if (v < min || v > max) return STATE_RANGE;
         return STATE_VALID;
@@ -148,7 +151,11 @@ final class NumberField {
             }
         }
         try {
-            return Double.parseDouble((neg ? "-" : "") + whole + (frac.isEmpty() ? "" : "." + frac));
+            final double v = Double.parseDouble((neg ? "-" : "") + whole + (frac.isEmpty() ? "" : "." + frac));
+            // v0.4.0 audit: "-0" / "-0.0" parse as -0.0 (equal to 0.0, so they passed as valid) while the shell allowlist
+            // (Vrr.validSettingValue) refuses any minus sign — classified as not a number here so both agree.
+            if (neg && v == 0.0) return Double.NaN;
+            return v;
         } catch (NumberFormatException e) {
             return Double.NaN;
         }
@@ -218,5 +225,115 @@ final class NumberField {
     /** Error line for a blank field (asks for a value and states the range). */
     static String requiredText(String label, String range) {
         return Lang.f("s_number_required", label == null ? "" : label, range == null ? "" : range);
+    }
+
+    /**
+     * v0.4.0 (v0.3.9 candidate ③, cross-patch with PadCTS v1.3.0): classifies a text for one numeric field domain
+     * (a 6-digit code, a decimal value or a whole number) — the one rule Ui.NumberControl validates with.
+     */
+    static int stateOf(String raw, double min, double max, int decimals, int exactDigits) {
+        if (exactDigits > 0) return stateCode(raw);
+        if (decimals > 0) return stateDecimal(raw, min, max, decimals);
+        return stateWhole(raw, (int) min, (int) max);
+    }
+
+    static final int DRAFT_MAX_TEXT = 12;
+    /** At most this many drafts are stored (SmoothOS has five numeric fields). */
+    static final int DRAFTS_MAX = 8;
+
+    /**
+     * v0.4.0 (cross-patch with PadCTS v1.3.0 Draft): a pending text typed into a numeric field that is not applied
+     * yet — a blank mid-edit, a rejected out-of-range entry, or a valid number in a field that only a separate
+     * Apply button writes (the refresh-rate settings). Carrying the draft across onPause, recreation and a language
+     * switch keeps the typed characters and the inline range error on screen; a draft can never be applied by
+     * itself because [설정 적용]/[등록] only take STATE_VALID text and restoring a draft never fires a change callback.
+     */
+    static final class Draft {
+        /** Characters as typed (digits, '.', '-' and spaces only), trimmed, at most DRAFT_MAX_TEXT. */
+        final String text;
+        /** Classification for the field's own domain: EMPTY / VALID / INVALID / RANGE. */
+        final int state;
+
+        private Draft(String text, int state) {
+            this.text = text;
+            this.state = state;
+        }
+
+        /** True when the text is a valid value of the field's domain. */
+        boolean valid() {
+            return state == STATE_VALID;
+        }
+
+        /** True when the field must show its inline error line for this draft (anything but a valid value). */
+        boolean showsError() {
+            return state != STATE_VALID;
+        }
+    }
+
+    /** Keeps only what a numeric entry can carry: digits, a dot, a minus sign and spaces (at most DRAFT_MAX_TEXT), trimmed. */
+    static String draftText(String raw) {
+        if (raw == null) return "";
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < raw.length() && b.length() < DRAFT_MAX_TEXT; ++i) {
+            final char c = raw.charAt(i);
+            if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == ' ') b.append(c);
+        }
+        return b.toString().trim();
+    }
+
+    /** The draft of one field domain: its cleaned text and classification. */
+    static Draft draft(String raw, double min, double max, int decimals, int exactDigits) {
+        final String t = draftText(raw);
+        return new Draft(t, stateOf(t, min, max, decimals, exactDigits));
+    }
+
+    /**
+     * v0.4.0: stores pending drafts as one text of "id + U+001F + text" lines. Ids are [a-z_]{1,16} (peak, min, user,
+     * oplus, cooldown), at most DRAFTS_MAX entries; a blank text stays, because a blank box with its "enter a value"
+     * error is a draft too. "" when there is nothing to keep.
+     */
+    static String encodeDrafts(Map<String, String> drafts) {
+        if (drafts == null || drafts.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (Map.Entry<String, String> e : drafts.entrySet()) {
+            if (e == null || e.getKey() == null || !e.getKey().matches("[a-z_]{1,16}")) continue;
+            final String t = draftText(e.getValue());
+            if (b.length() > 0) b.append('\n');
+            b.append(e.getKey()).append('\u001f').append(t);
+            if (++n >= DRAFTS_MAX) break;
+        }
+        return b.toString();
+    }
+
+    /**
+     * Reads what encodeDrafts wrote. Never throws: a line whose id is not [a-z_]{1,16}, whose text is longer than
+     * DRAFT_MAX_TEXT or carries anything but digits, '.', '-' or space is dropped; at most DRAFTS_MAX entries, at
+     * most 512 characters read.
+     */
+    static LinkedHashMap<String, String> decodeDrafts(String s) {
+        final LinkedHashMap<String, String> out = new LinkedHashMap<>();
+        if (s == null || s.isEmpty()) return out;
+        final String text = s.length() > 512 ? s.substring(0, 512) : s;
+        for (String line : text.split("\n", -1)) {
+            if (out.size() >= DRAFTS_MAX) break;
+            final int k = line.indexOf('\u001f');
+            if (k <= 0 || k > 16) continue;
+            final String id = line.substring(0, k);
+            if (!id.matches("[a-z_]{1,16}")) continue;
+            final String raw = line.substring(k + 1);
+            if (raw.length() > DRAFT_MAX_TEXT) continue;
+            boolean ok = true;
+            for (int i = 0; i < raw.length(); ++i) {
+                final char c = raw.charAt(i);
+                if (!((c >= '0' && c <= '9') || c == '.' || c == '-' || c == ' ')) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            out.put(id, raw.trim());
+        }
+        return out;
     }
 }

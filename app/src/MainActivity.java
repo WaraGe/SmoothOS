@@ -149,6 +149,14 @@ public class MainActivity extends Activity {
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
     private Ui.NumberControl valPeak, valMin, valUser, valOplus, smoothCooldown;
+    // v0.4.0: settings apply history — the lines and the one-tap [되돌리기] button in the settings fold.
+    private TextView smoothSetLogList;
+    private Button smoothSetLogUndo;
+    // v0.4.0: typed-but-not-applied numeric drafts (NumberField.Draft text), kept across pause, recreation and a
+    // language or theme switch, and stored in the app preferences so a restarted process finds them again.
+    private final java.util.LinkedHashMap<String, String> numDrafts = new java.util.LinkedHashMap<>();
+    private static final String[] NUM_DRAFT_IDS = {"peak", "min", "user", "oplus", "cooldown"};
+    private static final String[] RATE_DRAFT_IDS = {"peak", "min", "user", "oplus"};
     // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
     // v0.1.9: compact [지우기] button shown while the box or the saved serial has a value.
     private EditText smoothCmdSerial;
@@ -179,6 +187,7 @@ public class MainActivity extends Activity {
         if (b != null) page = b.getInt("page");
         // v0.3.6: open accordions come back after a process restart as well (in-process rebuilds keep them in Ui).
         Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
+        loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
         build();
         wake(getIntent());
     }
@@ -202,6 +211,7 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(b);
         b.putInt("page", page);
         b.putStringArrayList("folds", Ui.foldsSave());  // v0.3.6: open accordions survive rotation and recreation
+        captureNumDrafts();  // v0.4.0: typed numeric drafts and their inline errors survive recreation and process death
     }
 
     @Override
@@ -224,6 +234,7 @@ public class MainActivity extends Activity {
     // ---- the frame around the pages ----
 
     private void build() {
+        captureNumDrafts();  // v0.4.0: the fields about to be replaced hand their pending drafts over first
         wide = Ui.wide(this);
         cfgOrientation = getResources().getConfiguration().orientation;
         cfgWidthDp = getResources().getConfiguration().screenWidthDp;
@@ -778,6 +789,7 @@ public class MainActivity extends Activity {
             coolValues[i] = COOLDOWN_SEC[i];
         }
         smoothCooldown.presets(coolNames, coolValues);
+        applyNumDraft("cooldown", smoothCooldown);  // v0.4.0 Draft guard: a rejected cooldown text comes back with its error
         smoothCooldown.setOnChange(() -> {
             if (smoothFilling) return;
             if (!smoothCooldown.peekValid()) return;  // invalid text stays inline and is never saved
@@ -813,6 +825,12 @@ public class MainActivity extends Activity {
         valOplus = Ui.numberControl(this, f2, Lang.s("s_oplus"), oplusStart, 0, 7, 1, 0, 0, 16);
         valOplus.presets(new String[]{"0", "1", "2", "3"}, 0, 1, 2, 3);
         valOplus.setText(oplusText);
+        // v0.4.0 Draft guard: a pending typed draft (valid number not applied yet, or its inline error) comes back
+        // instead of the device value after a rebuild (theme, language, rotation) or a restarted process.
+        applyNumDraft("peak", valPeak);
+        applyNumDraft("min", valMin);
+        applyNumDraft("user", valUser);
+        applyNumDraft("oplus", valOplus);
         final LinearLayout f2vals = Ui.actions(this, f2);
         Ui.gap(f2vals, 14);
         smoothReadVals = Ui.button(this, f2vals, Lang.s("s_read_values"), false);
@@ -821,6 +839,7 @@ public class MainActivity extends Activity {
             valMin.setText(settingText(ColorOs.readSetting(this, Vrr.K_MIN)));
             valUser.setText(settingText(ColorOs.readSetting(this, Vrr.K_USER)));
             valOplus.setText(settingText(ColorOs.readSetting(this, Vrr.K_OPLUS)));
+            clearNumDrafts(RATE_DRAFT_IDS);  // v0.4.0: freshly read device values replace the pending drafts
             smoothMessage = Lang.s("s_values_read") + valPeak.text() + " / " + valMin.text() + " / " + valUser.text() + " / " + valOplus.text();
             refreshSmooth();
         });
@@ -850,15 +869,25 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
-            act(() -> ColorOs.applySettings(getApplicationContext(), vals));
+            act(() -> ColorOs.applySettings(getApplicationContext(), vals), () -> clearNumDrafts(RATE_DRAFT_IDS));
         });
         smoothRestoreVals = Ui.button(this, f2, Lang.s("s_restore_values"), false);
-        smoothRestoreVals.setOnClickListener(v -> act(() -> ColorOs.restoreSettings(getApplicationContext())));
+        smoothRestoreVals.setOnClickListener(v -> act(() -> ColorOs.restoreSettings(getApplicationContext()), () -> clearNumDrafts(RATE_DRAFT_IDS)));
         smoothPeakOne = Ui.toggle(this, f2, Lang.s("s_peak_one"), Lang.s("s_peak_one_about"), Link.prefs.getBoolean("peakOne", false));
         smoothPeakOne.setOnCheckedChangeListener((v, on) -> {
             if (smoothFilling) return;
-            act(() -> ColorOs.applyPeakOne(getApplicationContext(), on));
+            act(() -> ColorOs.applyPeakOne(getApplicationContext(), on), () -> clearNumDrafts("peak", "min"));
         });
+        // v0.4.0: settings apply history + one-tap undo — every write leaves what was applied, what was there before,
+        // when and how it ended; [되돌리기] writes the previous value (or deletes it when it was "null") of the newest
+        // successful batch, and says why if it fails.
+        final TextView setLogTitle = Ui.bold(this, Lang.s("s_setlog_title"), 14, Ui.TEXT);
+        f2.addView(setLogTitle); Ui.gap(setLogTitle, 12);
+        Ui.note(this, f2, Lang.s("s_setlog_about"), 4);
+        smoothSetLogList = Ui.note(this, f2, "", 6);
+        smoothSetLogList.setTextIsSelectable(true);
+        smoothSetLogUndo = Ui.button(this, f2, Lang.s("s_setlog_undo_none"), false);
+        smoothSetLogUndo.setOnClickListener(v -> act(() -> ColorOs.undoLastSettings(getApplicationContext()), () -> clearNumDrafts(RATE_DRAFT_IDS)));
 
         // 2b) Per-app refresh rate (ColorOS 17 oplusscreenmode transaction 12, no root)
         final LinearLayout f2b = Ui.fold(this, in, "app", Lang.s("s_app_fold"));
@@ -1272,7 +1301,12 @@ public class MainActivity extends Activity {
         final double start = NumberField.validDecimal(v, 0, 165, NumberField.MAX_DECIMALS)
                 ? NumberField.parseDecimal(v, NumberField.MAX_DECIMALS) : 0;
         final Ui.NumberControl c = Ui.numberControl(this, into, label, start, 0, 165, 1, NumberField.MAX_DECIMALS, 0, 16);
-        c.presets(new String[]{"0", "60", "120", "165"}, 0, 60, 120, 165);
+        // v0.4.0: chips follow the panel maximum the display reports (120 → 0 · 60 · 120, 144 → 0 · 60 · 120 · 144,
+        // 165 → 0 · 60 · 120 · 165; unknown → the old 0 · 60 · 120 · 165 row).
+        final double[] chips = Vrr.ratePresets(ColorOs.maxHz);
+        final String[] chipNames = new String[chips.length];
+        for (int i = 0; i < chips.length; ++i) chipNames[i] = Vrr.ratePresetName(chips[i]);
+        c.presets(chipNames, chips);
         c.setText(v);
         return c;
     }
@@ -1492,6 +1526,77 @@ public class MainActivity extends Activity {
         }
         if (b.length() > 0) b.append('\n').append(Lang.s("s_hist_ch_note"));
         return b.toString();
+    }
+
+    // ---- v0.4.0: settings apply history and numeric drafts ----
+
+    /** v0.4.0: the history lines (newest first) and the [되돌리기] button state; reads SharedPreferences only. */
+    private void renderSetLog() {
+        if (smoothSetLogList == null || smoothSetLogUndo == null) return;
+        final java.util.List<Vrr.SettingChange> log = ColorOs.settingLog(this);
+        final String lines = Vrr.settingChangesText(log, Vrr.SETTING_LOG_MAX);
+        Ui.say(smoothSetLogList, lines.isEmpty() ? Lang.s("s_setlog_none") : lines);
+        final String sum = Vrr.undoSummary(log);
+        final boolean can = !sum.isEmpty() && !ColorOs.busy && !acting;
+        smoothSetLogUndo.setEnabled(can);
+        smoothSetLogUndo.setAlpha(can ? 1f : .45f);
+        Ui.say(smoothSetLogUndo, can ? Lang.f("s_setlog_undo", Vrr.clip(sum, 96)) : Lang.s("s_setlog_undo_none"));
+    }
+
+    /** v0.4.0: the numeric field behind a draft id, or null before the screen is built. */
+    private Ui.NumberControl numControl(String id) {
+        if ("peak".equals(id)) return valPeak;
+        if ("min".equals(id)) return valMin;
+        if ("user".equals(id)) return valUser;
+        if ("oplus".equals(id)) return valOplus;
+        if ("cooldown".equals(id)) return smoothCooldown;
+        return null;
+    }
+
+    /**
+     * v0.4.0 Draft guard: copies each numeric field's pending draft into numDrafts and stores them. Called before a
+     * rebuild (build), on pause and on save-instance-state — so a typed number or its inline range error survives
+     * recreation, a theme/language switch and a process kill in the background.
+     */
+    private void captureNumDrafts() {
+        for (String id : NUM_DRAFT_IDS) {
+            final Ui.NumberControl c = numControl(id);
+            if (c == null) continue;
+            final NumberField.Draft d = c.draft();
+            if (d == null) numDrafts.remove(id);
+            else numDrafts.put(id, d.text);
+        }
+        storeNumDrafts();
+    }
+
+    private void storeNumDrafts() {
+        if (Link.prefs == null) return;
+        final String encoded = NumberField.encodeDrafts(numDrafts);
+        if (encoded.isEmpty()) Link.prefs.edit().remove("numDrafts").apply();
+        else Link.prefs.edit().putString("numDrafts", encoded).apply();
+    }
+
+    private void loadNumDrafts() {
+        numDrafts.clear();
+        if (Link.prefs == null) return;
+        numDrafts.putAll(NumberField.decodeDrafts(Link.prefs.getString("numDrafts", "")));
+    }
+
+    /** v0.4.0: puts a stored draft back into a freshly built numeric field (never applied; its inline error rebuilds). */
+    private void applyNumDraft(String id, Ui.NumberControl c) {
+        if (c == null) return;
+        final String t = numDrafts.get(id);
+        if (t != null) c.restoreDraft(t);
+    }
+
+    /** v0.4.0: after the device's settings were written or re-read, those fields no longer hold a pending draft. */
+    private void clearNumDrafts(String... ids) {
+        for (String id : ids) {
+            numDrafts.remove(id);
+            final Ui.NumberControl c = numControl(id);
+            if (c != null) c.clearDraft();
+        }
+        storeNumDrafts();
     }
 
     /** Draws the change badge and the recent history card from the saved snapshots (main thread, no process). */
@@ -1743,6 +1848,11 @@ public class MainActivity extends Activity {
 
     /** Runs a ColorOS action off the main thread and shows its result. */
     private void act(java.util.concurrent.Callable<ColorOs.Result> work) {
+        act(work, null);
+    }
+
+    /** v0.4.0: as above, and `onOk` runs on the main thread when the action really succeeded (e.g. to drop numeric drafts). */
+    private void act(java.util.concurrent.Callable<ColorOs.Result> work, Runnable onOk) {
         if (acting || ColorOs.busy) {
             Toast.makeText(this, Lang.s("s_working"), Toast.LENGTH_SHORT).show();
             return;
@@ -1764,6 +1874,7 @@ public class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     smoothMessage = got.message;
                     if (!got.ok && Link.prefs != null) Link.prefs.edit().putString("vrrLastProblem", Vrr.clip(got.message, 1000)).apply();
+                    if (got.ok && onOk != null) onOk.run();
                     Toast.makeText(this, got.message, Toast.LENGTH_LONG).show();
                     refresh();
                 });
@@ -2143,6 +2254,7 @@ public class MainActivity extends Activity {
         }
         renderDoctor();
         renderHistory();
+        renderSetLog();  // v0.4.0: settings apply history and the [되돌리기] button
         Ui.say(smoothDiag, ColorOs.diag == null || ColorOs.diag.isEmpty() ? Lang.s("s_diag_none") : ColorOs.diag);
         // v0.1.6: recent state-transition events under the diagnostics text, always masked.
         if (smoothDiagEvents != null) {
@@ -2838,6 +2950,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         main.removeCallbacks(poll);
+        captureNumDrafts();  // v0.4.0: a draft typed before leaving the app survives the pause (and a kill in the background)
     }
 
     private final Runnable poll = new Runnable() {

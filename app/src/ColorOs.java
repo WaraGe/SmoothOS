@@ -1231,10 +1231,16 @@ final class ColorOs {
             }
         }
         save.apply(); // originals exist before anything is written
+        // v0.4.0: one batch shares a time stamp. Each write leaves a history entry (what was written, what the
+        // device held right before — read here before the write — when and how it ended) for the one-tap undo.
+        final long batchAt = System.currentTimeMillis();
         for (Map.Entry<String, String> e : values.entrySet()) {
-            final String why = putSetting(c, e.getKey(), e.getValue(), false);
+            final String k = e.getKey();
+            final String before = readSetting(c, k);
+            final String why = putSetting(c, k, e.getValue(), false);
+            noteSettingChange(c, Vrr.settingChange(batchAt, k, e.getValue(), before, Vrr.SET_OP_APPLY, why.isEmpty(), why));
             if (!why.isEmpty()) return new Result(false, why, false);
-            prefs(c).edit().putString(PREF_VAL + e.getKey(), e.getValue()).apply();
+            prefs(c).edit().putString(PREF_VAL + k, e.getValue()).apply();
         }
         final Vrr.ActiveMode m = readActiveMode();
         return new Result(true, Lang.s("s_values_applied") + " · " + Lang.s("s_actual_short") + ": " + (m.parsed ? m.text() : Lang.s("s_unknown")), false);
@@ -1260,18 +1266,83 @@ final class ColorOs {
         final SharedPreferences p = prefs(c);
         boolean any = false;
         final StringBuilder bad = new StringBuilder();
+        final long batchAt = System.currentTimeMillis();  // v0.4.0: one restore press is one undo batch
         for (String k : keys) {
             if (k == null) continue;
             final String orig = p.getString(PREF_ORIG + k, null);
             if (orig == null) continue;
             any = true;
+            final String before = readSetting(c, k);
             final String why = putSetting(c, k, orig, true);
+            noteSettingChange(c, Vrr.settingChange(batchAt, k, orig, before, Vrr.SET_OP_RESTORE, why.isEmpty(), why));
             if (!why.isEmpty()) bad.append("\n").append(k).append(": ").append(why);
             else p.edit().remove(PREF_VAL + k).apply();
         }
         if (!any) return new Result(false, Lang.s("s_values_noorig"), false);
         if (bad.length() == 0) readActiveMode();
         return new Result(bad.length() == 0, bad.length() == 0 ? Lang.s("s_values_restored") : Lang.s("s_vote_bad") + bad, false);
+    }
+
+    // ------------------------------------------------------------------ v0.4.0: settings apply history & one-tap undo
+
+    private static final String PREF_SETTING_LOG = "settingLog";
+
+    /** v0.4.0: the saved settings write history (oldest first; at most Vrr.SETTING_LOG_MAX). Never throws. */
+    static java.util.List<Vrr.SettingChange> settingLog(Context c) {
+        if (c == null) return new java.util.ArrayList<>();
+        return Vrr.parseSettingChanges(prefs(c).getString(PREF_SETTING_LOG, ""));
+    }
+
+    private static void noteSettingChange(Context c, Vrr.SettingChange e) {
+        if (c == null || e == null) return;
+        final java.util.List<Vrr.SettingChange> log = new java.util.ArrayList<>(settingLog(c));
+        Vrr.appendSettingChange(log, e);
+        prefs(c).edit().putString(PREF_SETTING_LOG, Vrr.exportSettingChanges(log)).apply();
+    }
+
+    /**
+     * v0.4.0: one-tap undo — for every undoable entry of the newest batch (Vrr.undoIndices: the last Apply, Restore or
+     * Undo press that changed something) writes its previous value back, or deletes the setting when the device had
+     * none ("null"), through the same validated write as a restore. Every write is logged as an undo entry, so the
+     * undo itself can be undone. A write that fails names the key and the reason in the result message.
+     */
+    static Result undoLastSettings(Context c) {
+        if (!acquire()) return new Result(false, Lang.s("s_working"), false);
+        lastProblem = "";
+        try {
+            final SharedPreferences p = prefs(c);
+            final java.util.List<Vrr.SettingChange> log = settingLog(c);
+            final int[] idx = Vrr.undoIndices(log);
+            if (idx.length == 0) return new Result(false, Lang.s("s_setlog_none_undo"), false);
+            final long batchAt = System.currentTimeMillis();
+            int done = 0;
+            final StringBuilder okList = new StringBuilder();
+            final StringBuilder bad = new StringBuilder();
+            for (int i : idx) {
+                final Vrr.SettingChange e = log.get(i);
+                final String target = Vrr.undoTarget(e);
+                if (target == null) continue;
+                final String before = readSetting(c, e.key);
+                final String why = putSetting(c, e.key, target, true);
+                noteSettingChange(c, Vrr.settingChange(batchAt, e.key, target, before, Vrr.SET_OP_UNDO, why.isEmpty(), why));
+                if (!why.isEmpty()) {
+                    bad.append("\n").append(e.key).append(": ").append(why);
+                    continue;
+                }
+                ++done;
+                if (okList.length() > 0) okList.append(", ");
+                okList.append(e.key).append("=").append(target);
+                if ("null".equals(target)) p.edit().remove(PREF_VAL + e.key).apply();
+                else p.edit().putString(PREF_VAL + e.key, target).apply();
+            }
+            if (done > 0) readActiveMode();
+            final String okMsg = done > 0 ? Lang.f("s_setlog_undone", done, okList.toString()) : "";
+            final String badMsg = bad.length() == 0 ? "" : Lang.f("s_setlog_undo_failed", bad.toString().trim());
+            if (badMsg.isEmpty()) return new Result(true, okMsg, false);
+            return new Result(false, okMsg.isEmpty() ? badMsg : okMsg + "\n" + badMsg, false);
+        } finally {
+            release();
+        }
     }
 
     /**
