@@ -34,7 +34,7 @@ public class PairActivity extends Activity {
     private final Ui.Row[] rows = new Ui.Row[FIRST.length];
     private LinearLayout before, after;
     private TextView state, found, last, doneTitle;
-    private EditText code, port;
+    private Ui.NumberControl code, port;
     private Button go, open, off;
     private Ui.Row key, battery;
     private PairFinder finder;
@@ -94,8 +94,13 @@ public class PairActivity extends Activity {
 
         final LinearLayout by = Ui.fold(this, before, "notify", t("알림으로 안 될 때", "If the notification does not work"));
         found = Ui.note(this, by, "", 10);
-        code = field(by, t("6자리 코드", "6-digit code"), 6);
-        port = field(by, t("포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", "Port (the number after : in 'IP address & Port' in the code window)"), 5);
+        // v0.3.9 (user steering): the 6-digit code and the port are numeric fields of the same rule as the settings
+        // numbers — −/+ one-unit steps, tap the number to type it on the keypad, and a blank, non-numeric or
+        // out-of-range entry (e.g. 5 digits, 1234567, port 0 or 65536) shows the inline range error and blocks [등록].
+        code = Ui.numberControl(this, by, t("6자리 코드", "6-digit code"), 0, 0, 999999, 1, 0, 6, 0);
+        code.clearSilently();  // nothing typed yet: no error until something is entered or [등록] is pressed
+        port = Ui.numberControl(this, by, t("포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", "Port (the number after : in 'IP address & Port' in the code window)"), heard > 0 ? heard : 1, 1, 65535, 1, 0, 0, 8);
+        port.clearSilently();
         go = Ui.button(this, by, t("등록", "Register"), false);
         go.setOnClickListener(v -> start());
 
@@ -109,21 +114,6 @@ public class PairActivity extends Activity {
         off = Ui.button(this, after, t("무선 디버깅 끄기", "Turn wireless debugging off"), false);
         off.setOnClickListener(v -> new Thread(() -> Starter.wirelessOff(getApplicationContext())).start());
         Ui.button(this, after, t("완료", "Done"), true).setOnClickListener(v -> finish());
-    }
-
-    private EditText field(LinearLayout into, String hint, int max) {
-        final EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setHintTextColor(Ui.DIM);
-        e.setTextColor(Ui.TEXT);
-        Ui.size(e, 18, 1.2f);
-        e.setMinHeight(Ui.dp(this, 48));
-        e.setInputType(InputType.TYPE_CLASS_NUMBER);
-        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
-        e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        e.setBackgroundTintList(Ui.tint());
-        into.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return e;
     }
 
     /** The one trip to the settings. The code comes back through the notification. */
@@ -140,18 +130,31 @@ public class PairActivity extends Activity {
     }
 
     private void start() {
-        final String[] c = Policy.typed(code.getText().toString());
+        // v0.3.9: an invalid code or port shows its inline range error and blocks registration — never clamped.
+        if (!code.checkForConfirm()) {
+            Toast.makeText(this, code.errorText(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String[] c = Policy.typed(code.text());
         if (c == null) {
             Toast.makeText(this, t("창에 보이는 6자리 숫자를 넣으세요.", "Enter the 6 digits shown in the window."), Toast.LENGTH_LONG).show();
             return;
         }
-        final String typed = port.getText().toString().trim();
-        final int p = typed.isEmpty() ? heard : Integer.parseInt(typed);
+        final int p;
+        if (port.text().isEmpty()) {
+            p = heard;  // empty = use the pairing window this device is listening for
+        } else {
+            if (!port.checkForConfirm()) {
+                Toast.makeText(this, port.errorText(), Toast.LENGTH_LONG).show();
+                return;
+            }
+            p = port.intValue();
+        }
         if (p <= 0 || p > 65535) {
             Toast.makeText(this, t("페어링 창을 아직 찾지 못했습니다. 창이 열려 있는지 보거나, 창에 보이는 포트를 넣으세요.", "The pairing window has not been found yet. Check that it is open, or enter the port it shows."), Toast.LENGTH_LONG).show();
             return;
         }
-        code.setText("");  // used once; a new dialog shows a new code
+        code.clearSilently();  // used once; a new dialog shows a new code
         tried = true;
         go.setEnabled(false);
         new Thread(() -> {

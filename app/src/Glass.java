@@ -53,6 +53,9 @@ final class Glass {
     static final int PILL_RIM_DARK_TOP = 0xFFFFFFFF, PILL_RIM_DARK_MID = 0x40FFFFFF, PILL_RIM_DARK_BOTTOM = 0xCCFFFFFF;
     static final int PILL_LENS_LIGHT_TOP = 0x66FFFFFF, PILL_LENS_DARK_TOP = 0x80FFFFFF;
 
+    // v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): the readable content width cap in landscape.
+    static final int READABLE_WIDTH_DP = 960;
+
     // v0.3.5 hero typography (Nothing OS / iOS Settings style): the status fills the top, 40..44 sp bold tabular-nums.
     static final float HERO_SP = 42f, HERO_MIN_SP = 40f, HERO_MAX_SP = 44f;
     static final float HERO_LETTER_SPACING = -0.02f;
@@ -135,10 +138,62 @@ final class Glass {
     /** Continuous tab position (0..count-1) under a touch at `xPx` measured from the bar's start. */
     static float tabPositionAt(float xPx, int barPx, int count, int padPx) {
         if (count <= 1) return 0f;
+        if (Float.isNaN(xPx)) return 0f;  // v0.3.9: a NaN touch x must never become a NaN pill position
         final int slot = tabSlotWidth(barPx, count, padPx);
         if (slot <= 0) return 0f;
         final float p = (xPx - padPx - slot / 2f) / slot;
+        if (Float.isNaN(p)) return 0f;
         return clamp(p, 0f, count - 1);
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.9 / PayCal v0.4.4): true only for a tap that ends inside the bar and
+     * within the touch slop of where it started. A press dragged off the bar and released is not a tap and must
+     * not select a tab; NaN coordinates fail closed. `widthPx`/`heightPx` <= 0 (not laid out yet) is never a tap.
+     */
+    static boolean isTapWithin(float downX, float downY, float upX, float upY, int widthPx, int heightPx, float touchSlopPx) {
+        if (widthPx <= 0 || heightPx <= 0) return false;
+        if (Float.isNaN(downX) || Float.isNaN(downY) || Float.isNaN(upX) || Float.isNaN(upY)) return false;
+        if (upX < 0f || upX > widthPx || upY < 0f || upY > heightPx) return false;
+        final float slop = Float.isNaN(touchSlopPx) || touchSlopPx < 0f ? 0f : touchSlopPx;
+        return Math.abs(upX - downX) <= slop && Math.abs(upY - downY) <= slop;
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.9 / PayCal v0.4.4): scales the rect [left, top, right, bottom] stored in
+     * rect[0..3] around its centre by `scale` and clips it inside [minLeft, minTop, maxRight, maxBottom] in place
+     * (no allocation). Keeps the 1.07x magnified selection pill inside the capsule glass at the first/last tab and
+     * on a wide bar. A NaN or below-1 scale is treated as 1 (never enlarges), and the inverse case (rect already
+     * outside the bounds) still ends inside them.
+     */
+    static void scaleRectInside(float[] rect, float scale, float minLeft, float minTop, float maxRight, float maxBottom) {
+        if (rect == null || rect.length < 4) return;
+        final float s = (Float.isNaN(scale) || scale < 1f || Float.isInfinite(scale)) ? 1f : scale;
+        final float cx = (rect[0] + rect[2]) / 2f;
+        final float cy = (rect[1] + rect[3]) / 2f;
+        final float hw = Math.max(0f, rect[2] - rect[0]) * s / 2f;
+        final float hh = Math.max(0f, rect[3] - rect[1]) * s / 2f;
+        float l = cx - hw, r = cx + hw, t = cy - hh, b = cy + hh;
+        if (l < minLeft) l = minLeft;
+        if (r > maxRight) r = maxRight;
+        if (t < minTop) t = minTop;
+        if (b > maxBottom) b = maxBottom;
+        rect[0] = l;
+        rect[1] = t;
+        rect[2] = Math.max(l, r);
+        rect[3] = Math.max(t, b);
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): width (px) of a readable page column — the
+     * available width capped at the 960 dp readable width, so a 1280 dp landscape tablet does not stretch rows
+     * across the whole screen. A NaN/negative density or available width falls back to the available width.
+     */
+    static int readableWidthPx(int availablePx, float density) {
+        if (availablePx <= 0) return 0;
+        if (Float.isNaN(density) || density <= 0f || Float.isInfinite(density)) return availablePx;
+        final int cap = Math.round(READABLE_WIDTH_DP * density);
+        return Math.min(availablePx, cap);
     }
 
     /** Left (or top) of the selection pill at a continuous tab position, in px. */

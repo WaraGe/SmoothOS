@@ -146,14 +146,16 @@ public class MainActivity extends Activity {
             smoothCmdCopy, smoothBackupCopy, smoothBackupPaste, smoothReadVals, smoothApplyVals, smoothRestoreVals,
             smoothGameOpen, smoothUpdateCheck, smoothLegal, smoothUpstream, smoothSelf, smoothAppApply, smoothAppClear, smoothPresetReapply;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
-    private EditText valPeak, valMin, valUser, valOplus, smoothAppPkg;
+    private EditText smoothAppPkg;
+    // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
+    private Ui.NumberControl valPeak, valMin, valUser, valOplus, smoothCooldown;
     // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
     // v0.1.9: compact [지우기] button shown while the box or the saved serial has a value.
     private EditText smoothCmdSerial;
     private TextView smoothCmdSerialBad;
     private Button smoothCmdSerialClear;
     private String smoothAdbSerial = "";
-    private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCooldown, smoothCmdTab, smoothAppRate;
+    private RadioGroup smoothFloor, smoothTheme, smoothLang, smoothCmdTab, smoothAppRate;
     private LinearLayout smoothAppList;
     private final Map<String, CheckBox> appChecks = new LinkedHashMap<>();  // interpolation target apps, by package
     private final Map<String, String> appLabels = new HashMap<>();
@@ -284,7 +286,17 @@ public class MainActivity extends Activity {
         final int p = Ui.dp(this, wide ? 24 : 16);
         body.setPadding(p, Ui.dp(this, 24), p, Ui.dp(this, wide ? 24 : 16));
         final FrameLayout left = new FrameLayout(this);
-        left.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final FrameLayout.LayoutParams bodyLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (wide) {
+            // v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): the page column is capped at the 960 dp
+            // readable width and centred in the space beside the rail, so a 1280 dp landscape tablet does not
+            // stretch every row across the whole screen. Narrower tablets and phones keep the full width.
+            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            final int availPx = Math.max(0, dm.widthPixels - Ui.dp(this, 248));
+            bodyLp.width = Glass.readableWidthPx(availPx, dm.density);
+            bodyLp.gravity = Gravity.CENTER_HORIZONTAL;
+        }
+        left.addView(body, bodyLp);
         scroll.addView(left);
         scroll.setClipToPadding(false);  // content scrolls under the translucent bar for the glass look
         if (wide) {
@@ -754,16 +766,25 @@ public class MainActivity extends Activity {
             Toast.makeText(this, smoothMessage, Toast.LENGTH_SHORT).show();
             refreshSmooth();
         });
-        final TextView coolLabel = Ui.bold(this, Lang.s("s_cooldown"), 14, Ui.TEXT);
-        f2.addView(coolLabel); Ui.gap(coolLabel, 12);
+        // v0.3.9 (user steering): the re-vote cooldown is a numeric field — preset buttons (10/20/60/120 s), −/+
+        // 1 s steps, and the number itself is tappable to type it on the keypad. Range 5..600 s (the broker clamps to
+        // the same); a blank, non-numeric or out-of-range entry shows the inline error at once and is never saved.
+        final int coolNow = Math.max(5, Math.min(600, Link.prefs.getInt("revoteCooldownSec", 20)));
+        smoothCooldown = Ui.numberControl(this, f2, Lang.s("s_cooldown"), coolNow, 5, 600, 1, 0, 0, 0);
         final String[] coolNames = new String[COOLDOWN_SEC.length];
-        for (int i = 0; i < COOLDOWN_SEC.length; ++i) coolNames[i] = Lang.f("s_cooldown_option", COOLDOWN_SEC[i]);
-        smoothCooldown = Ui.choice(this, f2, COOLDOWNS, coolNames);
-        smoothCooldown.setOnCheckedChangeListener((g, id) -> {
-            if (smoothFilling || id < COOLDOWNS) return;
-            Link.prefs.edit().putInt("revoteCooldownSec", COOLDOWN_SEC[id - COOLDOWNS]).apply();
+        final double[] coolValues = new double[COOLDOWN_SEC.length];
+        for (int i = 0; i < COOLDOWN_SEC.length; ++i) {
+            coolNames[i] = Lang.f("s_cooldown_option", COOLDOWN_SEC[i]);
+            coolValues[i] = COOLDOWN_SEC[i];
+        }
+        smoothCooldown.presets(coolNames, coolValues);
+        smoothCooldown.setOnChange(() -> {
+            if (smoothFilling) return;
+            if (!smoothCooldown.peekValid()) return;  // invalid text stays inline and is never saved
+            final int sec = smoothCooldown.intValue();
+            if (Link.prefs.getInt("revoteCooldownSec", 20) == sec) return;
+            Link.prefs.edit().putInt("revoteCooldownSec", sec).apply();
             Link.send();
-            refreshSmooth();
         });
         final TextView floorLabel = Ui.bold(this, Lang.s("s_force_floor"), 14, Ui.TEXT);
         helpRow(f2, floorLabel, 16, "floor");
@@ -780,29 +801,47 @@ public class MainActivity extends Activity {
         // v0.0.8 self discovery (Kangmori/Hz120Switch): a cap below the panel maximum is not held by settings keys alone.
         smoothSubTopNote = Ui.note(this, f2, Lang.s("s_subtop_note"), 4);
         smoothSubTopNote.setVisibility(View.GONE);
-        valPeak = field(f2, Lang.s("s_peak"), ColorOs.readSetting(this, Vrr.K_PEAK));
-        valMin = field(f2, Lang.s("s_min"), ColorOs.readSetting(this, Vrr.K_MIN));
-        valUser = field(f2, Lang.s("s_user"), ColorOs.readSetting(this, Vrr.K_USER));
-        valOplus = field(f2, Lang.s("s_oplus"), ColorOs.readSetting(this, Vrr.K_OPLUS));
+        // v0.3.9 (user steering): the four refresh-rate settings values are numeric fields — preset buttons
+        // (0 · 60 · 120 · 165 for the rate keys, 0..3 for the oplus code), −/+ 1-unit steps, and the number itself is
+        // tappable to type it on the keypad. Allowed ranges: 0..165 Hz with up to 5 decimals, oplus 0..7. A blank,
+        // non-numeric or out-of-range entry shows "잘못된 값입니다 (허용 범위: …)" at once and blocks [설정 적용].
+        valPeak = rateField(f2, Lang.s("s_peak"), ColorOs.readSetting(this, Vrr.K_PEAK));
+        valMin = rateField(f2, Lang.s("s_min"), ColorOs.readSetting(this, Vrr.K_MIN));
+        valUser = rateField(f2, Lang.s("s_user"), ColorOs.readSetting(this, Vrr.K_USER));
+        final String oplusText = settingText(ColorOs.readSetting(this, Vrr.K_OPLUS));
+        final double oplusStart = NumberField.validWhole(oplusText, 0, 7) ? NumberField.parseWhole(oplusText) : 0;
+        valOplus = Ui.numberControl(this, f2, Lang.s("s_oplus"), oplusStart, 0, 7, 1, 0, 0, 16);
+        valOplus.presets(new String[]{"0", "1", "2", "3"}, 0, 1, 2, 3);
+        valOplus.setText(oplusText);
         final LinearLayout f2vals = Ui.actions(this, f2);
         Ui.gap(f2vals, 14);
         smoothReadVals = Ui.button(this, f2vals, Lang.s("s_read_values"), false);
         smoothReadVals.setOnClickListener(v -> {
-            valPeak.setText(ColorOs.readSetting(this, Vrr.K_PEAK));
-            valMin.setText(ColorOs.readSetting(this, Vrr.K_MIN));
-            valUser.setText(ColorOs.readSetting(this, Vrr.K_USER));
-            valOplus.setText(ColorOs.readSetting(this, Vrr.K_OPLUS));
-            smoothMessage = Lang.s("s_values_read") + valPeak.getText() + " / " + valMin.getText() + " / " + valUser.getText() + " / " + valOplus.getText();
+            valPeak.setText(settingText(ColorOs.readSetting(this, Vrr.K_PEAK)));
+            valMin.setText(settingText(ColorOs.readSetting(this, Vrr.K_MIN)));
+            valUser.setText(settingText(ColorOs.readSetting(this, Vrr.K_USER)));
+            valOplus.setText(settingText(ColorOs.readSetting(this, Vrr.K_OPLUS)));
+            smoothMessage = Lang.s("s_values_read") + valPeak.text() + " / " + valMin.text() + " / " + valUser.text() + " / " + valOplus.text();
             refreshSmooth();
         });
         smoothApplyVals = Ui.button(this, f2vals, Lang.s("s_apply_values"), false);
         Ui.sep(smoothApplyVals, 8);
         smoothApplyVals.setOnClickListener(v -> {
+            // v0.3.9: an invalid entry shows its inline range error and blocks applying — never a silent clamp.
+            final boolean okPeak = valPeak.checkForConfirm(), okMin = valMin.checkForConfirm();
+            final boolean okUser = valUser.checkForConfirm(), okOplus = valOplus.checkForConfirm();
+            if (!(okPeak && okMin && okUser && okOplus)) {
+                final Ui.NumberControl bad = !okPeak ? valPeak : !okMin ? valMin : !okUser ? valUser : valOplus;
+                smoothMessage = bad.errorText();
+                Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
+                refreshSmooth();
+                return;
+            }
             final Map<String, String> vals = new LinkedHashMap<>();
-            vals.put(Vrr.K_PEAK, valPeak.getText().toString().trim());
-            vals.put(Vrr.K_MIN, valMin.getText().toString().trim());
-            vals.put(Vrr.K_USER, valUser.getText().toString().trim());
-            vals.put(Vrr.K_OPLUS, valOplus.getText().toString().trim());
+            vals.put(Vrr.K_PEAK, valPeak.text());
+            vals.put(Vrr.K_MIN, valMin.text());
+            vals.put(Vrr.K_USER, valUser.text());
+            vals.put(Vrr.K_OPLUS, valOplus.text());
             for (Map.Entry<String, String> e : vals.entrySet()) {
                 if (!Vrr.validSettingValue(e.getKey(), e.getValue())) {
                     smoothMessage = Lang.s("s_invalid_value") + e.getKey() + " = " + e.getValue();
@@ -1168,7 +1207,7 @@ public class MainActivity extends Activity {
         b.setElevation(0);
         Ui.look(b, false);
         b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
-        b.setOnClickListener(v -> Ui.dialog(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));
+        b.setOnClickListener(v -> Ui.dialogHelp(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));  // v0.3.9: live region
         return b;
     }
 
@@ -1212,22 +1251,30 @@ public class MainActivity extends Activity {
         b.setElevation(0);
         Ui.look(b, false);
         b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
-        b.setOnClickListener(v -> Ui.dialog(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));
+        b.setOnClickListener(v -> Ui.dialogHelp(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));  // v0.3.9: live region
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         l.topMargin = Ui.dp(this, 8);
         into.addView(b, l);
     }
 
-    private EditText field(LinearLayout into, String label, String value) {
-        final LinearLayout box = Ui.column(this);
-        into.addView(box); Ui.gap(box, 12);
-        box.addView(Ui.bold(this, label, 14, Ui.TEXT));
-        final EditText e = Ui.editText(this, "", 15, false);
-        e.setText("null".equals(value) || "?".equals(value) ? "0" : value);
-        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        box.addView(e);
-        Ui.gap(e, 8);
-        return e;
+    /** v0.3.9: "null"/"?" (unset or unreadable setting) shows as 0, as before; any other text is kept verbatim. */
+    private static String settingText(String value) {
+        return value == null || "null".equals(value) || "?".equals(value) ? "0" : value.trim();
+    }
+
+    /**
+     * v0.3.9: a refresh-rate numeric field (0..165 Hz, up to 5 decimals) with preset buttons 0 · 60 · 120 · 165,
+     * −/+ 1 Hz steps and a keypad-editable number. The device's value is shown verbatim; an invalid one (e.g. junk)
+     * shows the inline range error and blocks Apply instead of being clamped.
+     */
+    private Ui.NumberControl rateField(LinearLayout into, String label, String current) {
+        final String v = settingText(current);
+        final double start = NumberField.validDecimal(v, 0, 165, NumberField.MAX_DECIMALS)
+                ? NumberField.parseDecimal(v, NumberField.MAX_DECIMALS) : 0;
+        final Ui.NumberControl c = Ui.numberControl(this, into, label, start, 0, 165, 1, NumberField.MAX_DECIMALS, 0, 16);
+        c.presets(new String[]{"0", "60", "120", "165"}, 0, 60, 120, 165);
+        c.setText(v);
+        return c;
     }
 
     private void confirm(String title, String message, Runnable yes) {
@@ -2120,8 +2167,11 @@ public class MainActivity extends Activity {
                     Vrr.hzValue(ColorOs.readSetting(this, Vrr.K_MIN)), ColorOs.maxHz);
             Ui.show(smoothSubTopNote, belowTop);
         }
-        final int cool = Link.prefs.getInt("revoteCooldownSec", 20);
-        for (int i = 0; i < COOLDOWN_SEC.length; ++i) if (COOLDOWN_SEC[i] == cool) smoothCooldown.check(COOLDOWNS + i);
+        // v0.3.9: the cooldown numeric field follows the saved value unless the user is editing it right now (so an
+        // inline range error is never wiped by the one-second refresh).
+        final int cool = Math.max(5, Math.min(600, Link.prefs.getInt("revoteCooldownSec", 20)));
+        if (smoothCooldown != null && !smoothCooldown.edit.hasFocus() && smoothCooldown.isValid() && smoothCooldown.intValue() != cool)
+            smoothCooldown.applyValue(cool, false);
         smoothAutoRevote.setChecked(Link.prefs.getBoolean("autoRevote", true));
         if (smoothThermalPause != null) smoothThermalPause.setChecked(Link.prefs.getBoolean("thermalPause", false));
         smoothUpdatePopup.setChecked(Update.popupOn(this));
@@ -2923,7 +2973,10 @@ public class MainActivity extends Activity {
         // v0.3.7: the pill is one-tap re-apply while a re-apply is really needed; otherwise it stays a plain pill.
         final boolean badgeAction = needReapply > 0;
         Ui.statusBadgeAction(heroBadges, badgeAction);
-        final String badgeDesc = !badges.isEmpty() && badgeAction ? badges + "\n" + Lang.s("s_badge_reapply_action") : null;
+        // v0.3.9: the pill's TalkBack text also carries the power-saving caution (60 Hz cap · automatic re-vote paused)
+        // while the '절전 중' badge is shown; with nothing to say it is cleared (null).
+        final String badgeDesc = badges.isEmpty() ? null
+                : Vrr.heroBadgeDescription(badges, badgeAction ? Lang.s("s_badge_reapply_action") : "", batteryInfo.powerSave, Lang.s("s_badge_powersave_caution"));
         final CharSequence wasDesc = heroBadges.getContentDescription();
         if (badgeDesc == null ? wasDesc != null : !badgeDesc.contentEquals(wasDesc)) heroBadges.setContentDescription(badgeDesc);
         heroCta.setText(live ? Lang.s("s_hero_apply") : recoveryButton(recovery));

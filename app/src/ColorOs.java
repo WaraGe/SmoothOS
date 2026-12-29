@@ -1406,6 +1406,9 @@ final class ColorOs {
         // v0.1.4: the optional thermal auto-pause toggle and its current state (broker hysteresis, or the threshold).
         in.thermalPause = prefs(c).getBoolean("thermalPause", false);
         in.thermalPaused = thermalPausedNow(c, in.thermalPause, in.batteryTempC);
+        // v0.3.9: Android power saving (PowerManager.isPowerSaveMode, no permission, 20 s cached) — Doctor row 4 shows
+        // the 60 Hz cap caution and that the automatic re-vote is held until power saving ends.
+        in.powerSave = readBatteryInfo(c).powerSave;
         final Vrr.Doctor d = Vrr.evaluateDoctor(in);
         doctor = d;
         return d;

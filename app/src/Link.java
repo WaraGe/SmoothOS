@@ -248,6 +248,13 @@ final class Link {
         b.putStringArrayList("games", new ArrayList<>(games()));
         b.putBoolean("autoRevote", prefs.getBoolean("autoRevote", true));
         b.putBoolean("thermalPause", prefs.getBoolean("thermalPause", false));  // v0.1.4: thermal auto-pause (default OFF)
+        // v0.3.9: PowerManager.isPowerSaveMode() needs no permission — the app hands its value to the broker, which
+        // also polls `settings get global low_power` itself so power saving is honoured with the app closed.
+        try {
+            final android.os.PowerManager pm = (android.os.PowerManager) app.getSystemService(Context.POWER_SERVICE);
+            b.putBoolean("powerSaveHint", pm != null && pm.isPowerSaveMode());
+        } catch (RuntimeException ignored) {
+        }
         b.putInt("revoteCooldownSec", prefs.getInt("revoteCooldownSec", 20));
         b.putBoolean("backoffReset", backoffReset.getAndSet(false));  // v0.1.0: one-shot manual back-off reset
         SEND.execute(() -> {

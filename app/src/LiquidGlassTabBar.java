@@ -49,6 +49,8 @@ final class LiquidGlassTabBar extends FrameLayout {
     private final Path path = new Path();
     private final Path glassPath = new Path();
     private final Path pillPath = new Path();
+    private final float[] pillRect = new float[4];  // v0.3.9: scaled/clipped selection pill rect (no allocation)
+    private boolean suppressTap;                    // v0.3.9: a press that is not a tap (outside the bar, moved, extra finger)
     private final int pad, radius, pillRadius, hairline, focusStroke;
     private final float rimWidth, pillRimWidth;
     private int lastW, lastH;
@@ -337,28 +339,34 @@ final class LiquidGlassTabBar extends FrameLayout {
             final float top = vertical ? Glass.tabPillLeft(h, Math.max(1, count), pad, position) : pad;
             final float pw = vertical ? w - 2f * pad : slotPx;
             final float ph = vertical ? slotPx : h - 2f * pad;
-            final float cx = left + pw / 2f, cy = top + ph / 2f;
-            c.save();
-            c.scale(grabScale, grabScale, cx, cy);
+            // v0.3.9 (cross-patch with PadCTS v1.2.9 / PayCal v0.4.4): the 1.07x magnified pill is scaled around its
+            // centre and clipped inside the capsule glass (Glass.scaleRectInside) instead of a canvas scale, so it
+            // never spills past the outer edge at the first/last tab or on a wide bar.
+            pillRect[0] = left;
+            pillRect[1] = top;
+            pillRect[2] = left + pw;
+            pillRect[3] = top + ph;
+            Glass.scaleRectInside(pillRect, grabScale, 0f, 0f, (float) w, (float) h);
+            final float pl = pillRect[0], pt = pillRect[1], pr = pillRect[2], pb = pillRect[3];
+            final float pillR = Math.min(Math.min(pr - pl, pb - pt) / 2f, pillRadius * grabScale);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Glass.crystalPillColor(dark, Glass.CRYSTAL_PERCENT));
-            c.drawRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, paint);
+            c.drawRoundRect(pl, pt, pr, pb, pillR, pillR, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(hairline);
             paint.setColor(dark ? Glass.PILL_BORDER_DARK : Glass.PILL_BORDER_LIGHT);
-            c.drawRoundRect(left + half, top + half, left + pw - half, top + ph - half, pillRadius - half, pillRadius - half, paint);
+            c.drawRoundRect(pl + half, pt + half, pr - half, pb - half, Math.max(0f, pillR - half), Math.max(0f, pillR - half), paint);
             if (crystal) {
                 final float prh = pillRimWidth / 2f;
-                c.drawRoundRect(left + prh, top + prh, left + pw - prh, top + ph - prh,
-                        Math.max(0f, pillRadius - prh), Math.max(0f, pillRadius - prh), pillRimPaint);
+                c.drawRoundRect(pl + prh, pt + prh, pr - prh, pb - prh,
+                        Math.max(0f, pillR - prh), Math.max(0f, pillR - prh), pillRimPaint);
                 pillPath.reset();
-                pillPath.addRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, Path.Direction.CW);
+                pillPath.addRoundRect(pl, pt, pr, pb, pillR, pillR, Path.Direction.CW);
                 c.save();
                 c.clipPath(pillPath);
-                c.drawRoundRect(left, top, left + pw, top + ph, pillRadius, pillRadius, pillLensPaint);
+                c.drawRoundRect(pl, pt, pr, pb, pillR, pillR, pillLensPaint);
                 c.restore();
             }
-            c.restore();
 
             // 3) a focus ring for a gamepad or keyboard on any tab
             for (int i = 0; i < count; ++i) {
@@ -385,6 +393,7 @@ final class LiquidGlassTabBar extends FrameLayout {
                 downX = ev.getX();
                 downY = ev.getY();
                 dragging = false;
+                suppressTap = false;
                 preview = -1;
                 if (velocity == null) velocity = VelocityTracker.obtain(); else velocity.clear();
                 velocity.addMovement(ev);
@@ -406,6 +415,21 @@ final class LiquidGlassTabBar extends FrameLayout {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 if (!dragging) {
+                    // v0.3.9 (cross-patch with PadCTS v1.2.9 / PayCal v0.4.4): a press released outside the bar or
+                    // moved past the touch slop without becoming a drag is not a tap — consume this UP so the child
+                    // tab gets CANCEL and its click never selects a tab.
+                    suppressTap = ev.getActionMasked() != MotionEvent.ACTION_UP
+                            || !Glass.isTapWithin(downX, downY, ev.getX(), ev.getY(), getWidth(), getHeight(), slop);
+                    grab(false);
+                    preview = -1;
+                    recycleVelocity();
+                    if (suppressTap) return true;
+                }
+                return false;
+            case MotionEvent.ACTION_POINTER_UP:
+                // v0.3.9: another finger lifting must not turn the remaining finger into a tap on a tab.
+                if (!dragging) {
+                    suppressTap = true;
                     grab(false);
                     preview = -1;
                     recycleVelocity();
@@ -441,12 +465,15 @@ final class LiquidGlassTabBar extends FrameLayout {
                 final float slotPx = vertical ? Glass.tabSlotWidth(getHeight(), Math.max(1, count), pad) : Glass.tabSlotWidth(getWidth(), Math.max(1, count), pad);
                 final int target = Glass.tabSnap(position, v, slotPx, count);
                 slotVel = slotPx > 0 ? clamp(v / slotPx, -12f, 12f) : 0f;
+                // v0.3.9: an intercepted UP that was not a drag (a press released outside the bar, moved past the slop,
+                // or after another finger lifted) only cleans up — it must not select the nearest tab.
+                final boolean wasDrag = dragging;
                 dragging = false;
                 preview = -1;
                 grab(false);
                 recycleVelocity();
                 updatePreview();
-                select(target, true);
+                if (wasDrag) select(target, true); else select(selected, false);
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
@@ -455,6 +482,19 @@ final class LiquidGlassTabBar extends FrameLayout {
                 recycleVelocity();
                 updatePreview();
                 select(selected, false);
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                // v0.3.9 (cross-patch): another finger lifting during a drag ends the drag and settles on the current
+                // tab instead of snapping to the remaining pointer's x.
+                if (dragging) {
+                    dragging = false;
+                    slotVel = 0f;
+                    preview = -1;
+                    grab(false);
+                    recycleVelocity();
+                    updatePreview();
+                    select(selected, false);
+                }
                 return true;
             default:
                 return super.onTouchEvent(ev);

@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.3.8";
+    static final String VERSION = "0.3.9";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -255,12 +255,17 @@ public class Update extends JobService {
             // v0.0.5 audit: a JSON null in body is not text; with the strict parser anything but a string is absent.
             final Vrr.Node bodyNode = root.obj.get("body");
             final String notes = bodyNode != null && bodyNode.kind == 's' ? bodyNode.str : "";
+            // v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): remote release notes shown in the update dialog
+            // lose escape sequences, control and invisible bidi/zero-width characters before they are stored.
+            final String cleanNotes = Vrr.sanitizeReleaseNotes(notes, 4000);
             final Vrr.Node pageNode = root.obj.get("html_url");
             final String page = pageNode != null && pageNode.kind == 's' ? pageNode.str : "";
             prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
                     .putBoolean("latestShaListed", shaListed)
-                    .putString("latestNotes", notes.length() > 4000 ? Vrr.clip(notes, 4000) : notes)
-                    .putString("latestPage", page.startsWith("https://github.com/") ? page : RELEASES + "tag/v" + tag).apply();
+                    .putString("latestNotes", cleanNotes)
+                    // v0.3.9: html_url must really be this repository's https github.com release page (no fake host,
+                    // another repo, query, fragment, credentials or backslash); otherwise the repository URL is used.
+                    .putString("latestPage", Vrr.releasePageUrl(page, tag)).apply();
             return "ok";
         } catch (Exception e) {
             why = e.getMessage() == null || e.getMessage().isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -273,23 +278,11 @@ public class Update extends JobService {
     /**
      * A download URL we are willing to fetch: https on GitHub's own hosts only (github.com, api.github.com,
      * objects.githubusercontent.com). Anything else, including another scheme or host, is null.
+     * v0.3.9: the rule lives in Vrr.downloadUrl so VrrTest covers it on the JVM (also refuses spaces, controls,
+     * backslashes and a trailing-dot host).
      */
     static String downloadUrl(Object raw) {
-        if (!(raw instanceof String)) return null;
-        final String s = (String) raw;
-        if (!s.startsWith("https://") || s.length() > 500) return null;
-        try {
-            final java.net.URI u = new java.net.URI(s);
-            final String host = u.getHost();
-            if (host == null || u.getUserInfo() != null) return null;
-            final int port = u.getPort();
-            if (port != -1 && port != 443) return null;  // v0.0.7 audit: only the default https port
-            final String h = host.toLowerCase(java.util.Locale.ROOT);
-            if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
-            return s;
-        } catch (java.net.URISyntaxException e) {
-            return null;
-        }
+        return Vrr.downloadUrl(raw);
     }
 
     private static String sha256(File f) {

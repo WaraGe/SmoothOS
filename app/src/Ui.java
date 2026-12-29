@@ -834,6 +834,286 @@ final class Ui {
         return e;
     }
 
+    /**
+     * v0.3.9 (user steering): one numeric field with everything the same rule asks for —
+     * <ul>
+     *   <li>a preset row (buttons) to pick a common value with one tap, when the caller gives presets;</li>
+     *   <li>[−] and [+] 48 dp buttons that step one unit (a whole number in the box, even out of range, is the
+     *       base, so 166 − gives 165; text that is not a number falls back to the last valid value);</li>
+     *   <li>the number itself is an EditText: tap it and edit with the numeric keypad (no focus blocking);</li>
+     *   <li>an empty, non-numeric or out-of-range entry shows the inline error "잘못된 값입니다 (허용 범위: …)"
+     *       at once and {@link #checkForConfirm()} blocks Apply/Save until it is fixed — never a silent clamp.</li>
+     * </ul>
+     * Whole numbers (decimals = 0), decimals (decimals = 1..5, e.g. the 0..165 Hz rate settings) and an exact-digit
+     * code (exactDigits = 6, the pairing code, leading zeros kept) are supported. Rules live in NumberField.
+     */
+    static final class NumberControl {
+        final LinearLayout root;
+        final EditText edit;
+        final TextView error;
+        final Button minus, plus;
+        final String label;
+        final double min, max, step;
+        final int decimals, exactDigits;
+        final String range;
+        private final Activity act;
+        private double value;
+        private boolean valid = true;
+        private boolean silent;
+        private Runnable change;
+
+        NumberControl(Activity a, LinearLayout into, String label, double value, double min, double max, double step, int decimals, int exactDigits, float topGapDp) {
+            this.act = a;
+            this.label = label == null ? "" : label;
+            this.min = min;
+            this.max = max;
+            this.step = step <= 0 ? 1 : step;
+            this.decimals = Math.max(0, Math.min(5, decimals));
+            this.exactDigits = Math.max(0, exactDigits);
+            this.range = NumberField.rangeText(min, max);
+            this.value = Double.isNaN(value) ? min : Math.max(min, Math.min(max, value));
+
+            root = column(a);
+            final TextView name = bold(a, this.label, 14, TEXT);
+            name.setAccessibilityHeading(false);
+            root.addView(name);
+            gap(name, 8);
+
+            final LinearLayout row = line(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            minus = stepButton(a, "\u2212", Lang.f("s_number_decrease", this.label));
+            row.addView(minus, new LinearLayout.LayoutParams(dp(a, 48), dp(a, 48)));
+            edit = editText(a, "", 17, false);
+            edit.setGravity(Gravity.CENTER);
+            edit.setSingleLine(true);
+            edit.setSelectAllOnFocus(true);
+            edit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            edit.setInputType(decimals > 0
+                    ? android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    : android.text.InputType.TYPE_CLASS_NUMBER);
+            edit.setContentDescription(this.label);
+            edit.setText(format(this.value));
+            final LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, dp(a, 48), 1);
+            elp.leftMargin = dp(a, 8);
+            elp.rightMargin = dp(a, 8);
+            row.addView(edit, elp);
+            plus = stepButton(a, "+", Lang.f("s_number_increase", this.label));
+            row.addView(plus, new LinearLayout.LayoutParams(dp(a, 48), dp(a, 48)));
+            root.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            error = Ui.text(a, "", 13, WARN);
+            error.setTypeface(Typeface.DEFAULT_BOLD);
+            error.setLineSpacing(0, 1.15f);
+            error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            error.setVisibility(View.GONE);
+            root.addView(error, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            minus.setOnClickListener(v -> stepBy(-this.step));
+            plus.setOnClickListener(v -> stepBy(this.step));
+            edit.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
+                @Override public void onTextChanged(CharSequence s, int st, int b, int c) { }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    if (silent) return;
+                    validate(s == null ? "" : s.toString());
+                }
+            });
+            final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (topGapDp > 0) lp.topMargin = dp(a, Glass.snap8(topGapDp));
+            into.addView(root, lp);
+        }
+
+        private Button stepButton(Activity a, String glyph, String description) {
+            final Button b = new Button(a);
+            b.setText(glyph);
+            b.setAllCaps(false);
+            size(b, 18, 1.2f);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setMinHeight(dp(a, 48));
+            b.setMinimumHeight(dp(a, 48));
+            b.setMinWidth(dp(a, 48));
+            b.setMinimumWidth(dp(a, 48));
+            b.setPadding(0, 0, 0, 0);
+            b.setStateListAnimator(null);
+            b.setElevation(0);
+            look(b, false);
+            b.setContentDescription(description);
+            return b;
+        }
+
+        /** Fires {@code r} after every valid change (text, stepper or preset). */
+        void setOnChange(Runnable r) {
+            change = r;
+        }
+
+        /** Adds a row of one-tap preset values (e.g. 0 · 60 · 90 · 120 · 165 Hz). */
+        void presets(String[] names, double... values) {
+            if (values == null || values.length == 0) return;
+            final Activity a = act;
+            final LinearLayout row = line(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < values.length; ++i) {
+                final double v = values[i];
+                final Button b = new Button(a);
+                b.setText(names != null && i < names.length ? names[i] : format(v));
+                b.setAllCaps(false);
+                size(b, 13, 1.2f);
+                b.setMinHeight(dp(a, 48));
+                b.setMinimumHeight(dp(a, 48));
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setPadding(dp(a, 4), 0, dp(a, 4), 0);
+                b.setSingleLine(false);
+                b.setGravity(Gravity.CENTER);
+                b.setStateListAnimator(null);
+                b.setElevation(0);
+                look(b, false);
+                b.setOnClickListener(view -> applyValue(v, true));
+                final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(a, 48), 1);
+                if (i > 0) lp.leftMargin = dp(a, 8);
+                row.addView(b, lp);
+            }
+            final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(a, 8);
+            root.addView(row, lp);
+            // keep the error line and the input above the preset row: move it back to sit right under the input row
+            root.removeView(error);
+            root.addView(error, root.indexOfChild(row), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        private String format(double v) {
+            if (exactDigits > 0) {
+                final StringBuilder b = new StringBuilder(String.valueOf(Math.round(v)));
+                while (b.length() < exactDigits) b.insert(0, '0');
+                return b.toString();
+            }
+            if (decimals > 0) return NumberField.formatDecimal(v);
+            return String.valueOf(Math.round(v));
+        }
+
+        private void stepBy(double delta) {
+            final String raw = edit.getText() == null ? "" : edit.getText().toString();
+            final double next;
+            if (exactDigits > 0) {
+                final int parsed = NumberField.parseWhole(raw);
+                final int base = parsed == Integer.MIN_VALUE || raw.trim().length() != exactDigits ? (int) Math.round(value) : parsed;
+                next = NumberField.step(base, (int) delta, (int) min, (int) max);
+            } else if (decimals > 0) {
+                next = NumberField.stepDecimal(raw, value, delta, min, max, decimals);
+            } else {
+                next = NumberField.stepFromText(raw, (int) Math.round(value), (int) delta, (int) min, (int) max);
+            }
+            applyValue(next, true);
+        }
+
+        /** Sets the field (stepper, preset, or a read from the device) without showing an error. */
+        void applyValue(double v, boolean notify) {
+            final double cl = Math.max(min, Math.min(max, v));
+            value = cl;
+            valid = true;
+            silent = true;
+            edit.setText(format(cl));
+            edit.setSelection(edit.getText().length());
+            silent = false;
+            error.setVisibility(View.GONE);
+            if (notify && change != null) change.run();
+        }
+
+        /** Empties the box without an error (a field with nothing typed yet: the error appears on typing or confirm). */
+        void clearSilently() {
+            silent = true;
+            edit.setText("");
+            silent = false;
+            error.setVisibility(View.GONE);
+            valid = false;
+        }
+
+        /** Replaces the text as the device reported it (may be invalid — then the error shows and Apply is blocked). */
+        void setText(String raw) {
+            silent = true;
+            edit.setText(raw == null ? "" : raw);
+            final android.text.Editable e = edit.getText();
+            if (e != null) edit.setSelection(e.length());
+            silent = false;
+            validate(raw == null ? "" : raw);
+        }
+
+        private void validate(String raw) {
+            final int st;
+            if (exactDigits > 0) st = NumberField.stateCode(raw);
+            else if (decimals > 0) st = NumberField.stateDecimal(raw, min, max, decimals);
+            else st = NumberField.stateWhole(raw, (int) min, (int) max);
+            if (st == NumberField.STATE_VALID) {
+                final double parsed = exactDigits > 0 ? NumberField.parseWhole(raw)
+                        : decimals > 0 ? NumberField.parseDecimal(raw, decimals) : NumberField.parseWhole(raw);
+                if (!Double.isNaN(parsed)) {
+                    value = parsed;
+                    valid = true;
+                    error.setVisibility(View.GONE);
+                    if (change != null) change.run();
+                    return;
+                }
+            }
+            valid = false;
+            error.setText(st == NumberField.STATE_EMPTY ? NumberField.requiredText(label, range) : NumberField.errorText(label, range));
+            error.setVisibility(View.VISIBLE);
+        }
+
+        /** True only when the text currently shown is valid (a whole/decimal number in range, or a 6-digit code). */
+        boolean isValid() {
+            return valid;
+        }
+
+        /**
+         * Re-checks the text shown right now, shows the inline error when it is not valid and returns false — the
+         * Apply/Save button calls this first so an out-of-range entry can never be applied.
+         */
+        boolean checkForConfirm() {
+            validate(edit.getText() == null ? "" : edit.getText().toString());
+            return valid;
+        }
+
+        /** Re-validates without firing the change callback (for a confirm button that shows a toast itself). */
+        boolean peekValid() {
+            final String raw = edit.getText() == null ? "" : edit.getText().toString();
+            final int st;
+            if (exactDigits > 0) st = NumberField.stateCode(raw);
+            else if (decimals > 0) st = NumberField.stateDecimal(raw, min, max, decimals);
+            else st = NumberField.stateWhole(raw, (int) min, (int) max);
+            return st == NumberField.STATE_VALID;
+        }
+
+        int intValue() {
+            return (int) Math.round(value);
+        }
+
+        double decimalValue() {
+            return value;
+        }
+
+        String text() {
+            return edit.getText() == null ? "" : edit.getText().toString().trim();
+        }
+
+        /** The inline error line currently shown ("… — 잘못된 값입니다 (허용 범위: …)"), or "" when valid. */
+        String errorText() {
+            return error.getVisibility() == View.VISIBLE ? String.valueOf(error.getText()) : "";
+        }
+
+        void setEnabled(boolean on) {
+            edit.setEnabled(on);
+            minus.setEnabled(on);
+            plus.setEnabled(on);
+            counts(minus, on);
+            counts(plus, on);
+        }
+    }
+
+    /** Adds a numeric field to {@code into} and returns its control (see {@link NumberControl}). */
+    static NumberControl numberControl(Activity a, LinearLayout into, String label, double value, double min, double max, double step, int decimals, int exactDigits, float topGapDp) {
+        return new NumberControl(a, into, label, value, min, max, step, decimals, exactDigits, topGapDp);
+    }
+
     // ---- dialogs: pure opaque #FFFFFF/#000000, capped height, scrolling body, fixed bottom buttons ----
 
     /** A confirmation or message dialog in the app's colours. */
@@ -843,10 +1123,26 @@ final class Ui {
 
     /** A dialog with a message and/or a custom view in the scrolling body. */
     static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative) {
+        return dialogView(a, title, message, content, positive, onPositive, negative, false);
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8): a ? help dialog whose body is an accessibility live region, so
+     * TalkBack reads the glossary explanation out as soon as the ? button opens it (the title is the pane title).
+     */
+    static Dialog dialogHelp(Activity a, String title, CharSequence message, String positive, Runnable onPositive, String negative) {
+        return dialogView(a, title, message, null, positive, onPositive, negative, true);
+    }
+
+    static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live) {
         final LinearLayout body = column(a);
         if (message != null && message.length() > 0) {
             final TextView m = text(a, message.toString(), 16, TEXT);
             m.setLineSpacing(0, 1.15f);
+            if (live) {
+                m.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                m.setFocusable(true);
+            }
             body.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         if (content != null) {

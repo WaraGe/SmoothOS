@@ -59,6 +59,16 @@ public class Broker extends Binder {
     volatile boolean autoRevote = true;
     /** v0.1.4: thermal auto-pause toggle (from the app, default OFF), its hysteresis state and the cached battery temperature. */
     volatile boolean thermalPause, thermalPaused;
+    /**
+     * v0.3.9 (v0.3.8 candidate ①): Android power saving holds every automatic re-vote (Vrr.shouldRevote) and resumes
+     * on its own when power saving ends. The app reads PowerManager.isPowerSaveMode() (no permission) and sends it as
+     * powerSaveHint whenever it talks to us; this process also reads `settings get global low_power` (the setting
+     * behind PowerManager, readable as the adb shell) on the asks thread, cached 20 s, so it works with the app closed.
+     * Unknown output keeps the last known state (off on a first failure) and never pauses a re-vote.
+     */
+    volatile boolean powerSave;
+    private volatile long powerSaveAt;
+    private final java.util.concurrent.atomic.AtomicBoolean powerPending = new java.util.concurrent.atomic.AtomicBoolean();
     volatile float batteryTempC = Float.NaN;
     /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" or "" (unreadable); STATUS carries it. */
     volatile String batteryTempSource = "";
@@ -342,6 +352,7 @@ public class Broker extends Binder {
             b.putString("engineWhy", packWhy);
             b.putBoolean("autoRevote", autoRevote);
             b.putBoolean("thermalPause", thermalPause);
+            b.putBoolean("powerSave", powerSave);  // v0.3.9: automatic re-vote held while power saving is on
             // v0.2.8: STATUS is honest about the reading's age too: a reading whose last success is over 5 minutes old
             // (or the clock went back) is reported as NaN/미확인 and never as paused, even before the next tick clears it.
             // v0.2.9: and it carries the reason — batteryTempStaleKind (Vrr.BATTERY_AGE_*: 0 fresh or never read, 1 older
@@ -619,6 +630,7 @@ public class Broker extends Binder {
         autoRevote = b.getBoolean("autoRevote", autoRevote);
         thermalPause = b.getBoolean("thermalPause", thermalPause);
         if (!thermalPause) thermalPaused = false;  // v0.1.4: turning the toggle off clears the pause at once
+        powerSave = b.getBoolean("powerSaveHint", powerSave);  // v0.3.9: PowerManager.isPowerSaveMode() from the app
         revoteCooldownSec = Math.max(5, Math.min(600, b.getInt("revoteCooldownSec", revoteCooldownSec)));
         if (b.getBoolean("backoffReset", false)) backoff.reset();  // v0.1.0: manual 120 Hz vote or [Reset back-off]
         final IBinder h = b.getBinder("handle");
@@ -894,11 +906,41 @@ public class Broker extends Binder {
         return batteryTempC;  // last known reading (NaN until a first fallback answer lands, or once it expires)
     }
 
+    /**
+     * v0.3.9: reads `settings get global low_power` off the main thread (at most one read in flight, cached 20 s) and
+     * returns the last known power-saving state. Unknown output (`null`, empty, anything but 0/1) keeps the last state.
+     */
+    private boolean readPowerSave() {
+        final long now = SystemClock.elapsedRealtime();
+        if (powerSaveAt > 0 && now >= powerSaveAt && now - powerSaveAt < 20_000L) return powerSave;
+        powerSaveAt = now;  // schedule the read at most once per 20 s, not on every tick
+        if (powerPending.compareAndSet(false, true)) {
+            try {
+                asks.execute(() -> {
+                    try {
+                        final int v = Vrr.parseLowPower(ask("/system/bin/settings", "get", "global", "low_power"));
+                        if (v == Vrr.LOWPOWER_ON) powerSave = true;
+                        else if (v == Vrr.LOWPOWER_OFF) powerSave = false;
+                    } catch (Throwable ignored) {
+                        // keep the last known state
+                    } finally {
+                        powerPending.set(false);
+                        powerSaveAt = SystemClock.elapsedRealtime();
+                    }
+                });
+            } catch (RuntimeException | Error e) {
+                powerPending.set(false);  // executor refused: never stay pending for good
+            }
+        }
+        return powerSave;
+    }
+
     /** SmoothOS: sends the 120 Hz vote again when the display has dropped during interpolation. Main thread. */
     void maybeRevote() {
         // v0.1.4: the thermal auto-pause state is kept up to date every tick (even when not interpolating), so the
         // hysteresis lives in one place and STATUS answers the real current state. Unreadable temperature: not paused.
         thermalPaused = Vrr.thermalPaused(thermalPause, thermalPaused, readBatteryTempC());
+        final boolean saving = readPowerSave();  // v0.3.9: power saving holds automatic re-votes until it ends
         if (!autoRevote || slot.active == null) return;
         int cap = -1;
         boolean charging = false;
@@ -918,7 +960,7 @@ public class Broker extends Binder {
         // v0.1.0: 120 Hz holding for 60 s clears the back-off stage; a dip restarts the stability timer.
         backoff.observe(running, screenAwake, curHz, maxHz, now);
         if (!Vrr.shouldRevote(autoRevote, running, screenAwake, curHz, maxHz, cap, charging, now,
-                lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec, thermalPaused)) return;
+                lastRevoteAt, revoteWindowStart, revotesInWindow, revoteCooldownSec, thermalPaused, saving)) return;
         if (backoff.waiting(now)) {
             backoff.noteBlocked(now);  // an eligible retry was held: the next real vote counts as a relapse
             return;

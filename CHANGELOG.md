@@ -1,5 +1,66 @@
 # 변경 내역
 
+## 0.3.9 (2026-12-29)
+
+`v0.3.8` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 39). **모든 숫자 입력 칸 통일(프리셋·[−]/[+] 1단위 스텝·숫자 탭 키패드 편집·범위 초과 인라인 오류)**, **안드로이드 절전 모드 중 자동 재투표 일시 중단·해제 시 자동 재개**, **교차 패치(업데이트 `html_url`·릴리스 노트 정제·탭 바 터치·확대 알약 클리핑·960dp 본문·`?` 도움말 라이브 리전)**를 담았습니다.
+
+### ① 성욱님 지시 — 날짜·시간·숫자 입력 통일 + 범위 초과 명시 오류 (`NumberField`, `Ui.NumberControl`)
+
+- **지시:** "paycal은 날짜랑 시간 눌릴때 선택 가능하서나 한칸씩 위아래로 선택 가능한 섹션 추가했지? 전부다 그 기능이 들어가야한다?", "눌려서 숫자편집도 가능하게해야해", "예를들면 13월이나 32일 이상눌리면 잘못됬다고 알려줘야하고."
+- **전수 점검 결과 — SmoothOS의 숫자 입력 칸 전부:**
+  - `peak_refresh_rate`(상한) · `min_refresh_rate`(하한) · `user_refresh_rate`(사용자 고정): 0~165 Hz, 소수 5자리까지(ColorOS가 쓰는 `120.00001` 포함), `−`/`+` 1 Hz 스텝, 프리셋 `0 · 60 · 120 · 165`.
+  - `oplus_customize_screen_refresh_rate`: 0~7 정수, `−`/`+` 1 스텝, 프리셋 `0 · 1 · 2 · 3`(0 자동·1 90·2 60·3 120은 라벨에 6개 언어로 안내).
+  - `재투표 쿨다운`(기존 선택 칩 10/20/60/120초 → 숫자 칸으로 전환): 5~600초, `−`/`+` 1초 스텝, 프리셋 `10 · 20 · 60 · 120`, 유효한 값이 되면 즉시 저장·브로커 전송(무효 텍스트는 저장하지 않음).
+  - `페어링 6자리 코드`(PairActivity): 정확히 6자리(앞자리 0 유지, `000000~999999`), `−`/`+` 1 스텝, 키패드 직접 입력.
+  - `페어링 포트`(PairActivity): 1~65535, `−`/`+` 1 스텝, 비우면 이 기기가 찾은 페어링 창 포트를 그대로 사용.
+  - (숫자 입력 아님: 앱 검색·패키지명·ADB 시리얼·백업 폴더 텍스트 칸. 날짜/시간 입력 칸은 SmoothOS에 없음.)
+- **`NumberField` (순수 Java, Android import 0, VrrTest 검사):** `stateWhole`/`stateDecimal`/`stateCode`가 빈 값(EMPTY)·잘못된 숫자(INVALID)·범위 밖(RANGE)·유효(VALID)를 분류합니다. `parseWhole`은 영숫자 외 문자·부호 없는 소수·7자리 이상·전각 숫자를 거부하고, `parseDecimal`은 지수 표기(`1e2`), 끝 점(`120.`), 소수 6자리 이상, 앞자리 0(`012`), 두 번째 점을 거부합니다. `stepFromText`/`stepDecimal`은 **상자 안의 숫자를 우선 기준으로** 삼아 범위 밖 숫자를 먼저 고칩니다(예: 166에서 `−` → 165). `formatDecimal`은 5자리에서 반올림해 꼬리 0을 지웁니다(`0.1+0.2` → `0.3`). `errorText`/`requiredText`가 6개 언어 문구 `"%1$s — 잘못된 값입니다 (허용 범위: %2$s~%3$s)"`·`"%1$s — 값을 입력하세요 (허용 범위: %2$s~%3$s)"`를 만듭니다.
+- **`Ui.NumberControl`:** 라벨 + `[−]`(48dp) + 숫자 `EditText`(48dp, 가운데 정렬, 전체 선택, 숫자 키패드 — 포커스 차단 없음) + `[+]`(48dp) + 프리셋 버튼 줄(48dp, 8dp 간격) + 인라인 오류 줄(`ACCESSIBILITY_LIVE_REGION_POLITE`, 굵은 WARN 색). 입력이 바뀔 때마다 `validate`가 돌아 **범위 밖·빈 값·비숫자면 즉시 인라인 오류**를 띄우고, `[설정 적용]`·`[등록]`은 `checkForConfirm()`이 false면 토스트와 함께 **적용을 막습니다** — 조용히 클램프하지 않습니다. 1초 새로고침은 사용자가 편집 중인 칸(`hasFocus`)이나 오류가 보이는 칸을 덮어쓰지 않습니다.
+- **`Vrr.validSettingValue`와의 일치:** 셸 인자 검증(`settings put` allowlist)과 `NumberField.validDecimal`/`validWhole`가 같은 경계(0~165·소수 5자리, 0~7)에서 일치함을 26종 × 4키 + oplus 10종 입력으로 대조 검사했습니다.
+
+### ② 절전 중 자동 재투표 일시 중단·자동 재개 + 60Hz 상한 주의 노출 (`Vrr.shouldRevote` 14인자, `Vrr.parseLowPower`, `Broker.readPowerSave`, `Vrr.heroBadgeDescription`, Doctor 행 4)
+
+- **정책:** 안드로이드 절전 모드(`PowerManager.isPowerSaveMode()`, 권한 없음)가 켜져 있으면 **자동 재투표만** 멈추고, 꺼지면 별도 재개 절차 없이 다음 유효 틱에서 스스로 다시 재투표합니다(결정이 상태가 없는 순수 함수라서). 수동 120Hz 투표는 언제든 그대로입니다.
+- **브로커:** `Broker.readPowerSave()`가 `settings get global low_power`(PowerManager 뒤의 실제 설정, adb 셸로 읽기 가능)를 `asks` 스레드에서 20초 캐시로 읽습니다(한 번에 하나만, 실패·미상 출력은 마지막 상태 유지, 첫 실패는 꺼짐으로 간주 → 멈추지 않음). 앱도 `Link.send()`마다 `PowerManager.isPowerSaveMode()` 값을 `powerSaveHint`로 보냅니다. `Broker.maybeRevote()`가 `Vrr.shouldRevote(…, thermalPaused, saving)`에 넘기고, STATUS 번들에 `powerSave`를 싣습니다.
+- **주의 노출(6개 언어):** 히어로 '절전 중' 배지의 접근성 설명(`Vrr.heroBadgeDescription`)에 "절전 중에는 시스템이 최고 주사율을 60Hz로 제한할 수 있고, 자동 재투표는 절전이 끝날 때까지 멈춥니다(수동 투표는 언제든 가능)."(`s_badge_powersave_caution`)를 덧붙이고, 120Hz Doctor 4번 행 세부 문장에 "절전 중 — 시스템 60Hz 상한 가능 · 자동 재투표 일시 중단"(`s_doc_r4_powersave`, `DoctorIn/Doctor.powerSave`, `ColorOs.refreshDoctor`)을 붙입니다(행 판정은 바꾸지 않음). `s_auto_revote_about`·`s_vote_note`에도 절전 중 중단 문장을 추가했습니다.
+
+### ③ 교차 패치 (PadCTS v1.2.8·PadGuard v0.2.5·PadRemote v0.1.19·PayCal v0.4.4)
+
+- **업데이트 `html_url` 검증 (`Vrr.releasePageUrl`):** `https://github.com/` + 이 저장소의 `/WaraGe/SmoothOS/releases/` 경로만 인정(대소문자 무시), 호스트가 정확히 `github.com`이고 포트·자격 증명·질의·프래그먼트·`@`·백슬래시·제어 문자가 없어야 합니다. `github.com.evil.test`·다른 저장소·`http` 등은 저장소 기본 릴리스 주소로 대체합니다.
+- **다운로드 URL (`Vrr.downloadUrl`, Update가 위임):** 공백·제어 문자·백슬래시·끝점 호스트(`github.com.`)를 추가로 거부.
+- **릴리스 노트 정제 (`Vrr.sanitizeReleaseNotes`):** ANSI/VT 이스케이프(CSI·OSC·2문자, 중첩도 고정점까지), C0/C1 제어 문자, 모든 Unicode FORMAT(양방향 제어·제로폭·BOM), 짝 없는 서로게이트를 제거하고 탭/유니코드 공백/CR을 공백으로 접어 공백·빈 줄을 정리, `max`에서 서로게이트 쌍을 자르지 않고 말줄임. 업데이트 대화상자에 들어가기 전에 저장 단계에서 정제합니다.
+- **탭 바 터치 (`Glass.isTapWithin`, `LiquidGlassTabBar`):** 누른 뒤 바 밖에서 떼거나 터치 슬롭을 넘겨 움직였거나 다른 손가락이 먼저 떼면(`ACTION_POINTER_UP`) 탭이 아니므로 자식을 `CANCEL`시키고 탭을 선택하지 않습니다. NaN 좌표는 닫는 쪽으로 처리합니다. 드래그 중 `ACTION_POINTER_UP`은 드래그를 끝내고 현재 탭으로 정착합니다.
+- **확대 알약 클리핑 (`Glass.scaleRectInside`, `LiquidGlassTabBar.dispatchDraw`):** 1.07× 확대를 캔버스 스케일 대신 알약 사각형을 중심 기준 확대 후 바 경계 `[0,0,w,h]` 안으로 자르는 방식으로 바꿔 첫/마지막 탭과 넓은 바에서도 알약이 바 밖으로 넘치지 않습니다. 반지름도 스케일에 맞춰 키웁니다.
+- **`LiquidGlassDrawable.setAlpha()` 알파 배수 스케일:** SmoothOS에는 커스텀 `Drawable` 서브클래스가 없습니다(탭 바는 `FrameLayout` View를 직접 그리고, 뷰 알파는 프레임워크 레이어가 처리) → **해당 없음**.
+- **가로모드 960dp 본문 정렬 (`Glass.readableWidthPx`):** 가로 태블릿(예: 1280dp)에서 레일 옆 본문을 960dp로 제한하고 가운데 정렬합니다(좁은 태블릿·폰은 그대로). 큰 글꼴은 기존처럼 1.25× 상한(`Ui.capped`)과 줄바꿈으로 잘림을 막습니다.
+- **`?` 도움말 라이브 리전 (`Ui.dialogHelp`):** Glossary `?` 버튼이 여는 도움말 대화상자 본문을 `ACCESSIBILITY_LIVE_REGION_POLITE` + 포커스 가능하게 해 TalkBack이 열자마자 읽습니다.
+
+### ④ 해외 ColorOS 17 동향 · 참고 스킬 5종 감사
+
+- **해외 동향(공개 자료 관찰 — 원리만 참고, 코드 미복사):**
+  - 상류 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation): v0.3.8 이후 **새 커밋·릴리스·댓글 없음** — 최신 `2eb63c9`(2026-12-27), `engine-3`·`engine-ayn-5` 2026-12-28 07:21 UTC 유지, PR #68(2026-12-28 07:37 갱신, 댓글 0)·PR #66(댓글 0).
+  - [xizt159/LTPO-X-COS](https://github.com/xizt159/LTPO-X-COS)(저장소 2026-12-28 13:30 UTC, 변동 없음), [suqi8/OShin-Builds](https://github.com/suqi8/OShin-Builds)(2026-12-27 05:51 UTC, 변동 없음), [salokrwhite/ColorX-120fps-165Hz](https://github.com/salokrwhite/ColorX-120fps-165Hz)·[Macyear/oplus_vrr_120hz-lock](https://github.com/Macyear/oplus_vrr_120hz-lock)·[dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot](https://github.com/dsk66625/OnePlus-ColorOS-Global-165Hz-NoRoot)·[Kangmori/Hz120Switch](https://github.com/Kangmori/Hz120Switch) 변동 없음. [fahadalijaved/OneOS](https://github.com/fahadalijaved/OneOS)는 저장소 메타데이터만 갱신, 새 커밋은 2026-12-22 `9c8fb94` 그대로이며 주사율 관련 새 변경 없음.
+  - **반영:** 절전 중 자동 재투표 중단은 v0.3.8이 수집한 LTPO-X-COS v1.1.0 개발판 '절전 중 60Hz 상한'·OShin '省电高刷' 계열 관찰을 정책으로 옮긴 것입니다(OPD2515 미측정).
+- **참고 스킬 5종(`reference-skills/README.md`) 점검:** ① ponytail — 숫자 규칙을 `NumberField` 한 곳, 스텝·검증 UI를 `Ui.NumberControl` 한 곳에 모으고 각 분기를 `VrrTest v039`로 고정. ② security-audit-skill — 원격 `html_url`·릴리스 노트·다운로드 URL 경계 강화, 절전 상태는 읽기만. ③ impeccable — 48dp 터치·8dp 간격·단색 팔레트·굵은 인라인 오류, 새 권한 0. ④ taste-skill — 프리셋·스텝·직접 입력을 한 컴포넌트로 통일, 중첩 상자 없음. ⑤ ECC — 경계 입력(음수·전각·지수·과다 소수·NaN·서로게이트) 표 중심 검사 추가.
+
+### 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 39`, `Update.VERSION = "0.3.9"`, `AndroidManifest.xml` versionCode 39 / versionName 0.3.9, `tools/test.sh` 기대값 39.
+- `bash tools/test.sh` 전체 통과: `VrrTest` v0.3.9 추가 전 18,645 → **`v039()` 393검사 추가(총 19,038검사)**, `PacksFsTest` **193검사** 유지, `api_check` minSdk 31 초과 0개(11,350참조·120클래스), 6개 언어 검사 OK.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.3.9 블록, 6개 언어 새 소식·출처 텍스트 갱신. 용량 표기는 `KB`/`MB`/`GB`만. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only, `.github/workflows` 추가 없음.
+
+### 정직한 한계
+
+- **OPD2515 실기기 미검증:** 숫자 입력 칸의 프리셋·스텝·키패드 편집·인라인 오류, 페어링 코드·포트 칸, 절전 중 자동 재투표 중단·재개(`settings get global low_power` 읽기가 OPD2515 adb 셸에서 허용되는지 포함), 배지 토크백 설명·Doctor 행 4, 교차 패치(탭 바 터치·알약 클리핑·960dp 본문·라이브 리전)는 `VrrTest v039` JVM 검사·코드 점검·컴파일 기준이며 실기기에서 직접 확인하지 않았습니다.
+- 절전 중 60Hz 상한과 절전 중 자동 재투표 중단은 해외 모듈 관찰과 Android 표준 설정(`global low_power`)에 기반하며 OPD2515에서 실측하지 않았습니다.
+- `LiquidGlassDrawable.setAlpha()` 알파 배수 스케일은 SmoothOS에 해당하는 Drawable 구현이 없어 적용 대상이 아닙니다.
+
+### 다음 버전(v0.4.0) 후보
+
+1. **실기기 피드백 후속(최우선):** OPD2515에서 v0.3.9 숫자 칸(프리셋·스텝·키보드/키패드 포커스·TalkBack·360dp/가로 배치)과 `settings get global low_power` 읽기 허용 여부, 절전 중/해제 시 재투표 동작, 120Hz Doctor 4번 행·히어로 배지 읽기를 직접 확인하고, 실패 시 대체 경로(`dumpsys power`의 `mLowPowerModeEnabled`)를 추가합니다.
+2. **저장된 값 변경 알림·되돌리기:** 숫자 칸에서 적용한 `settings put` 값의 원래 값·적용 시각·결과를 이력에 남기고 [되돌리기] 한 번으로 직전 값(또는 `null`)으로 복원하는 흐름과, 실패한 `settings put`의 원인 표시.
+3. **프리셋 확장·텍스트 입력 검증 통일:** 주사율 프리셋에 패널 지원 최대(예: 144/165Hz 감지 시) 자동 칩 추가와, ADB 시리얼·백업 폴더 같은 텍스트 칸에도 같은 인라인 오류 패턴 적용(현재 시리얼은 이미 인라인 오류, 폴더는 대화상자 확인).
+
 ## 0.3.8 (2026-12-29)
 
 `v0.3.7` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 38). **재적용 필요 개수 계산 경량화(프리퍼런스 1회 순회·부팅 ID 캐시)**, **`Packs.Fs.delete` 결과 반환과 `engine.dll` 삭제 실패의 정직한 보고(`ENGINE_LEFTOVER`)**, **`custom(false)`·`take` 마무리의 id 지정 외부 엔진 제거**, **`Link.engine()` 업로드 실패 시 다음 연결 자동 재시도 안내(엔진 카드·진단)**, 해외 ColorOS 17 동향과 `reference-skills/README.md` 5종 심층 감사를 반영했습니다. 전체 반투명 크리스탈 유리 탭바(서리 블러 0% · 불투명 알약 0%)와 기존 기능은 그대로이며, **권한 9개 유지**·기존 서명키 v3-only·`.github/workflows` 추가 없음.

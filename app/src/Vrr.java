@@ -197,7 +197,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 38;
+    static final int VERSION_CODE = 39;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2589,6 +2589,19 @@ final class Vrr {
     }
 
     /**
+     * v0.3.9: the TalkBack text of the hero status pill — the badges themselves, the one-tap re-apply action while the
+     * pill is clickable, and, while the power-saving badge is shown, the caution that the system may cap the top rate
+     * at 60 Hz and automatic re-votes pause until power saving ends. "" when there is no badge.
+     */
+    static String heroBadgeDescription(String badges, String actionText, boolean powerSave, String caution) {
+        if (badges == null || badges.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder(badges);
+        if (actionText != null && !actionText.isEmpty()) b.append("\n").append(actionText);
+        if (powerSave && caution != null && !caution.isEmpty()) b.append("\n").append(caution);
+        return b.toString();
+    }
+
+    /**
      * v0.3.7: the stable base of an accordion key — an explicit lower-case key when the caller gives one, otherwise a
      * hash of the title (FNV-1a, 8 hex digits). The title itself is not stored so the key stays short and safe in
      * saved instance state; an item added or hidden elsewhere on the page never shifts this base.
@@ -2759,7 +2772,10 @@ final class Vrr {
                 // v0.3.0: an expired battery temperature also carries its expiry reason here (row 4 and its dialog).
                 final String thermal = thermalPauseLine(d.thermalPause, d.thermalPaused, d.batteryTempC,
                         d.batteryStaleKind, d.batteryStaleAgeMs);
-                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown") + " · " + thermal;
+                // v0.3.9: while Android power saving is on, row 4 says the system may cap the rate at 60 Hz and the
+                // automatic re-vote is held — the same caution the hero '절전 중' badge carries for TalkBack.
+                final String powerNote = d.powerSave ? " · " + Lang.s("s_doc_r4_powersave") : "";
+                if (!d.activeParsed) return Lang.s("s_doc_r4_unknown") + " · " + thermal + powerNote;
                 final String act = String.format(java.util.Locale.ROOT, "%.2f Hz", d.activeHz);
                 final String max = String.format(java.util.Locale.ROOT, "%.0f Hz", d.maxHz);
                 String s;
@@ -2772,7 +2788,7 @@ final class Vrr {
                 } else {
                     s = Lang.f("s_doc_r4_ok", act, max);
                 }
-                return s + " · " + thermal;
+                return s + " · " + thermal + powerNote;
             }
             case DOC_SETTINGS: {
                 if (d.state[DOC_SETTINGS] == DOC_UNKNOWN) return Lang.s("s_doc_r5_unknown");
@@ -3070,7 +3086,7 @@ final class Vrr {
                                 float currentHz, float maxHz, int batteryPct, boolean charging,
                                 long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec) {
         return shouldRevote(autoRevote, running, screenOn, currentHz, maxHz, batteryPct, charging, nowMs,
-                lastVoteAt, windowStart, votesInWindow, cooldownSec, false);
+                lastVoteAt, windowStart, votesInWindow, cooldownSec, false, false);
     }
 
     /**
@@ -3081,7 +3097,21 @@ final class Vrr {
                                 float currentHz, float maxHz, int batteryPct, boolean charging,
                                 long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec,
                                 boolean thermalPaused) {
-        if (thermalPaused) return false;
+        return shouldRevote(autoRevote, running, screenOn, currentHz, maxHz, batteryPct, charging, nowMs,
+                lastVoteAt, windowStart, votesInWindow, cooldownSec, thermalPaused, false);
+    }
+
+    /**
+     * v0.3.9 (v0.3.8 candidate ①): as above, and Android power saving ({@code PowerManager.isPowerSaveMode()} /
+     * {@code settings get global low_power}, no permission) holds every automatic re-vote while it is on. The
+     * decision itself is stateless: as soon as the caller reads power saving off again, the next eligible tick
+     * revotes on its own — no separate resume step is needed. Manual votes are never gated.
+     */
+    static boolean shouldRevote(boolean autoRevote, boolean running, boolean screenOn,
+                                float currentHz, float maxHz, int batteryPct, boolean charging,
+                                long nowMs, long lastVoteAt, long windowStart, int votesInWindow, int cooldownSec,
+                                boolean thermalPaused, boolean powerSave) {
+        if (thermalPaused || powerSave) return false;
         if (!autoRevote || !running || !screenOn) return false;
         // v0.1.2 audit: NaN compares false against every bound and used to pass straight through to a vote.
         if (Float.isNaN(maxHz) || Float.isNaN(currentHz) || maxHz < 90f || currentHz <= 0f) return false;
@@ -3094,6 +3124,183 @@ final class Vrr {
         if (lastVoteAt > 0 && nowMs >= lastVoteAt && nowMs - lastVoteAt < coolMs) return false;
         if (windowStart <= 0 || nowMs < windowStart || nowMs - windowStart > VOTE_WINDOW_MS) return true; // a fresh window
         return votesInWindow < VOTES_PER_WINDOW;
+    }
+
+    // ------------------------------------------------------------------ v0.3.9: power saving, strict links, clean notes
+
+    static final int LOWPOWER_UNKNOWN = -1, LOWPOWER_OFF = 0, LOWPOWER_ON = 1;
+
+    /**
+     * v0.3.9: classifies the output of {@code settings get global low_power}, which is the setting behind
+     * PowerManager.isPowerSaveMode(). "1" is on, "0" is off; "" / "null" / anything else is unknown and never
+     * pauses a re-vote (the same fail-open rule as an unreadable battery temperature).
+     */
+    static int parseLowPower(String out) {
+        if (out == null) return LOWPOWER_UNKNOWN;
+        final String s = out.trim();
+        if ("1".equals(s)) return LOWPOWER_ON;
+        if ("0".equals(s)) return LOWPOWER_OFF;
+        return LOWPOWER_UNKNOWN;
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): a download URL we are willing to fetch — https
+     * on GitHub's own hosts only (github.com or a subdomain, githubusercontent.com or a subdomain), no userinfo,
+     * only the default https port, no backslash, no control or space characters, at most 500 characters.
+     * Anything else (another scheme or host, a port, credentials) is null.
+     */
+    static String downloadUrl(Object raw) {
+        if (!(raw instanceof String)) return null;
+        final String s = (String) raw;
+        if (!s.startsWith("https://") || s.length() > 500) return null;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') return null;  // spaces, controls, backslash (URL parser tricks)
+        }
+        try {
+            final java.net.URI u = new java.net.URI(s);
+            final String host = u.getHost();
+            if (host == null || u.getUserInfo() != null) return null;
+            final int port = u.getPort();
+            if (port != -1 && port != 443) return null;  // v0.0.7 audit: only the default https port
+            final String h = host.toLowerCase(java.util.Locale.ROOT);
+            if (h.endsWith(".")) return null;  // "github.com." is not GitHub
+            if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
+            return s;
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): the GitHub release web page from the API's
+     * html_url. Only https on github.com (exact host, no port, no credentials, no query/fragment/backslash) under
+     * this repository's /WaraGe/SmoothOS/releases/ path is kept; anything else (another host such as
+     * github.com.evil.test, another repository, a non-string) falls back to the repository's own release URL.
+     */
+    static String releasePageUrl(String raw, String tag) {
+        final String fallback = "https://github.com/WaraGe/SmoothOS/releases/" + (tag != null && tag.matches("[0-9]+(\\.[0-9]+){1,3}") ? "tag/v" + tag : "");
+        if (!(raw instanceof String)) return fallback;
+        final String s = (String) raw;
+        if (!s.startsWith("https://github.com/") || s.length() > 300 || s.indexOf('?') >= 0 || s.indexOf('#') >= 0) return fallback;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\' || c == '@') return fallback;
+        }
+        try {
+            final java.net.URI u = new java.net.URI(s);
+            if (u.getHost() == null || !"github.com".equals(u.getHost().toLowerCase(java.util.Locale.ROOT))) return fallback;
+            if (u.getUserInfo() != null || u.getPort() != -1) return fallback;
+            final String path = u.getPath() == null ? "" : u.getPath();
+            if (!path.regionMatches(true, 0, "/WaraGe/SmoothOS/releases/", 0, "/WaraGe/SmoothOS/releases/".length())) return fallback;
+            return s;
+        } catch (java.net.URISyntaxException e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): release notes are remote text shown in the update
+     * dialog. Removes ANSI/VT escape sequences (to a fixed point), C0/C1 controls (except newline), every Unicode
+     * FORMAT character (bidi overrides/isolates, zero-width spaces and joiners, BOM), unpaired surrogates, folds
+     * tab/CR/Unicode spaces to a single space, collapses space runs, caps blank lines and clips to `max` characters
+     * without splitting a surrogate pair. Never null.
+     */
+    static String sanitizeReleaseNotes(String raw, int max) {
+        if (raw == null) return "";
+        String s = raw;
+        String prev;
+        int guard = 0;
+        do {
+            prev = s;
+            s = stripEscapes(s);
+            if (++guard > 8) break;
+        } while (!s.equals(prev));
+        final StringBuilder out = new StringBuilder(Math.min(s.length(), 8192));
+        boolean pendingSpace = false;
+        int newlines = 0;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c == '\n') {
+                if (out.length() == 0) continue;
+                pendingSpace = false;
+                if (newlines < 2) out.append('\n');
+                ++newlines;
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\u00a0' || c == '\u3000' || c == '\u2028' || c == '\u2029') {
+                if (out.length() > 0 && newlines == 0) pendingSpace = true;
+                continue;
+            }
+            if (c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f)) continue;
+            if (Character.getType(c) == Character.FORMAT) continue;
+            if (Character.isSurrogate(c)) {
+                if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                    if (pendingSpace) {
+                        out.append(' ');
+                        pendingSpace = false;
+                    }
+                    newlines = 0;
+                    out.append(c).append(s.charAt(++i));
+                }
+                continue;
+            }
+            if (pendingSpace) {
+                out.append(' ');
+                pendingSpace = false;
+            }
+            newlines = 0;
+            out.append(c);
+        }
+        int end = out.length();
+        while (end > 0 && (out.charAt(end - 1) == ' ' || out.charAt(end - 1) == '\n')) --end;
+        final String clean = out.toString().substring(0, end);
+        return max > 0 && clean.length() > max ? clip(clean, max) : clean;
+    }
+
+    /** Removes ESC-introduced sequences (CSI, OSC, two-char escapes) in one pass. */
+    private static String stripEscapes(String s) {
+        if (s.indexOf('\u001b') < 0) return s;
+        final StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (c != '\u001b') {
+                b.append(c);
+                continue;
+            }
+            if (i + 1 >= s.length()) break;
+            final char n = s.charAt(i + 1);
+            if (n == '[') {  // CSI: parameters 0x30-0x3F, intermediates 0x20-0x2F, final 0x40-0x7E
+                int j = i + 2;
+                while (j < s.length()) {
+                    final char x = s.charAt(j);
+                    if (x >= 0x20 && x <= 0x3f) {
+                        ++j;
+                    } else {
+                        break;
+                    }
+                }
+                i = j;  // skip the final byte too (or stop at the end)
+            } else if (n == ']') {  // OSC: up to BEL or ST (ESC \)
+                int j = i + 2;
+                while (j < s.length()) {
+                    final char x = s.charAt(j);
+                    if (x == '\u0007') break;
+                    if (x == '\u001b' && j + 1 < s.length() && s.charAt(j + 1) == '\\') {
+                        ++j;
+                        break;
+                    }
+                    ++j;
+                }
+                i = j;
+            } else {
+                // two-character escape: ESC, optional intermediates (0x20-0x2F) and the final byte
+                int j = i + 1;
+                while (j < s.length() && s.charAt(j) >= 0x20 && s.charAt(j) <= 0x2f) ++j;
+                i = j;
+            }
+        }
+        return b.toString();
     }
 
     // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)
@@ -3308,6 +3515,8 @@ final class Vrr {
         int batteryStaleKind;
         /** v0.3.0: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
         long batteryStaleAgeMs = -1L;
+        /** v0.3.9: Android power saving is really on (PowerManager.isPowerSaveMode, no permission) — row 4 caution. */
+        boolean powerSave;
     }
 
     /** The Doctor card's verdict: a state per row, the evidence behind it, and the first thing to do. */
@@ -3337,6 +3546,8 @@ final class Vrr {
         int batteryStaleKind;
         /** v0.3.0: age in ms of the last good battery reading (>= 0), -1 when none is on record. */
         long batteryStaleAgeMs = -1L;
+        /** v0.3.9: Android power saving is really on — row 4 shows the 60 Hz cap / paused re-vote caution. */
+        boolean powerSave;
 
         /** v0.0.6: an unevaluated Doctor says UNKNOWN everywhere, never the int default 0 (which is DOC_OK). */
         Doctor() {
@@ -3403,6 +3614,7 @@ final class Vrr {
         d.thermalHot = thermalCaution(in.batteryTempC);
         d.thermalPause = in.thermalPause;
         d.thermalPaused = in.thermalPause && in.thermalPaused;
+        d.powerSave = in.powerSave;  // v0.3.9: row 4 power-saving caution (60 Hz cap · automatic re-vote paused)
         // v0.3.0: only a reading that expired (not a fresh one or a plain unknown) carries a reason; anything else is
         // normalised so a stale reason can never decorate a fresh temperature in Doctor row 4.
         final boolean batterySane = !Float.isNaN(in.batteryTempC) && in.batteryTempC >= -40f && in.batteryTempC <= 100f;

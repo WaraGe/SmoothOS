@@ -511,3 +511,12 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **배터리 절약 주의:** `s_vote_note` 6개 언어에 "배터리 절약(절전) 중에는 시스템이 최고 주사율을 60Hz로 제한할 수 있음" 주의를 추가했습니다(OPD2515 미측정).
 - **회귀 테스트:** `VrrTest v038` — `presetsNeedReapply` 한 번 순회 판정(다른 부팅·같은 부팅·기록 없음·비문자열·비정수·잘못된 rateId/패키지·관련 없는 키), `engineLeftover` 조합, `s_engine_state_leftover`·`s_vote_note` 6개 언어, credit 이력. `PacksFsTest` — `failDeletes`로 `drop` 삭제 실패→`ENGINE_LEFTOVER`→다음 `load` 재시도(실패 유지·읽지 않음, 성공 시 정리), 복원 이동이 대체하면 정상, 삭제+복원 동시 실패→`ROLLBACK_FAILED`→재시도 후 복구, `customOff` 공식 엔진 유지·외부 엔진 id 제거, `noteUpload` 문구·정리·절단, 남은 파일 상태 뒤 새 `take`가 상태를 비움.
 - **v0.3.8 미검증:** 위 변경은 `VrrTest v038`·`PacksFsTest` JVM 검사·코드 점검·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+## 숫자 입력 통일 · 절전 중 자동 재투표 중단 · 교차 패치 (v0.3.9)
+
+- **숫자 입력 칸 통일(`NumberField`·`Ui.NumberControl`):** `peak`/`min`/`user` 0~165(소수 5자리)·`oplus` 0~7·재투표 쿨다운 5~600초·페어링 6자리 코드·포트에 프리셋 버튼, `[−]`/`[+]` 1단위 스텝, 숫자 탭 키패드 편집, 빈 값·비숫자·범위 밖 값의 인라인 오류(`잘못된 값입니다 (허용 범위: …)`)와 적용/등록 차단을 적용했습니다. 스텝은 상자 안 숫자를 먼저 고칩니다(166 − → 165). `Vrr.validSettingValue`와 경계가 일치합니다.
+- **절전 정책:** `Vrr.shouldRevote(…, thermalPaused, powerSave)`가 절전 중 자동 재투표를 멈추고, 절전이 꺼지면 상태 없이 바로 재개합니다. `Broker.readPowerSave()`가 `settings get global low_power`(PowerManager 뒤의 설정)를 20초 캐시·비동기로 읽고, 앱은 `Link.send()`에 `PowerManager.isPowerSaveMode()` 힌트를 싣습니다. 절전 중 60Hz 상한 주의를 히어로 배지 접근성 설명과 Doctor 4번 행에 6개 언어로 노출합니다.
+- **교차 패치:** `Vrr.releasePageUrl`(이 저장소의 https github.com 릴리스 페이지만), `Vrr.downloadUrl`(공백·제어·백슬래시·끝점 호스트 거부), `Vrr.sanitizeReleaseNotes`(ANSI·제어·FORMAT 문자 제거, 줄 정리, 서로게이트 안전 자르기), `Glass.isTapWithin`(바 밖 떼기·슬롭 초과·다중 터치 취소), `Glass.scaleRectInside`(1.07× 알약을 바 안으로 클리핑), `Glass.readableWidthPx`(가로 본문 960dp 제한·가운데 정렬), `Ui.dialogHelp`(? 도움말 라이브 리전). `LiquidGlassDrawable.setAlpha()`는 해당 Drawable이 없어 적용 대상 아님.
+- **해외 동향(공개 자료 관찰):** 상류 qoqoqi 변경 없음(`2eb63c9`, PR #68·#66 댓글 0), LTPO-X-COS·OShin-Builds·ColorX·Macyear·dsk66625·Kangmori 변동 없음, OneOS 새 커밋 없음(2026-12-22 `9c8fb94`).
+- **회귀 테스트:** `VrrTest v039` — NumberField 상태/스텝/포맷/범위 문구, `validSettingValue` 일치, `shouldRevote` 절전 인자·`parseLowPower`, `heroBadgeDescription`·Doctor 행 4 절전 문구, `downloadUrl`/`releasePageUrl`/`sanitizeReleaseNotes`, `Glass.isTapWithin`/`scaleRectInside`/`readableWidthPx`/NaN 위치, 6개 언어 키·새 소식·출처. `PacksFsTest` 193검사 유지.
+- **v0.3.9 미검증:** 위 변경은 JVM 검사·코드 점검·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다. `settings get global low_power`가 OPD2515 adb 셸에서 읽히는지도 실기기 확인 전입니다.
