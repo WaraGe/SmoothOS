@@ -692,3 +692,13 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v054`(24,792검사 — 24,616 → +176), `UpdateFeedTest` 489검사(474 → +15), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31), 6개 언어 448문장 · `44 plans equal`.
 - **해외 동향(2026-12-29 23:00 KST 무렵 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`/`engine-3`(프리릴리스)/`v0.25` 유지로 v0.5.3 22:10 확인과 동일합니다. 나머지 저장소는 같은 날 v0.5.2가 21:45 KST에 확인한 결과(변동 없음)를 기준으로 합니다.
 - **v0.5.4 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+## v0.5.5 (2026-12-29): 실패 상세 기대/실제 SHA 앞부분 요약·TalkBack 진행 라이브 리전(10% / 1 MB)·600dp/1.3× 재검증·늦은 취소 중복 기록 수정
+
+- **실패 상세 SHA 앞부분 요약 (`UpdateFeed`, `UpdateHistory`, `Update`):** `Download`·`Prep`이 `wantSha`/`gotSha`를 싣고 `DownloadRecord.shaExpected`/`shaActual`(JSON `shaWant`/`shaGot`)로 저장해, `sha256 mismatch`·`digest-disagree` 상세에 `UpdateHistory.shaSummaryLine`(`SHA 기대 01234567… · 실제 fedcba98…`, `s_dl_detail_sha` 6개 언어)을 더합니다. `cleanSha`는 16진만 소문자로 최대 16자, `shaPrefix`는 앞 8자 + `…`(`SHA_PREFIX_CHARS = 8`) — 전체 해시·다른 문자열은 보이지 않습니다.
+- **진행률 TalkBack polite 라이브 리전 (`UpdateFeed.announceBucket`·`Progress.atBucket`·`Update.Snapshot.bucket`·`MainActivity.announceProgress`):** 크기를 알면 10%마다(0..10), 모르면 10진 1 MB마다(0..209) 버킷; `smoothUpdProgress`·`freshBusy`가 polite 라이브 리전이고 contentDescription은 새 버킷·재시도·취소 때만 바뀝니다.
+- **600dp 가로/태블릿 + 1.3× 예산 (`VrrTest v055`):** 받기 이력 행 2줄·TalkBack 4줄·통계/제목 1줄, 상세 제목 2줄·SHA 줄 1줄·본문 14줄, 아코디언 헤더 제목(셰브런+ⓘ 456dp) 2줄·360dp/1.15× 4줄 이내. `ic_info_outline.xml` 원형 ⓘ·48dp 행 전체 탭 유지.
+- **심층 감사:** 늦은 취소(`HAND_CANCELED`) 때 성공 기록과 취소 기록이 두 건 남던 문제를 성공 기록을 `hand()` 뒤로 옮겨 수정(단일 `finishedAt`), 경과 시간(`doneMs`)은 설치 세션 복사 전에 측정.
+- **해외 동향(2026-12-29 23시대 KST):** 상류 qoqoqi `2eb63c9`(2026-12-27)·PR #68·#66·#55·릴리스 변동 없음. **xizt159/LTPO-X-COS `7b0a167`(PR #44, 2026-12-29 22:41 KST, "optimize app, reduce background work, refactor UI and code")** 새 커밋, 릴리스는 v1.0.5 그대로. 나머지 저장소(tryptz `999feda`, OShin v17.1.3955, ColorX v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5, Kangmori v1.3.2) 변동 없음. `Stefan-Atanasov/pipa-cos17-port` v13(2026-12-18)의 OPPO donor는 OPD2515 `17.0.1.201(CN01)` 그대로.
+- **회귀:** `VrrTest v055`(25,202검사), `UpdateFeedTest` 536검사, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204.
+- **v0.5.5 미검증:** JVM 검사·소스 계약·라이브 프로브 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

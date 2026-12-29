@@ -80,6 +80,10 @@ public class MainActivity extends Activity {
     private LinearLayout whatsNew;
     private Button whatsNewClose;
     private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
+    // v0.5.5: polite live-region download progress lines (home + update card) and the last announced TalkBack bucket
+    private TextView freshBusy, smoothUpdProgress;
+    private int freshAnnounceBucket = -1, updAnnounceBucket = -1;
+    private String freshAnnounceNote = "", updAnnounceNote = "";
     private Button update, connect, adviceFix;
     private Ui.Row helpUsb, helpWifi;
     private RadioGroup mode, window;
@@ -268,6 +272,9 @@ public class MainActivity extends Activity {
 
     private void build() {
         updFilterReady = false;  // v0.5.0: the filter listener must not refresh the screen while it is being built
+        // v0.5.5: the views are recreated, so the last TalkBack bucket starts over
+        freshAnnounceBucket = updAnnounceBucket = -1;
+        freshAnnounceNote = updAnnounceNote = "";
         captureNumDrafts();  // v0.4.0: the fields about to be replaced hand their pending drafts over first
         captureTextDrafts();  // v0.4.2: the text fields about to be replaced hand their drafts over too
         wide = Ui.wide(this);
@@ -444,6 +451,12 @@ public class MainActivity extends Activity {
         freshTitle.setAccessibilityHeading(true);
         fresh.addView(freshTitle);
         freshHow = Ui.note(this, fresh, "", 4);
+        // v0.5.5: the download progress line is a polite live region — TalkBack reads only new 10% / 1 MB buckets
+        freshBusy = Ui.text(this, "", 14, Ui.DIM);
+        freshBusy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        fresh.addView(freshBusy);
+        Ui.gap(freshBusy, 4);
+        freshBusy.setVisibility(View.GONE);
         final LinearLayout both = Ui.actions(this, fresh);
         Ui.gap(both, 14);
         update = Ui.button(this, both, "", false);  // v0.3.4: primary only while connected (the one filled CTA on Home)
@@ -1321,6 +1334,12 @@ public class MainActivity extends Activity {
             Update.cancelDownload();
             refresh();
         });
+        // v0.5.5: the download progress line is a polite live region; the note below keeps the history.
+        smoothUpdProgress = Ui.text(this, "", 14, Ui.TEXT);
+        smoothUpdProgress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        f7.addView(smoothUpdProgress);
+        Ui.gap(smoothUpdProgress, 6);
+        smoothUpdProgress.setVisibility(View.GONE);
         smoothUpd = Ui.note(this, f7, "", 6);
         // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
         // the selected state). Hidden while there is no history.
@@ -2239,6 +2258,22 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.5.5 (PadCTS v1.3.15 parity): one download progress line of a polite live region. The visible text follows
+     * every percent step, but the view's contentDescription — the text TalkBack reads when a live region changes —
+     * is replaced only when the announcement bucket (10% with a known size, 1 MB without one) changes or `force` is
+     * true (a new retry notice / canceling sentence). Returns the bucket to remember as the last announced one.
+     */
+    private static int announceProgress(TextView v, String text, int bucket, boolean force, int last) {
+        if (v == null) return last;
+        if (!text.contentEquals(v.getText())) v.setText(text);
+        if (force || bucket != last) {
+            if (!text.contentEquals(String.valueOf(v.getContentDescription()))) v.setContentDescription(text);
+            return bucket;
+        }
+        return last;
+    }
+
+    /**
      * v0.5.3: draws the update card's recent download history as rows under the filter chips — a title, successful
      * lines as captions, failed lines as 48 dp tappable rows that open the failure detail dialog, then the rate-limit
      * trend and the success-rate/average line. Rebuilt only when the records, the filter or the language change (the
@@ -2849,8 +2884,7 @@ public class MainActivity extends Activity {
             }
         }
         String up;
-        if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
-                + (Update.problem.isEmpty() ? "" : "\n" + Update.problem);  // v0.5.3: the retry notice sits on its own line
+        if (Update.busy) up = "";  // v0.5.5: the busy line lives in the polite-live-region smoothUpdProgress above
         else if (Update.checking) up = Lang.s("s_reading");
         else if (!Update.problem.isEmpty()) up = Update.problem;
         else if (Update.checked.equals("newer")) {
@@ -2863,6 +2897,25 @@ public class MainActivity extends Activity {
         else if (Update.checked.equals("same")) up = Lang.f("s_update_latest", Update.installed(this));
         else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + UpdateHistory.reasonText(Update.why);
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
+        // v0.5.5: progress line (polite live region) — the visible text follows every percent, the contentDescription
+        // TalkBack reads changes only when the announcement bucket (10% / 1 MB) changes or the note differs.
+        if (smoothUpdProgress != null) {
+            Ui.show(smoothUpdProgress, Update.busy);
+            if (Update.busy) {
+                final String note = Update.cancelRequested ? Lang.s("s_dl_canceling") : Update.problem;
+                final String ptext = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
+                        + (note.isEmpty() ? "" : "\n" + note);
+                final boolean force = !note.equals(updAnnounceNote);
+                updAnnounceNote = note;
+                updAnnounceBucket = announceProgress(smoothUpdProgress, ptext, snap.bucket, force, updAnnounceBucket);
+            } else {
+                updAnnounceBucket = -1;
+                updAnnounceNote = "";
+                if (smoothUpdProgress.getText().length() > 0) smoothUpdProgress.setText("");
+                // v0.5.5: drop the stale spoken progress too, so a focused line never reads the last download's %.
+                if (smoothUpdProgress.getContentDescription() != null) smoothUpdProgress.setContentDescription(null);
+            }
+        }
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
@@ -2874,7 +2927,7 @@ public class MainActivity extends Activity {
             if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         }
         final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
-        if (!updHistory.isEmpty()) up += "\n" + updHistory;
+        if (!updHistory.isEmpty()) up = up.isEmpty() ? updHistory : up + "\n" + updHistory;
         // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
         // v0.5.3: the update card draws the history as rows under the chips — failed rows open the detail dialog.
@@ -2886,7 +2939,7 @@ public class MainActivity extends Activity {
         renderDownloadRows(dlRecords);
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
-        if (!updInstall.isEmpty()) up += "\n" + updInstall;
+        if (!updInstall.isEmpty()) up = up.isEmpty() ? updInstall : up + "\n" + updInstall;
         Ui.say(smoothUpd, up);
         if (smoothUpdHistClear != null) {
             final boolean hasHist = !updRecords.isEmpty();
@@ -3907,7 +3960,25 @@ public class MainActivity extends Activity {
         final String downloading = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
         final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend (home card has no filter chips)
-        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
+        // v0.5.5: the progress line is its own polite live region; the note keeps the hint, history and install result.
+        final String hint = waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.");
+        final String how = (!Update.busy && !Update.problem.isEmpty()) ? Update.problem : hint;
+        Ui.say(freshHow, how + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
+        if (freshBusy != null) {
+            Ui.show(freshBusy, Update.busy);
+            if (Update.busy) {
+                final String note = Update.cancelRequested ? Lang.s("s_dl_canceling") : Update.problem;
+                final String ptext = downloading + (note.isEmpty() ? "" : "\n" + note);
+                final boolean force = !note.equals(freshAnnounceNote);
+                freshAnnounceNote = note;
+                freshAnnounceBucket = announceProgress(freshBusy, ptext, snap.bucket, force, freshAnnounceBucket);
+            } else {
+                freshAnnounceBucket = -1;
+                freshAnnounceNote = "";
+                if (freshBusy.getText().length() > 0) freshBusy.setText("");
+                if (freshBusy.getContentDescription() != null) freshBusy.setContentDescription(null);
+            }
+        }
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);
         // v0.5.3: [다운로드 취소] beside the Home update button only while the download (or its retry pause) runs

@@ -1634,6 +1634,114 @@ public class UpdateFeedTest {
             } finally {
                 deleteTree(wDir);
             }
+
+            // 20) v0.5.5: announceBucket (10% / 1 MB), Progress.atBucket, and the expected / received SHA-256 carried
+            // on a checksum mismatch (Download / Prep / failure detail)
+            is(UpdateFeed.ANNOUNCE_PERCENT_STEP, 10, "v0.5.5 the announcement percent step is 10");
+            is(UpdateFeed.ANNOUNCE_BYTE_STEP, 1_000_000L, "v0.5.5 the announcement byte step is 1 MB (decimal)");
+            is(UpdateFeed.ANNOUNCE_MAX_MB, 209, "v0.5.5 the unknown-size bucket cap is 209 MB (the 200 MiB APK bound)");
+            is(UpdateFeed.announceBucket(0L, 1_000_000L), 0, "v0.5.5 known total: 0% is bucket 0");
+            is(UpdateFeed.announceBucket(99_999L, 1_000_000L), 0, "v0.5.5 known total: 9.9% is bucket 0");
+            is(UpdateFeed.announceBucket(100_000L, 1_000_000L), 1, "v0.5.5 known total: 10% is bucket 1");
+            is(UpdateFeed.announceBucket(999_999L, 1_000_000L), 9, "v0.5.5 known total: 99.9% is bucket 9");
+            is(UpdateFeed.announceBucket(1_000_000L, 1_000_000L), 10, "v0.5.5 known total: 100% is bucket 10");
+            is(UpdateFeed.announceBucket(5_000_000L, 1_000_000L), 10, "v0.5.5 known total: past the total caps at bucket 10");
+            is(UpdateFeed.announceBucket(-50L, 1_000_000L), 0, "v0.5.5 a negative count counts as 0");
+            is(UpdateFeed.announceBucket(0L, -1L), 0, "v0.5.5 unknown total: 0 bytes is bucket 0");
+            is(UpdateFeed.announceBucket(999_999L, 0L), 0, "v0.5.5 unknown total: 999,999 bytes is still bucket 0");
+            is(UpdateFeed.announceBucket(1_000_000L, -1L), 1, "v0.5.5 unknown total: 1 MB is bucket 1");
+            is(UpdateFeed.announceBucket(1_399_012L, -1L), 1, "v0.5.5 unknown total: 1,399,012 bytes is bucket 1");
+            is(UpdateFeed.announceBucket(2_500_000L, -1L), 2, "v0.5.5 unknown total: 2.5 MB is bucket 2");
+            is(UpdateFeed.announceBucket(Long.MAX_VALUE, -1L), 209, "v0.5.5 unknown total: Long.MAX_VALUE caps at 209");
+            is(UpdateFeed.announceBucket(-10L, -1L), 0, "v0.5.5 unknown total: a negative count counts as 0");
+            final int[] defaultCalls = {0};
+            final UpdateFeed.Progress defaultProgress = (percent, attempt) -> defaultCalls[0]++;
+            defaultProgress.atBucket(50, 1, 5);
+            is(defaultCalls[0], 1, "v0.5.5 the default atBucket delegates to the two-argument at()");
+
+            try (Rig rig55 = new Rig()) {
+                final java.io.File part55 = rig55.fs.file("SmoothOS-9.9.9.apk.part");
+                final String goodHex = UpdateFeed.sha256Hex(ASCII_APK.getBytes(StandardCharsets.UTF_8));
+                final String wrongHex = "00".repeat(32);
+                s.on("/safe/apk/v55.apk", 200, null, ASCII_APK);
+                UpdateFeed.Download mm = UpdateFeed.downloadApk(base + "/safe/apk/v55.apk", part55, 2048, wrongHex, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", null);
+                no(mm.ok, "v0.5.5 a checksum mismatch is not ok");
+                is(mm.why, "sha256 mismatch", "v0.5.5 the short reason token stays sha256 mismatch");
+                is(mm.wantSha, wrongHex, "v0.5.5 the mismatch carries the expected SHA-256");
+                is(mm.gotSha, goodHex, "v0.5.5 the mismatch carries the received SHA-256");
+                UpdateFeed.Download ok55 = UpdateFeed.downloadApk(base + "/safe/apk/v55.apk", part55, 2048, goodHex, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", null);
+                yes(ok55.ok && ok55.wantSha.isEmpty() && ok55.gotSha.isEmpty(), "v0.5.5 a matching download carries no mismatch digests");
+                s.onSeq("/safe/apk/v55seq.apk", FakeServer.reply(500, "x"), FakeServer.reply(200, ASCII_APK));
+                UpdateFeed.Download allMm = UpdateFeed.downloadWithRetries(base + "/safe/apk/v55seq.apk", part55, 2048, wrongHex,
+                        2, 3000, 5, UpdateFeedTest::open, rule, "refused", null, null, ms -> { });
+                no(allMm.ok, "v0.5.5 retries ending in a checksum mismatch fail");
+                is(allMm.why, "sha256 mismatch", "v0.5.5 the final reason is the mismatch");
+                is(allMm.attempts, 2, "v0.5.5 both tries ran");
+                is(allMm.wantSha, wrongHex, "v0.5.5 the retried mismatch keeps the expected SHA-256");
+                is(allMm.gotSha, goodHex, "v0.5.5 the retried mismatch keeps the received SHA-256");
+                UpdateFeed.Prep prep55 = UpdateFeed.prepareApk(rig55.dir(), "9.9.9", true, wrongHex, base + "/safe/apk/v55.apk",
+                        2048, 1, 3000, 5, UpdateFeedTest::open, rule, "refused", rig55.fs, null, null, null);
+                no(prep55.ok, "v0.5.5 prepareApk fails on a checksum mismatch");
+                is(prep55.why, "sha256 mismatch", "v0.5.5 prepareApk keeps the mismatch token");
+                is(prep55.wantSha, wrongHex, "v0.5.5 prepareApk carries the expected SHA-256");
+                is(prep55.gotSha, goodHex, "v0.5.5 prepareApk carries the received SHA-256");
+                no(rig55.fs.has("SmoothOS-9.9.9.apk") || rig55.fs.has("SmoothOS-9.9.9.apk.part") || rig55.fs.has("SmoothOS-9.9.9.apk.part.dl"),
+                        "v0.5.5 a mismatch leaves no APK or temp file behind");
+                Lang.set("ko");
+                final String rawRec55 = UpdateHistory.appendDownload("", false, 1798547500000L, prep55.why, 950L, prep55.attempts,
+                        prep55.wantSha, prep55.gotSha);
+                final java.util.List<UpdateHistory.DownloadRecord> recs55 = UpdateHistory.parseDownloads(rawRec55);
+                yes(recs55.size() == 1, "v0.5.5 the mismatch record from prepareApk parses");
+                final String detail55 = UpdateHistory.downloadDetailMessage(recs55.get(0));
+                yes(detail55.contains("00000000\u2026") && detail55.contains(goodHex.substring(0, 8) + "\u2026"),
+                        "v0.5.5 the failure detail shows the masked expected / received prefixes: " + detail55);
+                no(detail55.contains(wrongHex) || detail55.contains(goodHex), "v0.5.5 the failure detail hides the full digests");
+
+                // known Content-Length: one progress event per percent change, atBucket only for a new 10% bucket
+                final String big = "A".repeat(1_048_576);
+                s.on("/safe/apk/v55big.apk", 200, null, big);
+                final List<String> at55 = new ArrayList<>(), bucket55 = new ArrayList<>();
+                final UpdateFeed.Progress pr55 = new UpdateFeed.Progress() {
+                    @Override public void at(int percent, int attempt) { at55.add(percent + "@" + attempt); }
+                    @Override public void atBucket(int percent, int attempt, int bucket) { bucket55.add(bucket + ":" + percent + "@" + attempt); }
+                };
+                final UpdateFeed.Download bigGot = UpdateFeed.downloadApk(base + "/safe/apk/v55big.apk", part55, 2_000_000, null,
+                        15000, 5, UpdateFeedTest::open, rule, "refused", pr55);
+                is(bigGot.why, "integrity", "v0.5.5 the 1 MB fixture is downloaded fully and then rejected as not an APK");
+                is(bucket55.size(), 11, "v0.5.5 a known 1 MB body announces 11 buckets (0..10): " + bucket55);
+                final StringBuilder wantBuckets = new StringBuilder();
+                for (int i = 0; i <= 10; ++i) { if (i > 0) wantBuckets.append(','); wantBuckets.append(i); }
+                final StringBuilder gotBuckets = new StringBuilder();
+                for (int i = 0; i < bucket55.size(); ++i) {
+                    final String b = bucket55.get(i);
+                    if (i > 0) gotBuckets.append(',');
+                    gotBuckets.append(b.substring(0, b.indexOf(':')));
+                }
+                is(gotBuckets.toString(), wantBuckets.toString(), "v0.5.5 atBucket is called in ascending order 0..10");
+                yes(bucket55.get(0).startsWith("0:") && bucket55.get(10).startsWith("10:99@1"),
+                        "v0.5.5 the first bucket is 0 and the last is bucket 10 at 99%: " + bucket55);
+                yes(at55.size() >= 1, "v0.5.5 percent steps inside an existing bucket use at(), not atBucket: " + at55);
+                yes(at55.size() + bucket55.size() >= 16, "v0.5.5 every 64 KB chunk gives one progress event (no duplicates): " + at55.size() + "+" + bucket55.size());
+
+                // unknown Content-Length (chunked): no percent, a new bucket only at each decimal MB
+                final String huge = "A".repeat(1_500_000);
+                s.onChunked("/safe/apk/v55huge.apk", 200, huge);
+                final List<String> at55u = new ArrayList<>(), bucket55u = new ArrayList<>();
+                final UpdateFeed.Progress pr55u = new UpdateFeed.Progress() {
+                    @Override public void at(int percent, int attempt) { at55u.add(percent + "@" + attempt); }
+                    @Override public void atBucket(int percent, int attempt, int bucket) { bucket55u.add(bucket + ":" + percent + "@" + attempt); }
+                };
+                final UpdateFeed.Download hugeGot = UpdateFeed.downloadApk(base + "/safe/apk/v55huge.apk", part55, 2_000_000, null,
+                        15000, 5, UpdateFeedTest::open, rule, "refused", pr55u);
+                no(hugeGot.ok, "v0.5.5 the 1.5 MB chunked fixture is not an APK");
+                is(hugeGot.why, "integrity", "v0.5.5 the 1.5 MB chunked fixture is downloaded fully and rejected as not an APK");
+                is(bucket55u.size(), 2, "v0.5.5 an unknown-size 1.5 MB body announces buckets 0 and 1 only: " + bucket55u);
+                yes(bucket55u.get(0).startsWith("0:0@1") && bucket55u.get(1).startsWith("1:0@1"),
+                        "v0.5.5 the unknown-size buckets step at 1 MB with no percent: " + bucket55u);
+                is(at55u.size(), 0, "v0.5.5 an unknown-size body never reports a percent step");
+            }
         }
         System.out.println("update feed ok (" + checks + " checks)");
     }

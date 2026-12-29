@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.4";
+    static final String VERSION = "0.5.5";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -54,24 +54,41 @@ public class Update extends JobService {
      */
     static final class Snapshot {
         final int percent, attempt;
+        /**
+         * v0.5.5: the TalkBack announcement bucket of this progress (10% / 1 MB, {@link UpdateFeed#announceBucket}),
+         * -1 before the first try and when idle. The card announces the progress only when this changes, so TalkBack
+         * does not read out every percent step.
+         */
+        final int bucket;
 
-        Snapshot(int percent, int attempt) {
+        Snapshot(int percent, int attempt, int bucket) {
             this.percent = percent;
             this.attempt = attempt;
+            this.bucket = bucket;
         }
     }
 
-    private static volatile Snapshot snapshot = new Snapshot(-1, 0);
+    private static volatile Snapshot snapshot = new Snapshot(-1, 0, -1);
 
     /** v0.5.4: the current progress snapshot (never null). */
     static Snapshot snapshot() {
         final Snapshot s = snapshot;
-        return s == null ? new Snapshot(-1, 0) : s;
+        return s == null ? new Snapshot(-1, 0, -1) : s;
     }
 
-    /** v0.5.4: the only way the worker publishes progress — both fields change together. */
+    /**
+     * v0.5.4: the only way the worker publishes progress — both fields change together.
+     * v0.5.5: keeps the announcement bucket of the current snapshot while a download is active and resets it to -1
+     * when the progress goes idle (percent < 0), so the next download announces from its first bucket again.
+     */
     private static void setProgress(int percent, int attempt) {
-        snapshot = new Snapshot(percent, attempt);
+        final Snapshot prev = snapshot();
+        snapshot = new Snapshot(percent, attempt, percent < 0 ? -1 : prev.bucket);
+    }
+
+    /** v0.5.5: progress and the TalkBack announcement bucket in one immutable write. */
+    private static void setProgress(int percent, int attempt, int bucket) {
+        snapshot = new Snapshot(percent, attempt, bucket);
     }
     /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
     static volatile Thread downloadWorker;
@@ -428,6 +445,12 @@ public class Update extends JobService {
      * fallback for a preference written by v0.5.0.
      */
     private static void recordDownload(Context c, boolean ok, String why, long elapsedMs, int attempts) {
+        recordDownload(c, ok, why, elapsedMs, attempts, "", "");
+    }
+
+    /** v0.5.5: the same with the expected / received SHA-256 of a checksum failure ("" for every other result). */
+    private static void recordDownload(Context c, boolean ok, String why, long elapsedMs, int attempts,
+            String wantSha, String gotSha) {
         if (c == null) return;
         try {
             final long now = System.currentTimeMillis();
@@ -443,7 +466,7 @@ public class Update extends JobService {
                         .putString(UpdateHistory.KEY_DOWNLOAD_MSG, UpdateHistory.sanitizeError(msg)).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
                         .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries)
                         .putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,
-                                UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries))
+                                UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries, wantSha, gotSha))
                         .apply();
             }
         } catch (RuntimeException ignored) {
@@ -673,7 +696,7 @@ public class Update extends JobService {
             if (busy || v == null || News.tagVersion(v) == null) return;
             busy = true;
             waitingUntil = 0;
-            setProgress(0, 0);  // v0.5.4: one immutable snapshot instead of two racing fields
+            setProgress(0, 0, -1);  // v0.5.4: one immutable snapshot; v0.5.5: a fresh announcement bucket
             cancelRequested = false;  // v0.5.3: a fresh download starts uncancelled
         }
         problem = "";
@@ -688,6 +711,8 @@ public class Update extends JobService {
             final File dir = new File(app.getCacheDir(), "updates");
             final File apk = new File(dir, UpdateFeed.apkName(v));
             UpdateFeed.Prep prep = null;  // v0.5.3: the real try count for the download record even when an exception ends the worker
+            // v0.5.5: the expected / received SHA-256 of a final checksum failure, for the failure detail's short line.
+            String shaExpected = "", shaActual = "";
             try {
                 // v0.5.3: a cancel pressed before the worker started is remembered and stops it on its first line.
                 if (cancelRequested) Thread.currentThread().interrupt();
@@ -714,8 +739,11 @@ public class Update extends JobService {
                 // agree (a swapped asset cannot pass), and when only the digest is known it becomes the expected
                 // checksum instead of downloading unverified.
                 final String digestSha = UpdateFeed.parseDigest(prefs(app).getString("latestApkDigest", ""));
-                if (!digestSha.isEmpty() && !wantSha.isEmpty() && !digestSha.equals(wantSha.toLowerCase(java.util.Locale.ROOT)))
+                if (!digestSha.isEmpty() && !wantSha.isEmpty() && !digestSha.equals(wantSha.toLowerCase(java.util.Locale.ROOT))) {
+                    shaExpected = digestSha;  // v0.5.5: API digest vs the published .sha256 asset
+                    shaActual = wantSha.toLowerCase(java.util.Locale.ROOT);
                     throw new IOException("digest-disagree");
+                }
                 final String expectSha = wantSha.isEmpty() ? digestSha : wantSha;
                 final boolean needSha = shaListed || !expectSha.isEmpty();
                 // v0.4.6: directory setup, cleanup, cache reuse / corrupt-cache discard, the retry loop, size cap,
@@ -723,9 +751,16 @@ public class Update extends JobService {
                 // UpdateFeed.prepareApk (pinned by UpdateFeedTest on a fake filesystem and a local fake server).
                 prep = UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK, 3, 15000,
                         Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url", UpdateFeed.DISK_FS,
-                        (p, a) -> {
-                            if (!cancelRequested) {  // v0.5.3: a late progress after [다운로드 취소] never overwrites the card
-                                setProgress(p, a);
+                        new UpdateFeed.Progress() {
+                            @Override public void at(int p, int a) {
+                                if (!cancelRequested) {  // v0.5.3: a late progress after [다운로드 취소] never overwrites the card
+                                    setProgress(p, a);
+                                }
+                            }
+
+                            @Override public void atBucket(int p, int a, int bucket) {
+                                // v0.5.5: progress together with its TalkBack announcement bucket (10% / 1 MB)
+                                if (!cancelRequested) setProgress(p, a, bucket);
                             }
                         },
                         new UpdateFeed.Retry() {
@@ -750,19 +785,25 @@ public class Update extends JobService {
                     // retry loop already stopped after the first try (UpdateFeed.isSpace).
                     // v0.4.9: every download failure (space, checksum, sha256 mismatch, too large, HTTP 403/404, …)
                     // goes through the same six-language classifier (UpdateHistory.downloadProblem / reasonText).
+                    // v0.5.5: a final sha256 mismatch carries both digests for the failure detail's short line.
+                    shaExpected = prep.wantSha == null ? "" : prep.wantSha;
+                    shaActual = prep.gotSha == null ? "" : prep.gotSha;
                     throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
                 }
                 // v0.5.4: a cancel that arrived as the download finished must not open the installer screen.
                 if (cancelRequested || Thread.currentThread().isInterrupted()) throw new IOException("interrupted");
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
-                setProgress(100, prep.attempts);
-                recordDownload(app, true, "", elapsedMs(startedNanos), prep.attempts);
+                setProgress(100, prep.attempts, 10);  // v0.5.5: 100% is its own full announcement bucket
+                // v0.5.5 audit: the success record is written only after hand() ruled out a late cancel — before, a
+                // cancel during the installer copy left BOTH a success record and a canceled record for one attempt.
+                final long doneMs = elapsedMs(startedNanos);  // the download's own time, not the installer copy
                 final int handed = hand(app, apk);
                 if (handed == HAND_CANCELED) {
                     // v0.5.4: [다운로드 취소] arrived while the APK was being copied to the installer session — the
                     // session is abandoned, the verified APK stays in the cache and the card says it was canceled.
                     throw new IOException("interrupted");
                 }
+                recordDownload(app, true, "", doneMs, prep.attempts, "", "");
                 if (handed != HAND_OPENED) {
                     // v0.4.7: the .prev backup is never moved back over the APK slot after a failed hand(); the freshly
                     // verified APK stays for a retry (reused without a new download) and only an unusable slot goes.
@@ -776,7 +817,7 @@ public class Update extends JobService {
                 if (canceled) problem = Lang.s("s_dl_canceled");
                 else problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence
                 recordDownload(app, false, canceled ? "interrupted" : why, elapsedMs(startedNanos),
-                        prep != null ? prep.attempts : Math.max(0, snapshot().attempt));
+                        prep != null ? prep.attempts : Math.max(0, snapshot().attempt), shaExpected, shaActual);
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 // v0.5.2 audit: only a regular file or the link itself is removed (never a directory/special).
                 try {

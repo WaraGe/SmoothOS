@@ -24,6 +24,10 @@ final class UpdateHistory {
     static final int MAX_ERROR_CHARS = 120;
     /** v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): longest failure detail kept for the detail dialog (400, surrogate safe). */
     static final int MAX_DETAIL_CHARS = 400;
+    /** v0.5.5: how many leading hex digits of an expected / actual SHA-256 the failure detail shows. */
+    static final int SHA_PREFIX_CHARS = 8;
+    /** v0.5.5: the most hex digits kept for one stored expected / actual SHA-256. */
+    static final int MAX_SHA_STORE_CHARS = 16;
     /**
      * Stored history text longer than this is treated as damaged and not read.
      * v0.5.0 audit: with five records the worst valid value is 5 x (41 JSON chars + 120 chars escaped to 6 chars each
@@ -121,6 +125,41 @@ final class UpdateHistory {
      */
     static String sanitizeError(String raw) {
         return clipClean(sanitizeBase(raw), MAX_ERROR_CHARS);
+    }
+
+    /**
+     * v0.5.5: cleans one expected or received SHA-256 — only hex digits are kept (lower-cased) and at most
+     * MAX_SHA_STORE_CHARS of them, so a tampered or foreign string can never smuggle anything else into the
+     * failure detail or the stored history. "" when there is no hex digit at all.
+     */
+    static String cleanSha(String raw) {
+        if (raw == null) return "";
+        final StringBuilder b = new StringBuilder(MAX_SHA_STORE_CHARS);
+        for (int i = 0; i < raw.length() && b.length() < MAX_SHA_STORE_CHARS; ++i) {
+            final char c = Character.toLowerCase(raw.charAt(i));
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) b.append(c);
+        }
+        return b.toString();
+    }
+
+    /**
+     * v0.5.5: the short front summary of one SHA-256 — its first SHA_PREFIX_CHARS hex digits plus one ellipsis (the
+     * rest is masked) — or "" when there is no hex digit. Always at most SHA_PREFIX_CHARS + 1 characters.
+     */
+    static String shaPrefix(String raw) {
+        final String hex = cleanSha(raw);
+        if (hex.isEmpty()) return "";
+        return hex.substring(0, Math.min(SHA_PREFIX_CHARS, hex.length())) + "\u2026";
+    }
+
+    /**
+     * v0.5.5: one summary line comparing the expected and the received SHA-256 prefixes ("SHA 기대 a1b2c3d4… ·
+     * 실제 9f8e7d6c…", six languages), or "" when either side is missing so no partial line is ever shown.
+     */
+    static String shaSummaryLine(String expected, String actual) {
+        final String e = shaPrefix(expected), a = shaPrefix(actual);
+        if (e.isEmpty() || a.isEmpty()) return "";
+        return Lang.f("s_dl_detail_sha", e, a);
     }
 
     /**
@@ -785,12 +824,20 @@ final class UpdateHistory {
         final String detail;
         final long elapsedMs;
         final int attempts;
+        /** v0.5.5: cleaned hex prefixes (up to MAX_SHA_STORE_CHARS) of the expected / received SHA-256 of a checksum
+         *  failure, "" for every other result. Shown as a short masked line in the failure detail. */
+        final String shaExpected, shaActual;
 
         DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts) {
-            this(ok, atMs, error, elapsedMs, attempts, error);
+            this(ok, atMs, error, elapsedMs, attempts, error, "", "");
         }
 
         DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts, String detail) {
+            this(ok, atMs, error, elapsedMs, attempts, detail, "", "");
+        }
+
+        DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts, String detail,
+                String shaExpected, String shaActual) {
             this.ok = ok;
             this.atMs = atMs;
             this.error = error == null ? "" : error;
@@ -798,6 +845,8 @@ final class UpdateHistory {
             this.detail = ok ? "" : (d.isEmpty() ? this.error : d);
             this.elapsedMs = elapsedMs;
             this.attempts = attempts;
+            this.shaExpected = ok ? "" : cleanSha(shaExpected);
+            this.shaActual = ok ? "" : cleanSha(shaActual);
         }
 
         boolean hasError() {
@@ -829,6 +878,7 @@ final class UpdateHistory {
                 if (n == null || n.kind != 'o') continue;
                 final Vrr.Node okN = n.obj.get("ok"), atN = n.obj.get("at"), errN = n.obj.get("error");
                 final Vrr.Node msN = n.obj.get("ms"), tryN = n.obj.get("try"), detailN = n.obj.get("detail");
+                final Vrr.Node shaWantN = n.obj.get("shaWant"), shaGotN = n.obj.get("shaGot");
                 if (okN == null || okN.kind != 'b' || atN == null || atN.kind != 'n' || atN.num == null) continue;
                 final long at;
                 try {
@@ -856,7 +906,9 @@ final class UpdateHistory {
                     } catch (NumberFormatException ignored) {
                     }
                 }
-                out.add(new DownloadRecord(ok, at, err, ms, tries, detail));
+                out.add(new DownloadRecord(ok, at, err, ms, tries, detail,
+                        !ok && shaWantN != null && shaWantN.kind == 's' ? cleanSha(shaWantN.str) : "",
+                        !ok && shaGotN != null && shaGotN.kind == 's' ? cleanSha(shaGotN.str) : ""));
             }
         } catch (Vrr.Bad | RuntimeException e) {
             return new ArrayList<>();
@@ -870,12 +922,18 @@ final class UpdateHistory {
      * unknown (-1 / 0); a damaged old value is ignored instead of throwing.
      */
     static String appendDownload(String raw, boolean ok, long atMs, String error, long elapsedMs, int attempts) {
+        return appendDownload(raw, ok, atMs, error, elapsedMs, attempts, "", "");
+    }
+
+    /** v0.5.5: the same plus the expected / received SHA-256 of a checksum failure (hex-only, capped; "" otherwise). */
+    static String appendDownload(String raw, boolean ok, long atMs, String error, long elapsedMs, int attempts,
+            String shaExpected, String shaActual) {
         final List<DownloadRecord> prev = parseDownloads(raw);
         final List<DownloadRecord> all = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
         if (atMs > 0L && atMs <= MAX_AT_MS) {
             // v0.5.3: the card error (120) and the detail dialog text (400) are both derived from the raw reason here.
             all.add(new DownloadRecord(ok, atMs, ok ? "" : sanitizeError(error), validElapsed(elapsedMs), validAttempts(attempts),
-                    ok ? "" : sanitizeDetail(error)));
+                    ok ? "" : sanitizeDetail(error), ok ? "" : cleanSha(shaExpected), ok ? "" : cleanSha(shaActual)));
         }
         for (DownloadRecord r : prev) {
             if (all.size() >= MAX_DOWNLOAD_RECORDS) break;
@@ -891,6 +949,9 @@ final class UpdateHistory {
                     .append(r.attempts);
             // v0.5.3: "detail" is written only when it differs from the 120-char error (old records read through error).
             if (!r.ok && !r.detail.equals(r.error)) b.append(",\"detail\":").append(Vrr.q(r.detail));
+            // v0.5.5: the checksum digests are written only when present (old records simply lack the keys).
+            if (!r.ok && !r.shaExpected.isEmpty()) b.append(",\"shaWant\":").append(Vrr.q(r.shaExpected));
+            if (!r.ok && !r.shaActual.isEmpty()) b.append(",\"shaGot\":").append(Vrr.q(r.shaActual));
             b.append('}');
         }
         return b.append(']').toString();
@@ -907,7 +968,7 @@ final class UpdateHistory {
         final List<DownloadRecord> out = new ArrayList<>(1);
         if (legacyAt > 0L && legacyAt <= MAX_AT_MS) {
             out.add(new DownloadRecord(legacyOk, legacyAt, legacyOk ? "" : sanitizeError(legacyMsg),
-                    validElapsed(legacyMs), validAttempts(legacyTries), legacyOk ? "" : sanitizeDetail(legacyMsg)));
+                    validElapsed(legacyMs), validAttempts(legacyTries), legacyOk ? "" : sanitizeDetail(legacyMsg), "", ""));
         }
         return out;
     }
@@ -1050,6 +1111,9 @@ final class UpdateHistory {
         if (reason.isEmpty()) reason = sanitizeDetail(r.error);
         b.append("\n\n").append(Lang.s("s_dl_detail_reason")).append('\n')
                 .append(reason.isEmpty() ? Lang.s("s_dl_detail_no_reason") : reason);
+        // v0.5.5: a checksum mismatch adds one short line with the masked expected / actual SHA-256 prefixes.
+        final String shaLine = shaSummaryLine(r.shaExpected, r.shaActual);
+        if (!shaLine.isEmpty()) b.append("\n\n").append(shaLine);
         final String next = downloadNextAction(r.error);
         if (!next.isEmpty()) b.append("\n\n").append(Lang.s("s_dl_detail_next")).append('\n').append(next);
         return b.toString();

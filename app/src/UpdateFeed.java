@@ -419,6 +419,27 @@ final class UpdateFeed {
      */
     static final int CANCEL_POLL_MS = 250;
 
+    /**
+     * v0.5.5 (PadCTS v1.3.15 parity): TalkBack announcement bucket of a download in flight. With a known total
+     * (Content-Length) a new bucket starts every 10% (0..10, 100% = 10); without one the bucket advances once per
+     * decimal megabyte (1 MB = 1,000,000 bytes, 0..209, the 200 MB APK cap). done is clamped below at 0; a negative or
+     * zero total means unknown. The UI announces only when this number changes, so TalkBack reads at most ~11 times
+     * per download with a known size instead of every percent step.
+     */
+    static final int ANNOUNCE_PERCENT_STEP = 10;
+    static final long ANNOUNCE_BYTE_STEP = 1_000_000L;
+    static final int ANNOUNCE_MAX_MB = (int) (MAX_APK / ANNOUNCE_BYTE_STEP);  // 209 for the 200 MiB APK bound
+
+    static int announceBucket(long done, long total) {
+        final long d = Math.max(0L, done);
+        if (total > 0L) {
+            final long p = d >= total ? 100L : Math.min(100L, d * 100L / total);
+            return (int) Math.min(10L, p / ANNOUNCE_PERCENT_STEP);
+        }
+        final long mb = d / ANNOUNCE_BYTE_STEP;
+        return (int) Math.max(0L, Math.min((long) ANNOUNCE_MAX_MB, mb));
+    }
+
     /** v0.5.4: end-of-body marker handed from the body reader helper to the download thread. */
     private static final Object BODY_END = new Object();
 
@@ -591,11 +612,21 @@ final class UpdateFeed {
         String why = "";
         long bytes;
         int attempts;
+        /** v0.5.5: the expected and the received SHA-256 (lower-case 64 hex) of a "sha256 mismatch" try, else "". */
+        String wantSha = "", gotSha = "";
     }
 
     /** v0.4.5: progress of one APK download try: 0..99 percent and the 1-based try number. */
     interface Progress {
         void at(int percent, int attempt);
+
+        /**
+         * v0.5.5: the same progress with its TalkBack announcement bucket ({@link #announceBucket(long, long)}).
+         * Called only when the bucket changes; the default keeps every older two-argument callback working unchanged.
+         */
+        default void atBucket(int percent, int attempt, int bucket) {
+            at(percent, attempt);
+        }
     }
 
     /** v0.4.5: called after a failed try right before the pause (try number, reason, pause in ms). */
@@ -750,6 +781,7 @@ final class UpdateFeed {
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             long n = 0;
             int last = -1;
+            int lastBucket = -1;  // v0.5.5: last TalkBack announcement bucket handed to progress.atBucket
             final InputStream in = h.getInputStream();
             final HttpURLConnection conn = h;
             // v0.5.4: the blocking body read runs on a daemon helper that hands 64 KB chunks over a small queue; the
@@ -834,11 +866,20 @@ final class UpdateFeed {
                         out.write(chunk);
                         md.update(chunk);
                         n += chunk.length;
-                        if (declared > 0L) {
-                            final int p = (int) Math.min(100L, n * 100L / declared);
-                            if (p != last) {
-                                last = p;
-                                if (progress != null) progress.at(Math.max(0, Math.min(99, p)), d.attempts);
+                        // v0.5.5 (PadCTS v1.3.15 parity): the visible percent still updates every step, and the
+                        // TalkBack announcement bucket (10% with a known total, 1 MB without one) is handed over when
+                        // it changes, so a screen reader does not read out every percent step.
+                        final int p = declared > 0L ? (int) Math.min(100L, n * 100L / declared) : 0;
+                        final int bucket = announceBucket(n, declared);
+                        final boolean pChanged = declared > 0L && p != last;
+                        final boolean bucketChanged = bucket != lastBucket;
+                        if (pChanged || bucketChanged) {
+                            if (pChanged) last = p;
+                            if (bucketChanged) lastBucket = bucket;
+                            if (progress != null) {
+                                final int shown = Math.max(0, Math.min(99, p));
+                                if (bucketChanged) progress.atBucket(shown, d.attempts, bucket);
+                                else progress.at(shown, d.attempts);
                             }
                         }
                     }
@@ -871,6 +912,10 @@ final class UpdateFeed {
                 final StringBuilder hex = new StringBuilder(64);
                 for (byte x : md.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", x));
                 if (!wantSha.equals(hex.toString())) {
+                    // v0.5.5: carry both digests separately so the failure detail can show a short expected/actual
+                    // prefix line while the short reason token stays exactly "sha256 mismatch".
+                    d.wantSha = wantSha;
+                    d.gotSha = hex.toString();
                     d.why = "sha256 mismatch";
                     return d;
                 }
@@ -973,6 +1018,9 @@ final class UpdateFeed {
                 }
                 out.why = one.why;
                 out.bytes = 0;
+                // v0.5.5: keep the mismatch digests of the try that actually ended last (empty for any other reason).
+                out.wantSha = one.wantSha;
+                out.gotSha = one.gotSha;
                 if (isSpace(one.why)) break;  // v0.4.7: free space does not grow by waiting
                 if ("interrupted".equals(one.why)) break;  // v0.5.3: a user cancel is never retried
                 if (t < n) {
@@ -1214,6 +1262,8 @@ final class UpdateFeed {
         /** v0.5.0: how many download tries ran (1..tries); 0 for a reused cache, a discarded corrupt cache or a failure before downloading. */
         int attempts;
         String why = "";
+        /** v0.5.5: the expected / received SHA-256 of a final "sha256 mismatch", else "". */
+        String wantSha = "", gotSha = "";
     }
 
     /**
@@ -1323,6 +1373,8 @@ final class UpdateFeed {
             final Download got = downloadWithRetries(url, part, maxBytes, sha, tries, wait, maxHops, open, rule, refused,
                     progress, retry, sleeper, space, deadlineNanos, clock);
             p.attempts = got.attempts;  // v0.5.0: real try count for the download result line (success or last failure)
+            p.wantSha = got.wantSha;  // v0.5.5: expected / received SHA of a final mismatch
+            p.gotSha = got.gotSha;
             if (!got.ok) {
                 p.why = got.why == null ? "" : got.why;
                 return p;

@@ -1,5 +1,44 @@
 # 변경 내역
 
+## 0.5.5 (2026-12-29)
+
+`v0.5.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 55). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 실패 상세 기대/실제 SHA 앞부분 요약 (`UpdateFeed`, `UpdateHistory`, `Update`, `Lang`)
+
+- **기대/실제 SHA 앞 8자 한 줄:** 체크섬 불일치(`sha256 mismatch`)와 API digest 불일치(`digest-disagree`) 실패의 상세 다이얼로그에 `SHA 기대 01234567… · 실제 fedcba98…`(`s_dl_detail_sha`, 6개 언어) 한 줄을 더했습니다(`UpdateHistory.shaSummaryLine`·`shaPrefix`·`cleanSha`). 오류 사유와 다음 행동 사이에 들어가며, 사유 토큰(`sha256 mismatch`)과 분류·[다시 받기]는 그대로입니다.
+- **마스킹·길이 상한:** `cleanSha`는 16진 글자(a–f, 0–9)만 소문자로 남겨 최대 16자(`MAX_SHA_STORE_CHARS`)만 저장하고, 표시는 앞 8자 + `…`(`SHA_PREFIX_CHARS = 8`)로 제한합니다 — 전체 64자 해시나 다른 문자열은 상세 창·저장소·진단에 나오지 않습니다(테스트로 고정). 한쪽이라도 값이 없으면 줄 자체를 넣지 않습니다.
+- **기록에 함께 저장:** `UpdateFeed.Download`·`Prep`이 `wantSha`/`gotSha`를 싣고(마지막 시도의 불일치만), `Update.recordDownload`가 기대·실제 SHA를 받아 `DownloadRecord.shaExpected`/`shaActual`로 저장합니다(JSON `shaWant`/`shaGot`, 있을 때만). v0.5.4 이전 기록은 두 키가 없어 이 줄 없이 그대로 읽힙니다.
+- **회귀:** `VrrTest v055`(cleanSha·shaPrefix·shaSummaryLine·상세 줄 위치·전체 해시 미노출·왕복·손상 값 정리·최악 3건 상한), `UpdateFeedTest` 20절(불일치 `wantSha`/`gotSha`, 재시도 끝 불일치, `prepareApk` 전달, 상세 줄 연결).
+
+### ② 진행률 TalkBack polite 라이브 리전 — 10% / 1 MB (`UpdateFeed`, `Update`, `MainActivity`)
+
+- **`announceBucket(done, total)`:** 크기를 아는 다운로드는 10%마다(0..10, 100% = 10), 모르는(chunked) 다운로드는 10진 1 MB(1,000,000바이트)마다(0..209, 200 MiB APK 상한) 새 버킷이 시작됩니다(`ANNOUNCE_PERCENT_STEP = 10`·`ANNOUNCE_BYTE_STEP = 1_000_000L`·`ANNOUNCE_MAX_MB = 209`).
+- **`Progress.atBucket`·`Update.Snapshot.bucket`:** `downloadApk`가 64 KB 청크마다 보이는 퍼센트는 그대로 갱신하되(`at`), 버킷이 바뀔 때만 `atBucket(percent, attempt, bucket)`을 부릅니다. `Update.Snapshot`에 `bucket`을 더해(불변 한 번의 쓰기) 작업·재시도 초기화(0, -1)·완료(100, 10)·유휴(-1)를 함께 게시합니다. `Progress`의 `atBucket`은 default 메서드라 기존 2인자 콜백은 그대로 동작합니다.
+- **업데이트 카드·홈 진행 줄:** `smoothUpdProgress`(설정 업데이트 카드)와 `freshBusy`(홈)를 polite 라이브 리전(`ACCESSIBILITY_LIVE_REGION_POLITE`)으로 두고, `MainActivity.announceProgress`가 화면 글자는 매 퍼센트 갱신하되 `contentDescription`(TalkBack이 읽는 값)은 새 버킷·새 재시도/취소 안내일 때만 바꿉니다 — 다운로드 한 번에 약 11회 이하로 낭독됩니다. 화면 회전·언어/테마 재구성 시 버킷 상태를 초기화합니다.
+- **회귀:** `UpdateFeedTest` 20절(알려진 1,048,576바이트 본문 → `atBucket` 0..10 오름차순 11회·마지막 99%·`at` 분리, chunked 1,500,000바이트 → 버킷 0·1 두 번만·퍼센트 이벤트 없음, default `atBucket` 위임, 버킷 경계 0/10%/99.9%/100%/1 MB/2.5 MB/상한 209/음수).
+
+### ③ 600 dp 가로/태블릿 + 1.3× 예산 재검증 (`VrrTest v055`)
+
+- **받기 이력(업데이트 카드, 600 dp 안쪽 552 dp·14 sp×1.3):** 실패 줄 글자 4종(HTTP 429·sha256 mismatch·integrity·timeout)이 각각 2줄 이내, 실패 줄 TalkBack 문구(`downloadRowA11y`)가 4줄 상한 안, 통계 줄·이력 제목 1줄 이내를 6개 언어로 고정했습니다.
+- **상세 다이얼로그(600 dp 안쪽 484 dp):** 제목 18 sp×1.3 2줄 이내, SHA 요약 줄 1줄 이내(6개 언어, 최대 en 468 dp), 한 줄이 4줄을 넘지 않고 전체 본문 줄 수 14줄 이내(논리 줄 12줄 이내)를 고정했습니다.
+- **아코디언 헤더(600 dp − 좌우 24 dp − 오른쪽 8 dp − 셰브런 32 dp − `ⓘ` 48 dp = 456 dp):** 모든 접이식 제목(6개 언어 15종)이 1.3×에서 2줄 이내, 360 dp·1.15×(240 dp)에서 4줄 이내임을 고정했습니다. 48 dp 헤더 행 전체 탭·`contentDescription`·셰브런 비클릭(`ic_chevron_right`), 48 dp `ⓘ` 버튼과 원형 `ic_info_outline.xml`(24 dp·1.6 dp 링·`A9,9` 원호)도 함께 확인합니다.
+
+### ④ 교차 패치 (`PayCal v0.6.0` · `PadCTS v1.3.15`)
+
+- **늦은 취소 시 중복 성공 기록 수정 (`Update.install`):** v0.5.4는 다운로드 검증 직후 성공 기록을 먼저 쓰고 `hand()`가 늦은 취소(`HAND_CANCELED`)로 세션을 버리면 오류 경로가 취소 기록을 또 써서 한 번의 시도가 성공+취소 두 건으로 남았습니다. 이제 성공 기록은 `hand()`가 늦은 취소를 배제한 뒤에만 쓰고, 경과 시간(`doneMs`)도 `hand()` 복사 전에 잡아 단일 `finishedAt` 시각으로 기록합니다.
+- **결과 전달 직전 상태 보존 점검:** `Update.busy`·`cancelRequested`·`Snapshot`은 모두 static 한 곳에 있고, 늦게 도착한 진행률·재시도는 `cancelRequested` 확인으로 무시하며, 화면 재구성(테마·언어 전환 `build()`)은 static 상태를 다시 읽어 취소 중 문구·진행 버킷을 복원합니다.
+- **아이콘·터치:** `ic_info_outline.xml` 원형 `ⓘ`(24 dp·1.6 dp 링)와 열림 시 `×`(`ic_close.xml`) 교체, 아코디언 헤더 전체 행 48 dp 이상 터치·`ⓘ` 48 dp 버튼 유지.
+- **실제 GitHub 302 `Location` 통과 라이브 검증 유지** (아래 검증 참고).
+
+### ⑤ 심층 감사
+
+- **늦은 취소 중복 기록(위 ④) 외:** `digest-disagree`(API digest와 `.sha256` 자산 불일치)에도 어느 두 해시가 충돌했는지 앞 8자 줄이 뜨도록 `shaExpected`/`shaActual`을 그 경로에 채웠고, `sha256 mismatch` 재시도가 실패하면 마지막 시도의 `wantSha`/`gotSha`만 남깁니다(앞선 시도의 불일치 해시가 다른 실패 뒤에 남지 않음).
+- **손상·적대 다운로드 기록:** `shaWant`/`shaGot`은 읽을 때도 `cleanSha`를 거쳐 제어문자·비16진 문자·과도한 길이를 잘라내며, 최악 3건(400자 상세 + 두 해시)도 `MAX_DOWNLOAD_RAW_CHARS`(16,384) 안에 듭니다.
+- **해외 ColorOS 17 / OPD2515 동향(2026-12-29 23:xx KST 확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`/`engine-3`/`v0.25` 변동 없음. **xizt159/LTPO-X-COS** 새 커밋 `7b0a167`(PR #44 병합, 2026-12-29 22:41 KST — "optimize app, reduce background work, refactor UI and code": `AdaptivePolicy`·패널/접이식 헤딩 컴포넌트 UI 정리·백그라운드 작업 감소, 새 릴리스는 아직 v1.0.5). 나머지 저장소(tryptz `999feda`·OShin v17.1.3955·ColorX v1.1·Macyear `162e84d`·dsk66625 `b76df70`·OneOS v0.5.79·SmoothNya v2.1.0·Framely v1.0.12·LSFG4-Android v0.1.6-dev15·Lkxuii v2.5·Kangmori v1.3.2)는 변동 없습니다. ColorOS 17 포팅(Xiaomi Pad 6 `pipa-cos17-port` v13)의 OPPO donor가 OPD2515 `17.0.1.201(CN01)` 그대로임도 확인했습니다.
+
 ## 0.5.4 (2026-12-29)
 
 `v0.5.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 54). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
