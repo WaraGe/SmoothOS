@@ -179,7 +179,9 @@ final class Vrr {
     static final int OP_VOTE_ON = 1, OP_VOTE_OFF = 2, OP_SETTINGS_GET = 3, OP_SETTINGS_PUT = 4, OP_DUMPSYS_VRR = 5, OP_SETTINGS_RESTORE = 6,
             OP_APP_RATE = 7, OP_ACTIVE_MODE = 8, OP_DISPLAY_DUMP = 9, OP_TIMESTATS = 10,
             /** v0.0.5: one-tap displayed-FPS measurement — timestats on, read & clear, off. */
-            OP_TIMESTATS_ENABLE = 11, OP_TIMESTATS_DISABLE = 12;
+            OP_TIMESTATS_ENABLE = 11, OP_TIMESTATS_DISABLE = 12,
+            /** v0.4.2: one broker call reads up to five known setting keys (`settings get` each) in a single round trip. */
+            OP_SETTINGS_GET_BATCH = 13;
 
     /** Upper bound for the stock JSON read from the device (patch/inspect stay linear and bounded). */
     static final int CONFIG_MAX = 1024 * 1024;
@@ -197,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 41;
+    static final int VERSION_CODE = 42;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2890,6 +2892,8 @@ final class Vrr {
         int gpuScope = -1;
         /** v0.4.1: recent settings apply history (oldest first, at most SETTING_LOG_MAX); the report lists the newest REPORT_SETLOG_MAX. */
         List<SettingChange> setLog;
+        /** v0.4.2: settings read-source counters this run (app ContentResolver / shell fallback); null omits the line. */
+        ReadCounts reads;
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3002,6 +3006,10 @@ final class Vrr {
         // v0.2.4: the honest protected-window limit by Android version (the same principle as s_guard_note in the
         // picture settings): Android 12/13 (API 31-33) cannot detect capture-blocked windows; Android 14+ pauses.
         if (in.sdk > 0) b.append(Lang.s(in.sdk < 34 ? "s_guard_limit" : "s_guard_support")).append('\n');
+        // v0.4.2: where the settings values in this run came from — the app ContentResolver or the adb-shell
+        // settings get fallback (and how often the fallback worked or failed), stated honestly as counters.
+        if (in.reads != null)
+            b.append(settingReadSummary(in.reads.app, in.reads.shellOk, in.reads.shellFail, in.reads.skipped)).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');
@@ -3172,13 +3180,15 @@ final class Vrr {
     /**
      * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): a download URL we are willing to fetch — https
      * on GitHub's own hosts only (github.com or a subdomain, githubusercontent.com or a subdomain), no userinfo,
-     * only the default https port, no backslash, no control or space characters, at most 500 characters.
+     * only the default https port, no backslash, no control or space characters, at most DOWNLOAD_URL_MAX characters
+     * (v0.4.2: a real GitHub release redirect URL with its signed query is about 950 characters — the old 500 cap
+     * refused every real redirect).
      * Anything else (another scheme or host, a port, credentials) is null.
      */
     static String downloadUrl(Object raw) {
         if (!(raw instanceof String)) return null;
         final String s = (String) raw;
-        if (!s.startsWith("https://") || s.length() > 500) return null;
+        if (!s.startsWith("https://") || s.length() > DOWNLOAD_URL_MAX) return null;
         for (int i = 0; i < s.length(); ++i) {
             final char c = s.charAt(i);
             if (c <= 0x20 || c == 0x7f || c == '\\') return null;  // spaces, controls, backslash (URL parser tricks)
@@ -3192,6 +3202,10 @@ final class Vrr {
             final String h = host.toLowerCase(java.util.Locale.ROOT);
             if (h.endsWith(".")) return null;  // "github.com." is not GitHub
             if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
+            // v0.4.2: the path must stay literal once a server normalises it — a dot segment (/a/../b), an encoded
+            // dot segment (%2e%2e) or any character outside [A-Za-z0-9-_.~/] is refused. The query is left as is:
+            // GitHub's own release redirect carries a signed query on release-assets.githubusercontent.com.
+            if (!hasSafePath(u.getRawPath())) return null;
             return s;
         } catch (java.net.URISyntaxException e) {
             return null;
@@ -3694,6 +3708,210 @@ final class Vrr {
     static String serialProblem(String raw) {
         if (blank(raw)) return "";
         return cleanSerial(raw).isEmpty() ? Lang.s("s_cmd_serial_bad") : "";
+    }
+
+    // ------------------------------------------------------------------ v0.4.2: text drafts, read-source diagnostics, download redirects, batch reads
+
+    /** v0.4.2: longest text kept in a text-field draft (a package name is at most 128 characters). */
+    static final int TEXT_DRAFT_MAX = 128;
+    /** v0.4.2: at most this many text-field drafts are stored (package name, app search). */
+    static final int TEXT_DRAFTS_MAX = 4;
+    /** v0.4.2: id shape of a text draft, the same as NumberField drafts (app_pkg, app_query). */
+    static final String DRAFT_ID_PATTERN = "[a-z_]{1,16}";
+
+    /**
+     * v0.4.2: the text kept for a text-field draft — control characters (newlines, separators), FORMAT characters
+     * (bidi overrides, zero-width joiners) and lone surrogates dropped, leading/trailing whitespace trimmed, at most
+     * `max` (capped at TEXT_DRAFT_MAX) code points without splitting a surrogate pair. Never null.
+     */
+    static String textDraftClean(String raw, int max) {
+        if (raw == null) return "";
+        final int cap = Math.max(1, Math.min(TEXT_DRAFT_MAX, max));
+        final StringBuilder b = new StringBuilder(Math.min(raw.length(), cap + 8));
+        int kept = 0;
+        for (int i = 0; i < raw.length(); ) {
+            final int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            final int type = Character.getType(cp);
+            if (Character.isISOControl(cp) || type == Character.FORMAT || type == Character.SURROGATE) continue;
+            if ((Character.isWhitespace(cp) || Character.isSpaceChar(cp)) && kept == 0) continue;  // no leading space in a draft
+            if (kept >= cap) break;
+            b.appendCodePoint(cp);
+            ++kept;
+        }
+        // v0.4.2 api_check: codePointBefore/substring are called on a String (StringBuilder's CharSequence defaults
+        // are not in Android's API table).
+        final String built = b.toString();
+        int end = built.length();
+        while (end > 0) {
+            final int cp = built.codePointBefore(end);
+            if (!Character.isWhitespace(cp) && !Character.isSpaceChar(cp)) break;
+            end -= Character.charCount(cp);
+        }
+        return built.substring(0, end);
+    }
+
+    /**
+     * v0.4.2: stores text-field drafts as "id + U+001F + text" lines. Ids are [a-z_]{1,16}, values cleaned by
+     * textDraftClean, blank values skipped (a cleared box has no draft), at most TEXT_DRAFTS_MAX entries. "" when none.
+     */
+    static String encodeTextDrafts(java.util.Map<String, String> drafts) {
+        if (drafts == null || drafts.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (java.util.Map.Entry<String, String> e : drafts.entrySet()) {
+            if (e == null || e.getKey() == null || !e.getKey().matches(DRAFT_ID_PATTERN)) continue;
+            final String t = textDraftClean(e.getValue(), TEXT_DRAFT_MAX);
+            if (t.isEmpty()) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(e.getKey()).append('\u001f').append(t);
+            if (++n >= TEXT_DRAFTS_MAX) break;
+        }
+        return b.toString();
+    }
+
+    /**
+     * v0.4.2: reads what encodeTextDrafts wrote. Never throws: a line whose id is not [a-z_]{1,16}, whose text is
+     * blank or consists only of dropped characters is skipped; at most TEXT_DRAFTS_MAX entries, input capped at 1 KiB.
+     */
+    static java.util.LinkedHashMap<String, String> decodeTextDrafts(String s) {
+        final java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        if (s == null || s.isEmpty()) return out;
+        final String text = s.length() > 1024 ? s.substring(0, 1024) : s;
+        for (String line : text.split("\n", -1)) {
+            if (out.size() >= TEXT_DRAFTS_MAX) break;
+            final int k = line.indexOf('\u001f');
+            if (k <= 0 || k > 16) continue;
+            final String id = line.substring(0, k);
+            if (!id.matches(DRAFT_ID_PATTERN)) continue;
+            final String t = textDraftClean(line.substring(k + 1), TEXT_DRAFT_MAX);
+            if (t.isEmpty() || out.containsKey(id)) continue;  // a repeated id keeps the first entry
+            out.put(id, t);
+        }
+        return out;
+    }
+
+    /** v0.4.2: where a settings read came from — the app ContentResolver, the shell fallback (read / failed), or not attempted. */
+    static final int READ_SRC_APP = 0, READ_SRC_SHELL_OK = 1, READ_SRC_SHELL_FAIL = 2, READ_SRC_SKIPPED = 3;
+
+    /** v0.4.2: counters of settings reads this run, stated honestly in the diagnostics and the unified report. */
+    static final class ReadCounts {
+        int app, shellOk, shellFail, skipped;
+
+        void note(int kind) {
+            if (kind == READ_SRC_APP) ++app;
+            else if (kind == READ_SRC_SHELL_OK) ++shellOk;
+            else if (kind == READ_SRC_SHELL_FAIL) ++shellFail;
+            else ++skipped;
+        }
+
+        ReadCounts copy() {
+            final ReadCounts c = new ReadCounts();
+            c.app = app;
+            c.shellOk = shellOk;
+            c.shellFail = shellFail;
+            c.skipped = skipped;
+            return c;
+        }
+    }
+
+    /** v0.4.2: the one-line settings read-source summary of the unified report in the resolved language. */
+    static String settingReadSummary(int app, int shellOk, int shellFail, int skipped) {
+        return Lang.f("s_report_setting_reads", Math.max(0, app), Math.max(0, shellOk), Math.max(0, shellFail), Math.max(0, skipped));
+    }
+
+    /** v0.4.2: the same summary for the Korean-only diagnostics text (ColorOs.diagnoseLocked). */
+    static String settingReadSummaryKo(int app, int shellOk, int shellFail, int skipped) {
+        return Lang.ko("앱 ContentResolver ") + Math.max(0, app) + Lang.ko("회 · adb 셸 `settings get` 대체 성공 ") + Math.max(0, shellOk)
+                + Lang.ko("회 · 실패 ") + Math.max(0, shellFail) + Lang.ko("회 · 미확인(미시도) ") + Math.max(0, skipped) + Lang.ko("회");
+    }
+
+    /** v0.4.2: at most this many keys in one batched `settings get` helper call. */
+    static final int SETTINGS_BATCH_MAX = 5;
+
+    /**
+     * v0.4.2: the keys of a batched helper read, from the comma-separated spec the app sends to the broker. Each
+     * key must be one of this app's known setting keys, no duplicates, 1..SETTINGS_BATCH_MAX entries; anything else
+     * (empty, unknown key, too many, empty element) is null — no free text ever reaches the command line.
+     */
+    static String[] settingsGetBatchKeys(String spec) {
+        if (spec == null || spec.isEmpty() || spec.length() > 200) return null;
+        final String[] parts = spec.split(",", -1);
+        if (parts.length < 1 || parts.length > SETTINGS_BATCH_MAX) return null;
+        final java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (String k : parts) if (!knownKey(k) || !seen.add(k)) return null;
+        return parts;
+    }
+
+    /** v0.4.2: builds the broker spec for a batch of known keys (validated by settingsGetBatchKeys); null when invalid. */
+    static String settingsBatchSpec(String... keys) {
+        if (keys == null || keys.length < 1 || keys.length > SETTINGS_BATCH_MAX) return null;
+        final StringBuilder b = new StringBuilder();
+        final java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (String k : keys) {
+            if (!knownKey(k) || !seen.add(k)) return null;
+            if (b.length() > 0) b.append(',');
+            b.append(k);
+        }
+        final String spec = b.toString();
+        return settingsGetBatchKeys(spec) == null ? null : spec;
+    }
+
+    /**
+     * v0.4.2: parses the broker's batched `settings get` answer — one `key=value` line per key (the broker flattens
+     * a value to one line). Unknown or repeated keys are ignored, at most SETTINGS_BATCH_MAX entries, input capped
+     * at 4 KiB; never throws. Missing keys simply stay absent (the read stays "?").
+     */
+    static java.util.LinkedHashMap<String, String> parseSettingBatch(String out) {
+        final java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<>();
+        if (out == null || out.isEmpty()) return m;
+        final String text = out.length() > 4096 ? out.substring(0, 4096) : out;
+        for (String line : text.split("\n", -1)) {
+            if (m.size() >= SETTINGS_BATCH_MAX) break;
+            final int eq = line.indexOf('=');
+            if (eq <= 0 || eq > 64) continue;
+            final String k = line.substring(0, eq);
+            if (!knownKey(k) || m.containsKey(k)) continue;
+            String v = line.substring(eq + 1);
+            if (v.length() > 200) v = v.substring(0, 200);
+            m.put(k, v);
+        }
+        return m;
+    }
+
+    /** v0.4.2: one broker output value flattened to a single line (for the batched answer), at most 200 chars. */
+    static String settingBatchValue(String raw) {
+        if (raw == null) return "";
+        final StringBuilder b = new StringBuilder(Math.min(raw.length(), 200));
+        for (int i = 0; i < raw.length() && b.length() < 200; ++i) {
+            final char c = raw.charAt(i);
+            if (c == '\n' || c == '\r') {
+                if (b.length() > 0 && b.charAt(b.length() - 1) != ' ') b.append(' ');
+                continue;
+            }
+            if (c == 0) continue;
+            b.append(c);
+        }
+        return b.toString().trim();
+    }
+
+    /** v0.4.2: longest download URL / redirect Location accepted (the real signed GitHub redirect is about 950). */
+    static final int DOWNLOAD_URL_MAX = 2048;
+
+    /**
+     * v0.4.2: the next URL of a download redirect: `location` resolved against `current`, both checked by
+     * downloadUrl (GitHub hosts, no dot segments, safe path); null when the current URL or the location is not
+     * allowed, has surrounding whitespace, or the resolved URL leaves the download allowlist.
+     */
+    static String downloadRedirect(String current, String location) {
+        if (current == null || location == null || location.isEmpty() || location.length() > DOWNLOAD_URL_MAX) return null;
+        if (!location.equals(location.trim()) || downloadUrl(current) == null) return null;
+        try {
+            final String next = new java.net.URL(new java.net.URL(current), location).toString();
+            return downloadUrl(next) != null ? next : null;
+        } catch (java.net.MalformedURLException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)

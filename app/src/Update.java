@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.1";
+    static final String VERSION = "0.4.2";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -142,44 +142,31 @@ public class Update extends JobService {
         return follow(url, wait, true);
     }
 
-    private static HttpURLConnection follow(String url, int wait, boolean check) throws IOException {
-        String at = url;
-        for (int hop = 0; hop < Vrr.MAX_REDIRECT_HOPS; ++hop) {
-            if (at == null || (check ? !Vrr.isAllowedCheckUrl(at) : downloadUrl(at) == null))
-                throw new IOException(check ? "check-url" : "download-url");
-            final HttpURLConnection h = open(at);
-            h.setConnectTimeout(wait);
-            h.setReadTimeout(wait);
-            try {
-                final int code = h.getResponseCode();
-                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                    final String to = h.getHeaderField("Location");
-                    h.disconnect();
-                    if (to == null) throw new IOException("redirect");
-                    final String next;
-                    if (check) {
-                        next = Vrr.checkRedirect(at, to);
-                    } else {
-                        if (!to.equals(to.trim())) throw new IOException("redirect");
-                        try {
-                            next = new URL(new URL(at), to).toString();
-                        } catch (java.net.MalformedURLException e) {
-                            throw new IOException("redirect");
-                        }
-                        if (downloadUrl(next) == null) throw new IOException("redirect");
-                    }
-                    if (next == null) throw new IOException("redirect");
-                    at = next;
-                    continue;
-                }
-                return h;
-            } catch (IOException | RuntimeException e) {
-                // v0.0.5 audit: a failed response code read must not leak the connection/socket.
-                h.disconnect();
-                throw e;
-            }
+    /** v0.4.2: the two URL rules handed to the pure redirect loop (Redirects.follow), tested on the JVM. */
+    private static final Redirects.Rule CHECK_RULE = new Redirects.Rule() {
+        @Override public boolean allowed(String url) {
+            return Vrr.isAllowedCheckUrl(url);
         }
-        throw new IOException("redirect-loop");
+
+        @Override public String redirect(String current, String location) {
+            return Vrr.checkRedirect(current, location);
+        }
+    };
+
+    private static final Redirects.Rule DOWNLOAD_RULE = new Redirects.Rule() {
+        @Override public boolean allowed(String url) {
+            return downloadUrl(url) != null;
+        }
+
+        @Override public String redirect(String current, String location) {
+            return Vrr.downloadRedirect(current, location);
+        }
+    };
+
+    private static HttpURLConnection follow(String url, int wait, boolean check) throws IOException {
+        // v0.4.2: the loop itself lives in Redirects (pure Java, covered by RedirectTest with a local fake HTTP server).
+        return Redirects.follow(url, wait, Vrr.MAX_REDIRECT_HOPS, Update::open, check ? CHECK_RULE : DOWNLOAD_RULE,
+                check ? "check-url" : "download-url");
     }
 
     /** Only on the user's tap (or the launch popup): reads the latest release. `done` runs on the main thread. */

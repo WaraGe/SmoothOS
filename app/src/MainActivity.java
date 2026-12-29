@@ -159,6 +159,12 @@ public class MainActivity extends Activity {
     private final java.util.LinkedHashMap<String, String> numDrafts = new java.util.LinkedHashMap<>();
     private static final String[] NUM_DRAFT_IDS = {"peak", "min", "user", "oplus", "cooldown"};
     private static final String[] RATE_DRAFT_IDS = {"peak", "min", "user", "oplus"};
+    // v0.4.2: pending text drafts of the package-name box (app_pkg) and the app-search box (app_query), kept the
+    // same way as the numeric drafts — across build(), pause, recreation, a language/theme switch and a process
+    // restart — and stored in the app preferences (ids [a-z_]{1,16}, Vrr.encodeTextDrafts/decodeTextDrafts).
+    private final java.util.LinkedHashMap<String, String> textDrafts = new java.util.LinkedHashMap<>();
+    private static final String TEXT_DRAFT_PKG = "app_pkg", TEXT_DRAFT_QUERY = "app_query";
+    private static final String PREF_TEXT_DRAFTS = "textDrafts";
     // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
     // v0.1.9: compact [지우기] button shown while the box or the saved serial has a value.
     private EditText smoothCmdSerial;
@@ -190,6 +196,7 @@ public class MainActivity extends Activity {
         // v0.3.6: open accordions come back after a process restart as well (in-process rebuilds keep them in Ui).
         Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
         loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
+        loadTextDrafts();  // v0.4.2: pending package-name / app-search drafts come back too
         build();
         wake(getIntent());
     }
@@ -214,6 +221,7 @@ public class MainActivity extends Activity {
         b.putInt("page", page);
         b.putStringArrayList("folds", Ui.foldsSave());  // v0.3.6: open accordions survive rotation and recreation
         captureNumDrafts();  // v0.4.0: typed numeric drafts and their inline errors survive recreation and process death
+        captureTextDrafts();  // v0.4.2: package-name and app-search texts survive recreation and process death too
     }
 
     @Override
@@ -237,6 +245,7 @@ public class MainActivity extends Activity {
 
     private void build() {
         captureNumDrafts();  // v0.4.0: the fields about to be replaced hand their pending drafts over first
+        captureTextDrafts();  // v0.4.2: the text fields about to be replaced hand their drafts over too
         wide = Ui.wide(this);
         cfgOrientation = getResources().getConfiguration().orientation;
         cfgWidthDp = getResources().getConfiguration().screenWidthDp;
@@ -539,7 +548,8 @@ public class MainActivity extends Activity {
 
     private void smooth(LinearLayout in) {
         smoothFilling = true;
-        appQuery = "";
+        final String queryDraft = textDrafts.get(TEXT_DRAFT_QUERY);
+        appQuery = queryDraft == null ? "" : queryDraft;  // v0.4.2: the app-search draft comes back on a rebuild
         smoothAdbSerial = Vrr.cleanSerial(Link.prefs == null ? "" : Link.prefs.getString("adbSerial", ""));
         smoothCmds = new String[]{Vrr.withAdbSerial(Vrr.cmdText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.powershellText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.shellText(), smoothAdbSerial)};
         ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
@@ -819,10 +829,11 @@ public class MainActivity extends Activity {
         // (0 · 60 · 120 · 165 for the rate keys, 0..3 for the oplus code), −/+ 1-unit steps, and the number itself is
         // tappable to type it on the keypad. Allowed ranges: 0..165 Hz with up to 5 decimals, oplus 0..7. A blank,
         // non-numeric or out-of-range entry shows "잘못된 값입니다 (허용 범위: …)" at once and blocks [설정 적용].
-        valPeak = rateField(f2, Lang.s("s_peak"), ColorOs.readSetting(this, Vrr.K_PEAK));
-        valMin = rateField(f2, Lang.s("s_min"), ColorOs.readSetting(this, Vrr.K_MIN));
-        valUser = rateField(f2, Lang.s("s_user"), ColorOs.readSetting(this, Vrr.K_USER));
-        final String oplusText = settingText(ColorOs.readSetting(this, Vrr.K_OPLUS));
+        final java.util.Map<String, String> rateNow = ColorOs.readSettings(this, Vrr.K_PEAK, Vrr.K_MIN, Vrr.K_USER, Vrr.K_OPLUS);  // v0.4.2: one batched read
+        valPeak = rateField(f2, Lang.s("s_peak"), rateNow.get(Vrr.K_PEAK));
+        valMin = rateField(f2, Lang.s("s_min"), rateNow.get(Vrr.K_MIN));
+        valUser = rateField(f2, Lang.s("s_user"), rateNow.get(Vrr.K_USER));
+        final String oplusText = settingText(rateNow.get(Vrr.K_OPLUS));
         final double oplusStart = NumberField.validWhole(oplusText, 0, 7) ? NumberField.parseWhole(oplusText) : 0;
         valOplus = Ui.numberControl(this, f2, Lang.s("s_oplus"), oplusStart, 0, 7, 1, 0, 0, 16);
         valOplus.presets(new String[]{"0", "1", "2", "3"}, 0, 1, 2, 3);
@@ -837,10 +848,11 @@ public class MainActivity extends Activity {
         Ui.gap(f2vals, 14);
         smoothReadVals = Ui.button(this, f2vals, Lang.s("s_read_values"), false);
         smoothReadVals.setOnClickListener(v -> {
-            valPeak.setText(settingText(ColorOs.readSetting(this, Vrr.K_PEAK)));
-            valMin.setText(settingText(ColorOs.readSetting(this, Vrr.K_MIN)));
-            valUser.setText(settingText(ColorOs.readSetting(this, Vrr.K_USER)));
-            valOplus.setText(settingText(ColorOs.readSetting(this, Vrr.K_OPLUS)));
+            final java.util.Map<String, String> fresh = ColorOs.readSettings(this, Vrr.K_PEAK, Vrr.K_MIN, Vrr.K_USER, Vrr.K_OPLUS);  // v0.4.2: one batched read
+            valPeak.setText(settingText(fresh.get(Vrr.K_PEAK)));
+            valMin.setText(settingText(fresh.get(Vrr.K_MIN)));
+            valUser.setText(settingText(fresh.get(Vrr.K_USER)));
+            valOplus.setText(settingText(fresh.get(Vrr.K_OPLUS)));
             clearNumDrafts(RATE_DRAFT_IDS);  // v0.4.0: freshly read device values replace the pending drafts
             smoothMessage = Lang.s("s_values_read") + valPeak.text() + " / " + valMin.text() + " / " + valUser.text() + " / " + valOplus.text();
             refreshSmooth();
@@ -906,6 +918,7 @@ public class MainActivity extends Activity {
         // v0.0.6: quick search over the app list (package or app name; Unicode/full-width spaces folded)
         smoothAppSearch = Ui.editText(this, Lang.s("s_app_search"), 15, false);
         smoothAppSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        smoothAppSearch.setText(appQuery);  // v0.4.2: restored draft (set before the listener, so no filter runs here)
         smoothAppSearch.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -943,6 +956,8 @@ public class MainActivity extends Activity {
         smoothAppSearchClear.setOnClickListener(v -> {
             appQuery = "";
             appFilterSel = 0;
+            textDrafts.remove(TEXT_DRAFT_QUERY);  // v0.4.2: clearing the search drops its draft too
+            storeTextDrafts();
             if (smoothAppSearch != null) smoothAppSearch.setText("");
             if (smoothAppFilter != null) smoothAppFilter.check(APP_FILTER);
             applyAppFilter();
@@ -959,10 +974,13 @@ public class MainActivity extends Activity {
         f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
         smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
         smoothAppPkg.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        final String pkgDraft = textDrafts.get(TEXT_DRAFT_PKG);  // v0.4.2: a pending package draft comes back
+        if (pkgDraft != null) smoothAppPkg.setText(pkgDraft);
         f2b.addView(smoothAppPkg);
         // v0.4.1: inline validation while typing — a non-empty package name that is not a valid package shows the same
         // error line as the numeric fields at once, and [적용] blocks (never a toast-only rejection).
         smoothAppPkgBad = Ui.inlineError(this, f2b);
+        Ui.inlineError(smoothAppPkgBad, Vrr.packageProblem(pkgDraft == null ? "" : pkgDraft));  // v0.4.2: its error line rebuilds
         smoothAppPkg.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -1339,6 +1357,7 @@ public class MainActivity extends Activity {
         final java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
         for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) if (e.getValue().isChecked()) targets.add(e.getKey());
         final String typed = smoothAppPkg.getText().toString().trim();
+        boolean usedTyped = false;
         if (targets.isEmpty() && !typed.isEmpty()) {
             final String pkgErr = Vrr.packageProblem(typed);
             if (!pkgErr.isEmpty()) {
@@ -1349,6 +1368,7 @@ public class MainActivity extends Activity {
                 return;
             }
             targets.add(typed);
+            usedTyped = true;
         }
         if (targets.isEmpty()) {
             smoothMessage = Lang.s("s_app_no_target");
@@ -1359,7 +1379,9 @@ public class MainActivity extends Activity {
         final int checked = smoothAppRate.getCheckedRadioButtonId() - APP_RATE;
         final int id = clear ? Vrr.RATE_OFF
                 : (checked >= 0 && checked < smoothAppRateIds.length ? smoothAppRateIds[checked] : Vrr.RATE_120);
-        act(() -> ColorOs.appRates(getApplicationContext(), targets, id));
+        // v0.4.2: the typed package became a saved preset, so its draft (and the box text) is dropped on success.
+        final Runnable onOk = usedTyped ? this::clearPkgDraft : null;
+        act(() -> ColorOs.appRates(getApplicationContext(), targets, id), onOk);
     }
 
     private String appLabel(String pkg) {
@@ -1641,6 +1663,49 @@ public class MainActivity extends Activity {
         storeNumDrafts();
     }
 
+    /**
+     * v0.4.2: copies the package-name and app-search box texts into textDrafts and stores them. Called before a
+     * rebuild (build), on pause and on save-instance-state — a typed package name (valid or not, with its inline
+     * error) and a search query survive recreation, a theme/language switch and a process kill in the background.
+     * A blank box has no draft. Never applied: the draft only refills the box.
+     */
+    private void captureTextDrafts() {
+        // v0.4.2 audit: before the screen is built (onCreate -> build) there is no box to read from — leave the
+        // loaded drafts alone instead of overwriting an app-search draft with the still-empty appQuery.
+        if (smoothAppPkg == null && smoothAppSearch == null) return;
+        if (smoothAppPkg != null) {
+            final String p = Vrr.textDraftClean(smoothAppPkg.getText().toString(), Vrr.TEXT_DRAFT_MAX);
+            if (p.isEmpty()) textDrafts.remove(TEXT_DRAFT_PKG);
+            else textDrafts.put(TEXT_DRAFT_PKG, p);
+        }
+        if (smoothAppSearch != null) {
+            final String qc = Vrr.textDraftClean(smoothAppSearch.getText().toString(), Vrr.TEXT_DRAFT_MAX);
+            if (qc.isEmpty()) textDrafts.remove(TEXT_DRAFT_QUERY);
+            else textDrafts.put(TEXT_DRAFT_QUERY, qc);
+        }
+        storeTextDrafts();
+    }
+
+    private void storeTextDrafts() {
+        if (Link.prefs == null) return;
+        final String encoded = Vrr.encodeTextDrafts(textDrafts);
+        if (encoded.isEmpty()) Link.prefs.edit().remove(PREF_TEXT_DRAFTS).apply();
+        else Link.prefs.edit().putString(PREF_TEXT_DRAFTS, encoded).apply();
+    }
+
+    private void loadTextDrafts() {
+        textDrafts.clear();
+        if (Link.prefs == null) return;
+        textDrafts.putAll(Vrr.decodeTextDrafts(Link.prefs.getString(PREF_TEXT_DRAFTS, "")));
+    }
+
+    /** v0.4.2: drops the package-name draft (and its box text) once the typed package was really applied. */
+    private void clearPkgDraft() {
+        textDrafts.remove(TEXT_DRAFT_PKG);
+        if (smoothAppPkg != null) smoothAppPkg.setText("");
+        storeTextDrafts();
+    }
+
     /** Draws the change badge and the recent history card from the saved snapshots (main thread, no process). */
     private void renderHistory() {
         if (smoothHistBadge == null) return;
@@ -1816,6 +1881,7 @@ public class MainActivity extends Activity {
         in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
         in.events = ColorOs.eventEntries(this);  // v0.1.6: recent state-transition event timeline
         in.setLog = ColorOs.settingLog(this);  // v0.4.1: recent settings applies in the unified report (newest 5)
+        in.reads = ColorOs.settingReadCounts();  // v0.4.2: where the settings reads came from (app / adb-shell fallback)
         return in;
     }
 
@@ -2303,11 +2369,12 @@ public class MainActivity extends Activity {
         for (int i = 0; i < THEME_VALUES.length; ++i) if (THEME_VALUES[i].equals(theme)) smoothTheme.check(THEMES + i);
         final String lc = Link.prefs.getString("language", "system");
         for (int i = 0; i < LANG_VALUES.length; ++i) if (LANG_VALUES[i].equals(lc)) smoothLang.check(LANGS + i);
-        final String floor = ColorOs.readSetting(this, Vrr.K_FORCE_PAD);
+        final java.util.Map<String, String> floorNow = ColorOs.readSettings(this, Vrr.K_FORCE_PAD, Vrr.K_PEAK, Vrr.K_MIN);  // v0.4.2: one batched read
+        final String floor = floorNow.get(Vrr.K_FORCE_PAD);
         smoothFloor.check(FLOOR + ("60".equals(floor) ? 1 : 0));
         if (smoothSubTopNote != null) {
-            final boolean belowTop = Vrr.belowTopSetting(Vrr.hzValue(ColorOs.readSetting(this, Vrr.K_PEAK)),
-                    Vrr.hzValue(ColorOs.readSetting(this, Vrr.K_MIN)), ColorOs.maxHz);
+            final boolean belowTop = Vrr.belowTopSetting(Vrr.hzValue(floorNow.get(Vrr.K_PEAK)),
+                    Vrr.hzValue(floorNow.get(Vrr.K_MIN)), ColorOs.maxHz);
             Ui.show(smoothSubTopNote, belowTop);
         }
         // v0.3.9: the cooldown numeric field follows the saved value unless the user is editing it right now (so an
@@ -2982,6 +3049,7 @@ public class MainActivity extends Activity {
         super.onPause();
         main.removeCallbacks(poll);
         captureNumDrafts();  // v0.4.0: a draft typed before leaving the app survives the pause (and a kill in the background)
+        captureTextDrafts();  // v0.4.2: package-name and app-search texts survive the pause (and a kill in the background)
     }
 
     private final Runnable poll = new Runnable() {

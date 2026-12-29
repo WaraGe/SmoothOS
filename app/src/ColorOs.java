@@ -739,15 +739,81 @@ final class ColorOs {
         prefs(c).edit().putString("rebootNoticeDone", prefs(c).getString("bootKey", "")).apply();
     }
 
+    // v0.4.2: settings read-source counters this run (diagnostics and the unified report state them honestly).
+    private static final Object READ_LOCK = new Object();
+    private static final Vrr.ReadCounts READS = new Vrr.ReadCounts();
+
+    private static void noteRead(int kind) {
+        synchronized (READ_LOCK) {
+            READS.note(kind);
+        }
+    }
+
+    /** v0.4.2: a copy of the settings read-source counters so far this run. */
+    static Vrr.ReadCounts settingReadCounts() {
+        synchronized (READ_LOCK) {
+            return READS.copy();
+        }
+    }
+
     static String readSetting(Context c, String key) {
         final String own = readSettingApp(c, key);
-        if (!"?".equals(own)) return own;
+        if (!"?".equals(own)) {
+            noteRead(Vrr.READ_SRC_APP);
+            return own;
+        }
         // v0.4.1: the app's own ContentResolver read failed or was blocked ("?"). Off the main thread and with a live
         // helper, ask `settings get <ns> <key>` through the broker (adb shell rights, no new permission). Never on the
         // main thread: the broker runs a real process and a UI build must not wait on it. Without a broker, or with a
-        // refused or unusable answer, the read stays "?" (unknown).
-        if (Looper.myLooper() == Looper.getMainLooper() || !Link.alive()) return own;
-        return Vrr.resolveSettingRead(key, own, shellSettingGet(key));
+        // refused or unusable answer, the read stays "?" (unknown). v0.4.2: which source answered and whether the
+        // fallback worked are counted for the diagnostics one-liner.
+        if (Looper.myLooper() == Looper.getMainLooper() || !Link.alive()) {
+            noteRead(Vrr.READ_SRC_SKIPPED);
+            return own;
+        }
+        final String v = Vrr.resolveSettingRead(key, own, shellSettingGet(key));
+        noteRead("?".equals(v) ? Vrr.READ_SRC_SHELL_FAIL : Vrr.READ_SRC_SHELL_OK);
+        return v;
+    }
+
+    /**
+     * v0.4.2: reads several setting keys — the app's own ContentResolver for every key first and ONE broker call
+     * (`settings get` for each missing key in a single batch, OP_SETTINGS_GET_BATCH) only when some key could not be
+     * read by the app. Off the main thread and with a live helper only; on the main thread or without a helper a
+     * missing key stays "?" (never a process on the UI thread). Every key's source is counted like readSetting.
+     * Never null; keys keep their argument order.
+     */
+    static Map<String, String> readSettings(Context c, String... keys) {
+        final LinkedHashMap<String, String> out = new LinkedHashMap<>();
+        if (keys == null) return out;
+        final java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+        for (String k : keys) {
+            if (k == null || out.containsKey(k)) continue;
+            final String own = readSettingApp(c, k);
+            if (!"?".equals(own)) {
+                out.put(k, own);
+                noteRead(Vrr.READ_SRC_APP);
+            } else {
+                missing.add(k);
+            }
+        }
+        if (missing.isEmpty()) return out;
+        if (Looper.myLooper() == Looper.getMainLooper() || !Link.alive()) {
+            for (String k : missing) {
+                out.put(k, "?");
+                noteRead(Vrr.READ_SRC_SKIPPED);
+            }
+            return out;
+        }
+        final String spec = Vrr.settingsBatchSpec(missing.toArray(new String[0]));
+        final Map<String, String> got = spec == null ? null : shellSettingGets(spec);
+        for (String k : missing) {
+            final String raw = got == null ? null : got.get(k);
+            final String v = Vrr.resolveSettingRead(k, "?", raw == null ? "" : raw);
+            out.put(k, v);
+            noteRead("?".equals(v) ? Vrr.READ_SRC_SHELL_FAIL : Vrr.READ_SRC_SHELL_OK);
+        }
+        return out;
     }
 
     /** The app's own Settings read (ContentResolver): the value, "null" when unset, or "?" when it could not be read. */
@@ -772,6 +838,14 @@ final class ColorOs {
         if (b == null || b.getInt("exit", -1) != 0) return "";
         final String out = b.getString("out", "");
         return out == null ? "" : out;
+    }
+
+    /** v0.4.2: batched `settings get` through the helper (validated spec in Broker); null when the call fails. */
+    private static Map<String, String> shellSettingGets(String spec) {
+        final Bundle b = Link.shell(Vrr.OP_SETTINGS_GET_BATCH, spec, null);
+        if (b == null || b.getInt("exit", -1) != 0) return null;
+        final String out = b.getString("out", "");
+        return Vrr.parseSettingBatch(out == null ? "" : out);
     }
 
     static String prop(String k) {
@@ -1241,23 +1315,29 @@ final class ColorOs {
         if (values == null) return new Result(false, Lang.s("s_invalid_value"), false);  // v0.1.2 audit: null map
         final SharedPreferences p = prefs(c);
         final SharedPreferences.Editor save = p.edit();
+        // v0.4.2: validate every value first (same message as before), then read all keys this apply touches in one
+        // batched read — the before values and any original still missing — instead of one helper call per key.
         for (Map.Entry<String, String> e : values.entrySet()) {
             final String k = e.getKey();
             if (!Vrr.validSettingValue(k, e.getValue())) return new Result(false, Lang.s("s_invalid_value") + k + " = " + e.getValue(), false);
+        }
+        final Map<String, String> beforeMap = readSettings(c, values.keySet().toArray(new String[0]));
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            final String k = e.getKey();
             if (!p.contains(PREF_ORIG + k)) {
-                final String orig = readSetting(c, k);
+                final String orig = beforeMap.get(k);
                 // v0.0.6 audit: "?" (settings read failed) is not an original value; saving it made every later restore fail.
-                if ("?".equals(orig)) return new Result(false, Lang.s("s_invalid_value") + k, false);
+                if (orig == null || "?".equals(orig)) return new Result(false, Lang.s("s_invalid_value") + k, false);
                 save.putString(PREF_ORIG + k, orig);
             }
         }
         save.apply(); // originals exist before anything is written
         // v0.4.0: one batch shares a time stamp. Each write leaves a history entry (what was written, what the
-        // device held right before — read here before the write — when and how it ended) for the one-tap undo.
+        // device held right before — read above in one batched read — when and how it ended) for the one-tap undo.
         final long batchAt = System.currentTimeMillis();
         for (Map.Entry<String, String> e : values.entrySet()) {
             final String k = e.getKey();
-            final String before = readSetting(c, k);
+            final String before = beforeMap.get(k);
             final String why = putSetting(c, k, e.getValue(), false);
             noteSettingChange(c, Vrr.settingChange(batchAt, k, e.getValue(), before, Vrr.SET_OP_APPLY, why.isEmpty(), why));
             if (!why.isEmpty()) return new Result(false, why, false);
@@ -1288,12 +1368,17 @@ final class ColorOs {
         boolean any = false;
         final StringBuilder bad = new StringBuilder();
         final long batchAt = System.currentTimeMillis();  // v0.4.0: one restore press is one undo batch
+        // v0.4.2: read the values held before the restore for every key of this press in one batched read.
+        final java.util.ArrayList<String> restoring = new java.util.ArrayList<>();
         for (String k : keys) {
-            if (k == null) continue;
-            final String orig = p.getString(PREF_ORIG + k, null);
-            if (orig == null) continue;
+            if (k == null || p.getString(PREF_ORIG + k, null) == null) continue;
             any = true;
-            final String before = readSetting(c, k);
+            restoring.add(k);
+        }
+        final Map<String, String> beforeMap = readSettings(c, restoring.toArray(new String[0]));
+        for (String k : restoring) {
+            final String orig = p.getString(PREF_ORIG + k, null);
+            final String before = beforeMap.get(k);
             final String why = putSetting(c, k, orig, true);
             noteSettingChange(c, Vrr.settingChange(batchAt, k, orig, before, Vrr.SET_OP_RESTORE, why.isEmpty(), why));
             if (!why.isEmpty()) bad.append("\n").append(k).append(": ").append(why);
@@ -1357,11 +1442,19 @@ final class ColorOs {
             int done = 0;
             final StringBuilder okList = new StringBuilder();
             final StringBuilder bad = new StringBuilder();
+            // v0.4.2: one batched read of the values held before each undo write (a repeated key is read again below).
+            final java.util.ArrayList<String> targetKeys = new java.util.ArrayList<>();
+            for (int i : idx) {
+                final String target = Vrr.undoTarget(log.get(i));
+                if (target != null) targetKeys.add(log.get(i).key);
+            }
+            final Map<String, String> beforeMap = readSettings(c, targetKeys.toArray(new String[0]));
+            final java.util.HashSet<String> written = new java.util.HashSet<>();
             for (int i : idx) {
                 final Vrr.SettingChange e = log.get(i);
                 final String target = Vrr.undoTarget(e);
                 if (target == null) continue;
-                final String before = readSetting(c, e.key);
+                final String before = written.add(e.key) ? beforeMap.get(e.key) : readSetting(c, e.key);
                 final String why = putSetting(c, e.key, target, true);
                 noteSettingChange(c, Vrr.settingChange(batchAt, e.key, target, before, Vrr.SET_OP_UNDO, why.isEmpty(), why));
                 if (!why.isEmpty()) {
@@ -1500,9 +1593,10 @@ final class ColorOs {
         final Vrr.ActiveMode am = activeMode;  // v0.0.7 audit: snapshot volatile reads for one consistent verdict
         if (am != null) in.active = am;
         in.maxHz = maxHz;
-        in.pad = readSetting(c, Vrr.K_FORCE_PAD);
-        in.peak = readSetting(c, Vrr.K_PEAK);
-        in.min = readSetting(c, Vrr.K_MIN);
+        final Map<String, String> cur = readSettings(c, Vrr.K_FORCE_PAD, Vrr.K_PEAK, Vrr.K_MIN);  // v0.4.2: one batched read
+        in.pad = cur.get(Vrr.K_FORCE_PAD);
+        in.peak = cur.get(Vrr.K_PEAK);
+        in.min = cur.get(Vrr.K_MIN);
         in.voteOn = voteOn(c);
         in.presets = appRates(c).size();
         final Vrr.Timestats t = timestats;
@@ -1707,8 +1801,13 @@ final class ColorOs {
             b.append("\n");
         }
         b.append(Lang.ko("- 주사율 설정값: "));
-        for (String key : Vrr.SETTING_KEYS) b.append(key).append('=').append(readSetting(c, key)).append(' ');
+        final Map<String, String> settingNow = readSettings(c, Vrr.SETTING_KEYS);  // v0.4.2: one batched read of all five
+        for (String key : Vrr.SETTING_KEYS) b.append(key).append('=').append(settingNow.get(key)).append(' ');
         b.append("\n");
+        // v0.4.2: where the settings reads came from this run — the app ContentResolver or the adb-shell fallback —
+        // and how often that fallback worked or failed, as one honest line (never hidden as if all reads were the app's).
+        final Vrr.ReadCounts rc = settingReadCounts();
+        b.append(Lang.ko("- 설정 읽기 출처(이번 실행 누적): ")).append(Vrr.settingReadSummaryKo(rc.app, rc.shellOk, rc.shellFail, rc.skipped)).append("\n");
         b.append(Lang.ko("- 자동 재투표: ")).append(p.getBoolean("autoRevote", true) ? Lang.ko("켜짐") : Lang.ko("꺼짐"))
                 .append(Lang.ko(", 쿨다운 ")).append(p.getInt("revoteCooldownSec", 20)).append(Lang.ko("초"))
                 .append(Lang.ko(", 이 앱에서 보낸 투표 ")).append(votesInWindow).append(Lang.ko("회(최근 10분 기준)\n"));
@@ -1834,8 +1933,7 @@ final class ColorOs {
     }
 
     /** A short settings value for the snapshot: valid number, "null", or "" when unreadable. */
-    private static String snapSetting(Context c, String key) {
-        final String v = readSetting(c, key);
+    private static String snapSettingValue(String v) {
         if (v == null || v.isEmpty() || "?".equals(v)) return "";
         final String t = v.trim();
         if ("null".equals(t)) return "null";
@@ -1852,9 +1950,10 @@ final class ColorOs {
         s.touch = d != null && d.beanEnable != null ? String.valueOf(d.beanEnable) : "";
         final boolean rc = rootChecked, ro = rootOk;
         s.mount = rc && ro ? (mounted ? "on" : "off") : "";
-        s.floor = snapSetting(c, Vrr.K_FORCE_PAD);
-        s.peak = snapSetting(c, Vrr.K_PEAK);
-        s.min = snapSetting(c, Vrr.K_MIN);
+        final Map<String, String> cur = readSettings(c, Vrr.K_FORCE_PAD, Vrr.K_PEAK, Vrr.K_MIN);  // v0.4.2: one batched read
+        s.floor = snapSettingValue(cur.get(Vrr.K_FORCE_PAD));
+        s.peak = snapSettingValue(cur.get(Vrr.K_PEAK));
+        s.min = snapSettingValue(cur.get(Vrr.K_MIN));
         final Vrr.ActiveMode am = activeMode;
         s.active = am != null && am.parsed ? String.format(java.util.Locale.ROOT, "%.2f", am.hz) : "";
         synchronized (HIST_LOCK) {
@@ -2043,11 +2142,12 @@ final class ColorOs {
         cfg.revoteCooldownSec = Math.max(5, Math.min(600, p.getInt("revoteCooldownSec", 20)));
         // v0.0.5 audit: force_pad_floor_fps is a switch (any non-zero = 60 Hz floor), so export 0/60 only —
         // otherwise a device value like 30 exported a backup its own parser refused.
-        cfg.forcePadFloorFps = Vrr.normalizeFloor(intOr(readSetting(c, Vrr.K_FORCE_PAD), 0));
-        cfg.peakRefreshRate = intOr(readSetting(c, Vrr.K_PEAK), 0);
-        cfg.minRefreshRate = intOr(readSetting(c, Vrr.K_MIN), 0);
-        cfg.userRefreshRate = intOr(readSetting(c, Vrr.K_USER), 0);
-        final int custom = intOr(readSetting(c, Vrr.K_OPLUS), 0);
+        final Map<String, String> cur = readSettings(c, Vrr.K_FORCE_PAD, Vrr.K_PEAK, Vrr.K_MIN, Vrr.K_USER, Vrr.K_OPLUS);  // v0.4.2: one batched read
+        cfg.forcePadFloorFps = Vrr.normalizeFloor(intOr(cur.get(Vrr.K_FORCE_PAD), 0));
+        cfg.peakRefreshRate = intOr(cur.get(Vrr.K_PEAK), 0);
+        cfg.minRefreshRate = intOr(cur.get(Vrr.K_MIN), 0);
+        cfg.userRefreshRate = intOr(cur.get(Vrr.K_USER), 0);
+        final int custom = intOr(cur.get(Vrr.K_OPLUS), 0);
         cfg.oplusCustomizeScreenRefreshRate = Math.max(0, Math.min(7, custom));
         cfg.appRates.putAll(appRates(c));
         return cfg;

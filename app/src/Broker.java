@@ -380,6 +380,74 @@ public class Broker extends Binder {
         return true;
     }
 
+    /** A bounded, synchronized sink for one child's merged output (stdout + stderr), at most 256 KiB. */
+    private static final class Out {
+        private final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+
+        synchronized void add(byte[] x, int n) {
+            final int room = 256 * 1024 - buf.size();
+            if (room > 0) buf.write(x, 0, Math.min(n, room));
+        }
+
+        synchronized String text() {
+            // v0.1.9 audit: ByteArrayOutputStream.toString(Charset) is API 33 (minSdk 31).
+            return new String(buf.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * v0.4.2: runs one validated argv without a shell and fills `out` with its merged output. Returns the process
+     * exit code; `err[0]` gets the short reason ("timeout", "thread", "interrupted" or the exception text), "" when
+     * the process really exited (its code, even a non-zero one, is then returned).
+     */
+    private static int runArgv(String[] argv, Out out, String[] err) {
+        err[0] = "";
+        java.lang.Process started = null;
+        try {
+            final java.lang.Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
+            started = p;
+            p.getOutputStream().close();
+            final Thread ro = new Thread(() -> {
+                final byte[] buf = new byte[8192];
+                try (InputStream in = p.getInputStream()) {
+                    for (int n; (n = in.read(buf)) > 0; ) out.add(buf, n);
+                } catch (java.io.IOException ignored) {
+                }
+            });
+            ro.setDaemon(true);
+            try {
+                ro.start();
+            } catch (RuntimeException | Error e) {  // v0.1.8 audit: without the reader the pipe could block; end the child
+                p.destroyForcibly();
+                err[0] = "thread";
+                return -3;
+            }
+            final boolean done = p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                p.destroy();
+                try {
+                    if (!p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+                } catch (InterruptedException ie) {
+                    p.destroyForcibly();
+                    Thread.currentThread().interrupt();
+                }
+                err[0] = "timeout";
+                return -1;
+            }
+            ro.join(800);
+            return p.exitValue();
+        } catch (InterruptedException ie) {
+            if (started != null) started.destroyForcibly();
+            Thread.currentThread().interrupt();
+            err[0] = "interrupted";
+            return -3;
+        } catch (Exception e) {
+            if (started != null) started.destroyForcibly();
+            err[0] = String.valueOf(e);
+            return -3;
+        }
+    }
+
     /**
      * A fixed shell command for SmoothOS, as the adb shell (uid 2000). The operation and its arguments are
      * checked against Vrr's allowlists and run through ProcessBuilder without a shell, so no user text can
@@ -387,6 +455,35 @@ public class Broker extends Binder {
      */
     Bundle shell(int op, String key, String value) {
         final Bundle b = new Bundle();
+        // v0.4.2: one call reads up to five known setting keys (`settings get` for each, argv from
+        // Vrr.settingsGetBatchKeys — no free text). The answer is one `key=value` line per key, each output
+        // flattened to one line; a non-zero exit of any child makes the whole batch exit non-zero.
+        if (op == Vrr.OP_SETTINGS_GET_BATCH) {
+            final String[] names = Vrr.settingsGetBatchKeys(key);
+            if (names == null) {
+                b.putInt("exit", -2);
+                b.putString("out", "");
+                b.putString("err", "op-or-args");
+                return b;
+            }
+            final StringBuilder lines = new StringBuilder();
+            int exit = 0;
+            String firstErr = "";
+            for (String k : names) {
+                final Out one = new Out();
+                final String[] why = {""};
+                final int code = runArgv(Vrr.settingsGetArgv(k), one, why);
+                if (code != 0 && exit == 0) {
+                    exit = code;
+                    firstErr = why[0];
+                }
+                lines.append(k).append('=').append(Vrr.settingBatchValue(one.text())).append('\n');
+            }
+            b.putInt("exit", exit);
+            b.putString("out", lines.toString());
+            b.putString("err", firstErr);
+            return b;
+        }
         final String[] argv;
         if (op == Vrr.OP_VOTE_ON) argv = Vrr.voteArgv(true);
         else if (op == Vrr.OP_VOTE_OFF) argv = Vrr.voteArgv(false);
@@ -409,72 +506,12 @@ public class Broker extends Binder {
         }
         // v0.0.5 audit: one bounded, synchronized sink; stderr is merged into stdout so an unread stderr pipe can
         // never fill and block a chatty command until the timeout. A timed-out or interrupted wait really ends the child.
-        final class Out {
-            private final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-
-            synchronized void add(byte[] x, int n) {
-                final int room = 256 * 1024 - buf.size();
-                if (room > 0) buf.write(x, 0, Math.min(n, room));
-            }
-
-            synchronized String text() {
-                // v0.1.9 audit: ByteArrayOutputStream.toString(Charset) is API 33 (minSdk 31).
-                return new String(buf.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
-            }
-        }
         final Out out = new Out();
-        java.lang.Process started = null;
-        try {
-            final java.lang.Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
-            started = p;
-            p.getOutputStream().close();
-            final Thread ro = new Thread(() -> {
-                final byte[] buf = new byte[8192];
-                try (InputStream in = p.getInputStream()) {
-                    for (int n; (n = in.read(buf)) > 0; ) out.add(buf, n);
-                } catch (java.io.IOException ignored) {
-                }
-            });
-            ro.setDaemon(true);
-            try {
-                ro.start();
-            } catch (RuntimeException | Error e) {  // v0.1.8 audit: without the reader the pipe could block; end the child
-                p.destroyForcibly();
-                b.putInt("exit", -3);
-                b.putString("out", out.text());
-                b.putString("err", "thread");
-                return b;
-            }
-            final boolean done = p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS);
-            if (!done) {
-                p.destroy();
-                try {
-                    if (!p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
-                } catch (InterruptedException ie) {
-                    p.destroyForcibly();
-                    Thread.currentThread().interrupt();
-                }
-                b.putInt("exit", -1);
-                b.putString("out", out.text());
-                b.putString("err", "timeout");
-                return b;
-            }
-            ro.join(800);
-            b.putInt("exit", p.exitValue());
-            b.putString("out", out.text());
-            b.putString("err", "");
-        } catch (InterruptedException ie) {
-            if (started != null) started.destroyForcibly();
-            Thread.currentThread().interrupt();
-            b.putInt("exit", -3);
-            b.putString("out", out.text());
-            b.putString("err", "interrupted");
-        } catch (Exception e) {
-            if (started != null) started.destroyForcibly();
-            b.putInt("exit", -3);
-            b.putString("out", out.text());
-            b.putString("err", String.valueOf(e));
-        }
+        final String[] why = {""};
+        final int code = runArgv(argv, out, why);
+        b.putInt("exit", code);
+        b.putString("out", out.text());
+        b.putString("err", why[0]);
         return b;
     }
 

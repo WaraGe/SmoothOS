@@ -1,5 +1,47 @@
 # 변경 내역
 
+## 0.4.2 (2026-12-29)
+
+`v0.4.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 42). **패키지명·앱 검색 텍스트 초안 보존**, **설정 읽기 출처 진단 한 줄·최대 5키 일괄 읽기**, **다운로드 URL 경로 규칙(`hasSafePath`)·`downloadRedirect`·`Redirects.follow` 로컬 가짜 HTTP 서버 테스트** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.
+
+### ① 텍스트 입력 초안 보존 확장 — 패키지명·앱 검색 (`textDrafts`, `Vrr.encodeTextDrafts`/`decodeTextDrafts`)
+
+- **패키지명 입력 칸(`smoothAppPkg`)·앱 검색 칸(`appQuery`):** 입력 중인 글자와 패키지명 인라인 오류를 `textDrafts` SharedPreferences(`app_pkg`·`app_query`)에 초안으로 보존합니다. `build()`(테마·언어 전환 등), `onPause`, `onSaveInstanceState`, `onCreate`(프로세스 재시작) 때 그대로 복원합니다.
+- 값은 `Vrr.textDraftClean`으로 정리합니다: 제어 문자·FORMAT 문자(양방향 재정의·제로폭)·외톨이 서로게이트 제거, 앞뒤 공백 제거, `TEXT_DRAFT_MAX` 128 코드 포인트 상한(서로게이트 쌍 유지). `encodeTextDrafts`는 id `[a-z_]{1,16}`·최대 4건, `decodeTextDrafts`는 1 KiB 상한·중복 id는 먼저 값 유지·깨진 줄 무시(절대 던지지 않음).
+- 패키지를 `[적용]`으로 정말 저장했을 때만(`usedTyped && got.ok`) 그 초안과 칸 글자를 지우고, 검색 초기화 버튼을 누르면 검색 초안을 지웁니다. 초안은 절대 스스로 적용되지 않습니다.
+
+### ② 설정 읽기 출처 진단 한 줄 + 최대 5키 일괄 읽기 (`Vrr.ReadCounts`·`ColorOs.readSettings`·`OP_SETTINGS_GET_BATCH`)
+
+- **읽기 출처 누적 카운터:** `ColorOs.readSetting`/`readSettings`가 앱 `ContentResolver`로 읽었는지(`READ_SRC_APP`), 메인 스레드·도우미 없음으로 시도하지 못했는지(`READ_SRC_SKIPPED`), off-main + 살아 있는 도우미에서 adb 셸 `settings get` 대체로 성공/실패했는지(`READ_SRC_SHELL_OK`/`SHELL_FAIL`)를 `Vrr.ReadCounts`에 셉니다.
+- **진단 요약 한 줄:** `ColorOs.diagnoseLocked`의 "SmoothOS 진단 요약"에 `- 설정 읽기 출처(이번 실행 누적): 앱 ContentResolver N회 · adb 셸 settings get 대체 성공 N회 · 실패 N회 · 미확인(미시도) N회` 한 줄을 추가하고, 통합 보고서(`Vrr.stateReport`)에도 같은 줄(`s_report_setting_reads`, 6개 언어)을 싣습니다(`StatusIn.reads`).
+- **일괄 읽기:** 적용·복원·되돌리기·Doctor·진단·백업 내보내기·설정 칸 갱신의 여러 키 읽기를 `ColorOs.readSettings(Context, String...)`로 묶었습니다. 앱이 모든 키를 읽으면 프로세스 없이 끝나고, 못 읽은 키(최대 5개)만 브로커의 새 연산 `OP_SETTINGS_GET_BATCH = 13`으로 **한 번의 호출**에 읽습니다.
+- 브로커는 `Vrr.settingsGetBatchKeys`로 검증한 고정 키(중복·모르는 키·5개 초과·공백·셸 문장부호 거부)만 `/system/bin/settings get <ns> <key>` argv로 순서대로 실행해 `key=value`(각 출력은 한 줄·200자 상한으로 평탄화)로 돌려줍니다. 앱은 `Vrr.parseSettingBatch`로 읽고 `Vrr.resolveSettingRead`로 허용 값·`null`만 인정합니다. 메인 스레드에서는 시도하지 않으며, 새 권한은 없습니다(권한 9개 유지).
+
+### ③ 다운로드 URL `hasSafePath`·`downloadRedirect`·`Redirects.follow` 로컬 서버 테스트 (`Vrr.downloadUrl`·`downloadRedirect`, `Redirects`, `RedirectTest`)
+
+- **`Vrr.downloadUrl`:** 경로에도 `hasSafePath`를 적용합니다 — 점 세그먼트(`.`·`..`), `%2e%2e` 같은 퍼센트 인코딩, `[A-Za-z0-9-_.~/]` 밖 문자, 빈 경로를 거부합니다. GitHub 릴리스 리다이렉트(`release-assets.githubusercontent.com/...?sp=...`)의 서명 쿼리는 그대로 허용합니다. 길이 상한은 `DOWNLOAD_URL_MAX = 2048`로 늘렸습니다(아래 ⑥ 감사 수정 — 실제 서명 리다이렉트는 약 950자).
+- **`Vrr.downloadRedirect`:** 리다이렉트 `Location`을 현재 URL 기준으로 해석한 뒤 `downloadUrl`로 다시 검증합니다(앞뒤 공백·다른 호스트·프로토콜 상대 탈출·경로 탈출 거부).
+- **`Redirects.follow`:** 업데이트 리다이렉트 루프를 순수 Java로 분리했습니다(첫 주소 포함 전 홉 검증, `MAX_REDIRECT_HOPS=5`, 상대 `Location` 해석, 실패 시 연결 해제). `Update.follow`(업데이트 확인 API·APK 다운로드·`fetchSha`·`Packs.fetch`)가 같은 루프를 씁니다.
+- **`app/test/RedirectTest.java`(34검사):** 로컬 가짜 HTTP 서버로 ① 실제 `Vrr.downloadUrl`·`isAllowedCheckUrl` 규칙이 로컬 서버에 **연결 전에** 거부(서버가 받은 요청 0건, 거부 문구 `download-url`/`check-url`), ② 상대·루트 상대·절대 `Location` 4회 리다이렉트 후 200, ③ 5회 요청 후 6번째 홉은 요청하지 않고 `redirect-loop`, ④ `Location` 없음·내부 공백 `Location` 거부, ⑤ 점 세그먼트 탈출·다른 호스트·프로토콜 상대 다른 호스트 거부(탈출 대상 미요청), ⑥ 최종 404 반환, ⑦ `maxHops 1` 동작을 고정했습니다.
+
+### ④ 감사 수정 (참고 스킬 5종)
+
+1. **프로세스 재시작 때 앱 검색 초안 유실** — `MainActivity.captureTextDrafts()`가 `onCreate → build()` 시점(검색 칸이 아직 없음)에 빈 `appQuery`로 `textDrafts`의 `app_query`를 덮어 지우던 버그 → 화면이 아직 만들어지지 않았으면(`smoothAppPkg == null && smoothAppSearch == null`) 초안을 건드리지 않도록 수정.
+2. **초안 중복 id 덮어쓰기** — `Vrr.decodeTextDrafts`가 같은 id 줄을 뒤 값으로 덮어쓰던 문제 → 먼저 나온 값 유지(`parseSettingBatch`와 같은 규칙).
+3. **API 31 호환** — `Vrr.textDraftClean`이 `StringBuilder.codePointBefore`/`substring`을 호출해 `api_check`에서 "Android API table에 없는 메서드" 2건이 검출됨 → `String`으로 바꾼 뒤 호출하도록 수정(`api_check ok`).
+4. **앞쪽 비분리 공백(NBSP) 정리 누락** — `textDraftClean`의 앞쪽 공백 판정이 `isWhitespace`만 봐서 앞쪽 NBSP가 남던 문제 → `isSpaceChar` 포함으로 통일(뒤쪽 정리와 같은 규칙).
+5. **`snapSetting` 중복 래퍼 정리** — `recordHistoryLocked`를 일괄 읽기로 바꾸며 쓰지 않게 된 `snapSetting` 제거(`삭제 > 추가`).
+6. **실제 GitHub 릴리스 리다이렉트 URL이 500자 상한에 거부되던 버그** — v0.3.9부터 `Vrr.downloadUrl`이 URL 길이 500자를 넘으면 거부했는데, 실제 GitHub 릴리스 자산 302 `Location`(`release-assets.githubusercontent.com/...` 서명 쿼리 포함)은 **약 946자**입니다. 라이브 프로브에서 `downloadRedirect(apkUrl, 실제 Location)`이 `null`을 돌려주며 드러났습니다(v0.4.1까지 실제 기기에서 APK·엔진 다운로드 리다이렉트가 늘 `redirect`로 실패하던 경로). → `Vrr.DOWNLOAD_URL_MAX = 2048`로 늘리고 `downloadUrl`·`downloadRedirect`가 이를 쓰도록 수정, 실제 길이(약 950자) 서명 URL 통과와 2048자 초과 거부를 `VrrTest v042`로 고정했습니다.
+
+### ⑤ 동향 (2026-12-29 16시경 재확인 — 변동 없음)
+
+- 상류 qoqoqi `2eb63c9`·PR #68(updated 2026-12-28 07:37:48Z·댓글 0)·PR #66 열림 유지, tryptz v1.1.6+GPL-3.0·PR #53 유지, LTPO-X-COS v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0 변동 없음 → 문서 동향 변경 없음.
+
+### ⑥ 테스트·검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **20,005검사**(v0.4.1 19,779 → `v042()` 226검사 추가), **`RedirectTest` 34검사**(신규), `PacksFsTest` 193검사, `api_check` ok — minSdk 31 초과 0개(12,030참조 · 129클래스), 6개 언어 460문장 OK.
+- 서명: 기존 키 v3-only(`ecbb201c…9cd2`), 권한 9개 그대로, versionCode 42 / versionName 0.4.2.
+
 ## 0.4.1 (2026-12-29)
 
 `v0.4.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 41). **적용 이력 비우기·통합 보고서 최근 적용 5건**, **되돌리기 직전 값의 adb 셸 `settings get` 대체 읽기**, **텍스트 칸 공통 인라인 오류와 `PairActivity` 코드·포트 초안 보존**, **업데이트 확인 API 수동 5홉 리다이렉트·`isAllowedCheckUrl` 경로 검증**을 담았습니다. 새 권한 없음(9개 유지), 기존 서명키(v3-only) 그대로.
