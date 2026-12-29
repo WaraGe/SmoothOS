@@ -33,6 +33,12 @@
 - 360 dp·1.15× / 600 dp·1.3× 예산: 새 라벨 `s_dl_retry_btn`(세로 스택 300 dp 이내·600 dp 3등분 행 124 dp×2줄 이내), 상세 제목 18sp·1.3× 2줄 이내, 아코디언 헤더 제목 1줄, 상세 본문 12줄, What's New 3줄×8줄 이내를 6개 언어로 고정했습니다.
 - 해외 ColorOS 17 / OPD2515 동향 확인 결과는 docs/COLOROS.md에 기록했습니다.
 
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **24,792검사**(v0.5.3 24,616 → +176, 신규 `v054` 포함), `UpdateFeedTest` **489검사**(474 → +15), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,917참조 · 155클래스), 6개 언어 448문장 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 54 / versionName 0.5.4, 권한 9개 그대로.
+- 라이브 프로브(2026-12-29 22:59 KST): `releases/latest` tag `v0.5.4`(Latest, draft/prerelease false), `SmoothOS-0.5.4.apk` 1,064,856바이트(1,064.86 KB·1.06 MB)·`.apk.sha256` 85바이트, API digest == APK SHA-256 == `.sha256` == `963265133ed192e42b85dcb0564f0b4c49e5dd3b552b7e27aab81a4f3ab38f25`, `UpdateFeed.parse` ok·`r.tag=0.5.4`·`News.newer(0.5.4, 0.5.3)=true`, 실제 GitHub 302 `Location` 949자 `Vrr.downloadRedirect`/`downloadUrl` 통과·그 주소로 받은 파일 SHA 일치·`isIntactApk=true`, 새 기능(`CANCEL_POLL_MS=250`, `downloadRetryable`, 6개 언어 `s_dl_retry_btn`, `Bearer ***` 마스킹 정규화·멱등) 출력 확인, `/workspace/downloads` 복사 `sha256sum -c` OK. 상세는 docs/releases/v0.5.4.md.
+
 ## 0.5.3 (2026-12-29)
 
 `v0.5.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 53). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
