@@ -680,3 +680,15 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v053`(24,609검사), `UpdateFeedTest` 474검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31), 6개 언어 448문장 · `44 plans equal`.
 - **해외 동향(2026-12-29 22:10 재확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개·릴리스 `engine-ayn-5`/`engine-3`/`v0.25` 유지로 변동 없음. 나머지 저장소는 같은 날 v0.5.2가 21:45 KST에 확인한 결과(변동 없음)를 기준으로 합니다.
 - **v0.5.3 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.4 (2026-12-29): 느린 서버 250 ms 취소·[다시 받기]·롱프레스 복사·이중 마스킹 정리·심층 감사
+
+- **느린 서버 250 ms 취소 (`UpdateFeed`·`Update`):** `CANCEL_POLL_MS = 250`, `UpdateFeed.awaitOpen`(`opening.get(CANCEL_POLL_MS, MILLISECONDS)`), 본문은 도우미 `smoothos-dl-read`가 64 KB 청크를 `ArrayBlockingQueue`로 넘기고 작업 스레드는 `chunks.poll(CANCEL_POLL_MS, MILLISECONDS)`로 기다립니다. 매 조각마다 `Thread.isInterrupted()`와 `UpdateCheck.expired(deadlineNanos, clock.nanoTime())`를 다시 보고 `interrupted`/`timeout`으로 즉시 종료. 소켓 `SO_TIMEOUT`은 그대로 둡니다(읽기 타임아웃은 스트림에 치명적: JDK는 다음 `read()`가 다시 타임아웃, Android OkHttp 기반 `HttpURLConnection`은 소켓을 닫음 → 250 ms로 자르면 정상적으로 느린 서버가 깨짐). 연결 정리는 `disconnectQuiet`·`closeLater`(다른 스레드의 `disconnect()`가 읽기를 막지 않게 별도 데몬).
+- **받기 상세 `[다시 받기]`·롱프레스 복사 (`UpdateHistory`·`MainActivity`·`Ui`·`Lang`):** `downloadRetryable`(checksum·mismatch·digest·integrity·incomplete·empty·timeout), `s_dl_retry_btn`, `Ui.dialogAction`(480 dp 미만 세로 스택·이상 동일 폭 행), `Ui.detailRow` 롱프레스(실패 줄 → 마스킹된 상세 복사).
+- **교차 패치 (`PadCTS v1.3.14`·`PadFont v1.3.11`):** `Vrr.mask`가 `ghp_***`·`ghp_******`·`[masked]******` 잔여물을 한 값으로 소비하고 맨 `Bearer …`를 `Bearer ***`로 정규화(멱등), `Update.Snapshot`·`Update.snapshot()`·`setProgress`(진행 스냅샷 불변화, 가로 막대 없음), `HandCanceled`·`HAND_CANCELED`(늦은 취소 시 설치 창 미오픈), 실제 GitHub 302 `Location` 통과 라이브 검증.
+- **심층 감사:** 오래된 워커 `finally`의 `cancelRequested=false` 경합 수정(`downloadWorker == Thread.currentThread()`일 때만 정리), `hand()` 성공·실패·방송 초기화 경로의 진행 스냅샷 통일, 360dp·1.15×·600dp·1.3× 예산 고정.
+- **회귀:** `VrrTest v054`(24,792검사 — 24,616 → +176), `UpdateFeedTest` 489검사(474 → +15), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31), 6개 언어 448문장 · `44 plans equal`.
+- **해외 동향(2026-12-29 23:00 KST 무렵 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`/`engine-3`(프리릴리스)/`v0.25` 유지로 v0.5.3 22:10 확인과 동일합니다. 나머지 저장소는 같은 날 v0.5.2가 21:45 KST에 확인한 결과(변동 없음)를 기준으로 합니다.
+- **v0.5.4 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

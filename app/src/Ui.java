@@ -259,6 +259,14 @@ final class Ui {
      * The whole row carries the TalkBack description; the inner label is skipped so it is read once.
      */
     static LinearLayout detailRow(Context a, LinearLayout into, String value, String contentDesc, Runnable action) {
+        return detailRow(a, into, value, contentDesc, action, null);
+    }
+
+    /**
+     * v0.5.4: the same row plus an optional long-press action (the failed download row long-pressed copies its masked
+     * detail). TalkBack exposes it as the standard long-click action of the row; the spoken text is unchanged.
+     */
+    static LinearLayout detailRow(Context a, LinearLayout into, String value, String contentDesc, Runnable action, Runnable longPress) {
         final LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -274,6 +282,10 @@ final class Ui {
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(label, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setOnClickListener(v -> action.run());
+        if (longPress != null) row.setOnLongClickListener(v -> {
+            longPress.run();
+            return true;
+        });
         into.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         gap(row, 4);
         return row;
@@ -1250,6 +1262,16 @@ final class Ui {
         return dialogView(a, title, message, null, positive, onPositive, negative);
     }
 
+    /**
+     * v0.5.4: a dialog with one extra neutral action beside the positive one (the download detail dialog's
+     * [다시 받기]). Below 480 dp the three buttons stack full width (each stays a 48 dp target and a long label wraps),
+     * at 480 dp and above they share one row equally.
+     */
+    static Dialog dialogAction(Activity a, String title, CharSequence message, String positive, Runnable onPositive,
+            String negative, String extra, Runnable onExtra) {
+        return dialogView(a, title, message, null, positive, onPositive, negative, false, extra, onExtra);
+    }
+
     /** A dialog with a message and/or a custom view in the scrolling body. */
     static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative) {
         return dialogView(a, title, message, content, positive, onPositive, negative, false);
@@ -1264,6 +1286,10 @@ final class Ui {
     }
 
     static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live) {
+        return dialogView(a, title, message, content, positive, onPositive, negative, live, null, null);
+    }
+
+    static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live, String extra, Runnable onExtra) {
         final LinearLayout body = column(a);
         if (message != null && message.length() > 0) {
             final TextView m = text(a, message.toString(), 16, TEXT);
@@ -1279,7 +1305,7 @@ final class Ui {
             if (body.getChildCount() > 0) cl.topMargin = dp(a, 12);
             body.addView(content, cl);
         }
-        return show(a, title, body, positive, onPositive, negative);
+        return show(a, title, body, positive, onPositive, negative, extra, onExtra);
     }
 
     /** A list of choices in the same dialog shell (licence texts, etc.). */
@@ -1302,6 +1328,11 @@ final class Ui {
     }
 
     private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative) {
+        return show(a, title, body, positive, onPositive, negative, null, null);
+    }
+
+    private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative,
+            String extra, Runnable onExtra) {
         final Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final int pad = dp(a, 18);
@@ -1328,15 +1359,27 @@ final class Ui {
         buttons.setTag("row");
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         final Dialog[] self = new Dialog[1];
+        if (extra != null) {
+            // v0.5.4: three buttons — stacked full width on a narrow phone, one equal row on a wider screen.
+            final boolean stacked = a.getResources().getConfiguration().screenWidthDp < 480;
+            buttons.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            buttons.setTag(stacked ? "stack" : "row");
+            final Button x = button(a, buttons, extra, false);
+            x.setOnClickListener(v -> {
+                if (self[0] != null) self[0].dismiss();
+                if (onExtra != null) onExtra.run();
+            });
+        }
         if (negative != null) {
             final Button n = button(a, buttons, negative, false);
+            if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(n, 8);
             n.setOnClickListener(v -> {
                 if (self[0] != null) self[0].dismiss();
             });
         }
         if (positive != null) {
             final Button p = button(a, buttons, positive, true);
-            if (negative != null) sep(p, 8);
+            if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(p, 8);
             p.setOnClickListener(v -> {
                 if (self[0] != null) self[0].dismiss();
                 if (onPositive != null) onPositive.run();

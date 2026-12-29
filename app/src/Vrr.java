@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 53;
+    static final int VERSION_CODE = 54;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -4698,13 +4698,19 @@ final class Vrr {
         // 1-char `X-Api-Key: a` / `X-Auth-Token: z` slipped through value-minimum rules. The rule covers `:` and `=`, an
         // optional Bearer/token/Basic scheme, and treats an already-masked [masked]/[token]/*** as a placeholder, so
         // masking stays idempotent.
+        // v0.5.4 cross-patch (PadCTS v1.3.14 · PadFont v1.3.11): an already-masked token tail (`ghp_***`, `ghp_******`)
+        // and a legacy star run glued after the placeholder (`[masked]******`) are consumed as ONE value, so
+        // `Authorization: Bearer ghp_…` can never settle as `[masked]******` or `******`.
         if ((colons > 0 || eq) && (sc.lowHas("authorization") || sc.lowHas("x-api-key") || sc.lowHas("x-auth-token")))
             t = t.replaceAll("(?i)\\b((?:proxy-)?authorization|x-api-key|x-auth-token)" + WS + "*([:=])" + WS + "*"
-                    + "(?:(?:bearer|token|basic)" + WS + "+)?(?:[A-Za-z0-9._~+/=-]{1,}|\\[(?:masked|token)\\]|\\*{3})", "$1$2 [masked]");
+                    + "(?:(?:bearer|token|basic)" + WS + "+)?(?:[A-Za-z0-9._~+/=-]*\\*{3,}|\\[(?:masked|token)\\]|[A-Za-z0-9._~+/=-]{1,})\\**", "$1$2 [masked]");
         if (qmark && eq) t = t.replaceAll("(?i)([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|sig|signature|password)=)[^&\\s#]{1,256}", "$1[masked]");
         if (colons > 0 && sc.lowHas("cookie")) t = t.replaceAll("(?i)\\b(?:set-)?cookie" + WS + "*:" + WS + "*[^\\r\\n]+", "Cookie: [masked]");
         if ((colons > 0 || eq) && hasKeywordValueShape(low) && sc.anyLow("token", "secret", "pass", "pwd", "key", "session", "cookie", "authorization", "credential", "serial", "imei", "meid", "android", "iccid", "ssid", "bssid", "wifi", "signature")) t = t.replaceAll("(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token[-_ ]?(?:value|val)|secret[-_ ]?(?:key|value|val)|(?:token|secret)|password|passwd|pwd|passcode|passphrase|pass|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|account[-_ ]?key|subscription[-_ ]?key|session[-_ ]?id|sessionid|cookie|authorization|credentials?|serial(?:[-_ ]?(?:no|number))?|imei|meid|android[-_ ]?id|iccid|ssid|bssid|wifi(?:[-_ ]?(?:name|ssid|mac))?|signature))\\b([\"']?)(" + WS + "*[:=]" + WS + "*)(\\[(?:masked|token|email|phone|number|id|ip|mac|hex|hash|webhook|private-key)\\]|\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,64}\"|'[^']*'|" + NWS + "+)", "$1$2$3[masked]");
-        if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(?:Bearer|Basic)" + WS + "+[A-Za-z0-9._~+/=-]{6,}", "Bearer [token]");
+        // v0.5.4 cross-patch (PadCTS v1.3.14 · PadFont v1.3.11): a bare `Bearer …` is normalised to one fixed shape
+        // `Bearer ***` — a real token, a masked token tail (`ghp_***` / `ghp_******`), a legacy star run (`******`)
+        // and the older `[token]` placeholder all settle there, and the rule is idempotent (`Bearer ***` stays as is).
+        if (sc.lowHas("bearer") || sc.lowHas("basic")) t = t.replaceAll("(?i)\\b(Bearer|Basic)" + WS + "+(?:[A-Za-z0-9._~+/=-]*\\*{3,}|\\[(?:token|masked)\\]|[A-Za-z0-9._~+/=-]{6,})", "$1 ***");
         if (digit && digitRun >= 15) t = t.replaceAll("(?<!\\d)\\d{15,20}(?!\\d)", "[number]"); // IMEI/ICCID-like long digit runs (v0.0.6: 18-20 digits too)
         if (hexRun >= 24) t = t.replaceAll("\\b[0-9a-fA-F]{24,}\\b", "[hex]");
         if (dashes > 0 && t.length() >= 36 && hexRun >= 12) t = t.replaceAll("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", "[id]");

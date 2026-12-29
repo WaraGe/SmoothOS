@@ -1077,6 +1077,26 @@ final class UpdateHistory {
         }
     }
 
+    /**
+     * v0.5.4: true for a failed download whose detail dialog offers the [다시 받기] shortcut — a checksum / integrity /
+     * incomplete / empty failure or a timeout, where downloading the same release again can actually succeed. An HTTP
+     * 404, a refused address, a full volume or a cancel has nothing to retry immediately, so it returns false.
+     */
+    static boolean downloadRetryable(String rawError) {
+        switch (reasonKind(sanitizeError(rawError))) {
+            case REASON_CHECKSUM:
+            case REASON_MISMATCH:
+            case REASON_DIGEST:
+            case REASON_INTEGRITY:
+            case REASON_INCOMPLETE:
+            case REASON_EMPTY:
+            case REASON_TIMEOUT:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** v0.5.2: counts over the shown download history — { all, success, failure } (never more than MAX_DOWNLOAD_RECORDS). */
     static int[] downloadCounts(List<DownloadRecord> records) {
         final List<DownloadRecord> all = keptDownloads(records);

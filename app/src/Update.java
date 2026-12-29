@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.3";
+    static final String VERSION = "0.5.4";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -46,7 +46,33 @@ public class Update extends JobService {
 
     static volatile boolean busy, checking;
     static volatile String problem = "", why = "", checked = "";
-    static volatile int progress = -1, attempt = 0; // progress -1 idle, else 0..100
+    /**
+     * v0.5.4: one immutable read of the download progress — percent (-1 idle, 0..100) and the 1-based try number.
+     * Before, the card read two separate volatile ints (progress, attempt) and could show a percent from one try
+     * with the try number of the next (for example "99% · 시도 2회" while the retry had not started yet). The worker
+     * replaces the whole snapshot with one volatile write and the main thread reads it once.
+     */
+    static final class Snapshot {
+        final int percent, attempt;
+
+        Snapshot(int percent, int attempt) {
+            this.percent = percent;
+            this.attempt = attempt;
+        }
+    }
+
+    private static volatile Snapshot snapshot = new Snapshot(-1, 0);
+
+    /** v0.5.4: the current progress snapshot (never null). */
+    static Snapshot snapshot() {
+        final Snapshot s = snapshot;
+        return s == null ? new Snapshot(-1, 0) : s;
+    }
+
+    /** v0.5.4: the only way the worker publishes progress — both fields change together. */
+    private static void setProgress(int percent, int attempt) {
+        snapshot = new Snapshot(percent, attempt);
+    }
     /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
     static volatile Thread downloadWorker;
     /** v0.5.3: set by cancelDownload() before the worker starts so a cancel pressed early is never lost. */
@@ -647,8 +673,7 @@ public class Update extends JobService {
             if (busy || v == null || News.tagVersion(v) == null) return;
             busy = true;
             waitingUntil = 0;
-            progress = 0;
-            attempt = 0;
+            setProgress(0, 0);  // v0.5.4: one immutable snapshot instead of two racing fields
             cancelRequested = false;  // v0.5.3: a fresh download starts uncancelled
         }
         problem = "";
@@ -700,28 +725,26 @@ public class Update extends JobService {
                         Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url", UpdateFeed.DISK_FS,
                         (p, a) -> {
                             if (!cancelRequested) {  // v0.5.3: a late progress after [다운로드 취소] never overwrites the card
-                                attempt = a;
-                                progress = p;
+                                setProgress(p, a);
                             }
                         },
                         new UpdateFeed.Retry() {
                             @Override public void waiting(int a, String why, long pause) {
                                 if (!cancelRequested) {
-                                    attempt = a + 1;  // v0.5.0: the next try is under way (a failed try number + 1)
+                                    setProgress(snapshot().percent, a + 1);  // v0.5.0: the next try is under way (a failed try number + 1)
                                     problem = UpdateHistory.reasonText(why);  // v0.4.9: six-language reason during a retry
                                 }
                             }
 
                             @Override public void retrying(int retry, int total, String why, long pause) {
                                 if (!cancelRequested) {  // v0.5.3: the retry notice (retry 1/2) instead of the raw reason
-                                    attempt = retry + 1;
-                                    progress = 0;
+                                    setProgress(0, retry + 1);
                                     problem = Lang.f("s_dl_retry_notice", retry, total);
                                 }
                             }
                         },
                         Thread::sleep);  // v0.5.3: an interruptible pause — [다운로드 취소] wakes it at once
-                attempt = prep.attempts;  // v0.5.0: 0 for a reused cache, 1..tries for a real download (incl. the last try)
+                setProgress(snapshot().percent, prep.attempts);  // v0.5.0: 0 for a reused cache, 1..tries for a real download (incl. the last try)
                 if (!prep.ok) {
                     // v0.4.7 audit: a full cache volume is said honestly instead of a raw ENOSPC message, and the
                     // retry loop already stopped after the first try (UpdateFeed.isSpace).
@@ -729,11 +752,18 @@ public class Update extends JobService {
                     // goes through the same six-language classifier (UpdateHistory.downloadProblem / reasonText).
                     throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
                 }
+                // v0.5.4: a cancel that arrived as the download finished must not open the installer screen.
+                if (cancelRequested || Thread.currentThread().isInterrupted()) throw new IOException("interrupted");
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
-                progress = 100;
+                setProgress(100, prep.attempts);
                 recordDownload(app, true, "", elapsedMs(startedNanos), prep.attempts);
-                final boolean handed = hand(app, apk);
-                if (!handed) {
+                final int handed = hand(app, apk);
+                if (handed == HAND_CANCELED) {
+                    // v0.5.4: [다운로드 취소] arrived while the APK was being copied to the installer session — the
+                    // session is abandoned, the verified APK stays in the cache and the card says it was canceled.
+                    throw new IOException("interrupted");
+                }
+                if (handed != HAND_OPENED) {
                     // v0.4.7: the .prev backup is never moved back over the APK slot after a failed hand(); the freshly
                     // verified APK stays for a retry (reused without a new download) and only an unusable slot goes.
                     UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)));
@@ -746,7 +776,7 @@ public class Update extends JobService {
                 if (canceled) problem = Lang.s("s_dl_canceled");
                 else problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence
                 recordDownload(app, false, canceled ? "interrupted" : why, elapsedMs(startedNanos),
-                        prep != null ? prep.attempts : Math.max(0, attempt));
+                        prep != null ? prep.attempts : Math.max(0, snapshot().attempt));
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 // v0.5.2 audit: only a regular file or the link itself is removed (never a directory/special).
                 try {
@@ -756,12 +786,17 @@ public class Update extends JobService {
                 } catch (RuntimeException ignored) {
                 }
                 busy = false;
-                progress = -1;
+                setProgress(-1, snapshot().attempt);
             } finally {
                 Thread.interrupted();  // v0.5.3: clear the flag [다운로드 취소] set, so it never leaks into the next download
                 synchronized (Update.class) {
-                    if (downloadWorker == Thread.currentThread()) downloadWorker = null;
-                    cancelRequested = false;
+                    // v0.5.4: only the worker that is still the current one clears the shared cancel state. After
+                    // hand() opened the installer busy became false, so a new download may already have started and
+                    // had its own early cancel pressed — an old worker must never wipe that request.
+                    if (downloadWorker == Thread.currentThread()) {
+                        downloadWorker = null;
+                        cancelRequested = false;
+                    }
                 }
             }
         }, "smoothos-download");
@@ -774,9 +809,9 @@ public class Update extends JobService {
             problem = Lang.s("s_dl_failed_plain");  // v0.4.9: six-language sentence (the thread could not start)
             recordDownload(app, false, "download", -1L, 0);
             busy = false;
-            progress = -1;
+            setProgress(-1, snapshot().attempt);
             synchronized (Update.class) {
-                downloadWorker = null;
+                if (downloadWorker == worker) downloadWorker = null;
                 cancelRequested = false;
             }
         }
@@ -898,9 +933,11 @@ public class Update extends JobService {
      * expired approval window are abandoned one by one (a failing abandonSession no longer stops the install), only
      * an active session inside the approval window blocks as "Installing." (before, any active session blocked
      * every later install forever), and an empty or oversized APK is refused before a session is created.
-     * Returns true when the installer dialog was opened, false on failure (the caller keeps the cache as it is).
+     * v0.5.4: returns {@link #HAND_OPENED} when the installer dialog was opened, {@link #HAND_CANCELED} when
+     * [다운로드 취소] arrived before the session was committed (the session is abandoned and the installer never
+     * opens) and {@link #HAND_FAILED} on failure (the caller keeps the cache as it is).
      */
-    private static boolean hand(Context c, File file) {
+    private static int hand(Context c, File file) {
         final android.content.SharedPreferences sp = prefs(c);
         PackageInstaller all = null;
         int id = -1;
@@ -925,6 +962,7 @@ public class Update extends JobService {
             }
             final long size = file.length();
             if (!InstallSession.usableApk(size)) throw new IOException(Lang.s("s_apk_empty"));  // v0.4.9: six languages
+            if (cancelRequested || Thread.currentThread().isInterrupted()) throw new HandCanceled();  // v0.5.4: late cancel never opens the installer
             final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(Broker.PKG);
             id = all.createSession(p);
@@ -937,14 +975,28 @@ public class Update extends JobService {
                 }
                 if (n != size) throw new IOException(n + " / " + size);
                 sp.edit().putInt(SESSION, id).apply();
+                if (cancelRequested || Thread.currentThread().isInterrupted()) throw new HandCanceled();  // v0.5.4: checked again right before commit
                 s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Result.class).putExtra(SESSION, id),
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
             }
             waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
             problem = "";  // v0.4.5: the installer opened — clear any earlier download failure text
             busy = false;
-            progress = -1;
-            return true;
+            setProgress(-1, snapshot().attempt);
+            return HAND_OPENED;
+        } catch (HandCanceled canceled) {
+            // v0.5.4: a late cancel — drop the uncommitted session quietly (no install failure is recorded) and let
+            // the worker report the neutral cancellation notice.
+            if (id >= 0) {
+                sp.edit().remove(SESSION).apply();
+                if (all != null) {
+                    try {
+                        all.abandonSession(id);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+            return HAND_CANCELED;
         } catch (IOException | RuntimeException e) {
             if (id >= 0) {
                 sp.edit().remove(SESSION).apply();
@@ -961,8 +1013,18 @@ public class Update extends JobService {
             // v0.4.6: an installer that could not be opened is a failed install result too (shown on the update card).
             recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
             busy = false;
-            progress = -1;
-            return false;
+            setProgress(-1, snapshot().attempt);
+            return HAND_FAILED;
+        }
+    }
+
+    /** v0.5.4: hand() results — the installer opened, it failed, or a late cancel stopped it before the commit. */
+    private static final int HAND_FAILED = 0, HAND_OPENED = 1, HAND_CANCELED = -1;
+
+    /** v0.5.4: thrown inside hand() when [다운로드 취소] arrived before the installer session was committed. */
+    private static final class HandCanceled extends Exception {
+        HandCanceled() {
+            super("interrupted", null, false, false);
         }
     }
 
@@ -988,7 +1050,7 @@ public class Update extends JobService {
             if (!o.accepted) return;
             if (o.resetBusy) {
                 busy = false;
-                progress = -1;
+                setProgress(-1, snapshot().attempt);
             }
             if (o.pending) {
                 if (o.openNext) {

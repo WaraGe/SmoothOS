@@ -65,17 +65,32 @@ public class UpdateFeedTest {
         final String location, body;
         final boolean chunked;  // v0.4.5: Transfer-Encoding: chunked, no Content-Length
         final int declared;     // v0.4.5: -1 = body length; >= 0 = a (possibly wrong) Content-Length
+        final int slowGapMs;    // v0.5.4: pause in the middle of the body (or before the headers)
+        final int splitAt;      // v0.5.4: bytes sent before the pause
+        final boolean slowHeaders;  // v0.5.4: pause before the status line (a server that never answers quickly)
 
         Resp(int code, String location, String body) {
             this(code, location, body, false, -1);
         }
 
         Resp(int code, String location, String body, boolean chunked, int declared) {
+            this(code, location, body, chunked, declared, 0, 0, false);
+        }
+
+        Resp(int code, String location, String body, int slowGapMs, int splitAt, boolean slowHeaders) {
+            this(code, location, body, false, -1, slowGapMs, splitAt, slowHeaders);
+        }
+
+        private Resp(int code, String location, String body, boolean chunked, int declared, int slowGapMs, int splitAt,
+                boolean slowHeaders) {
             this.code = code;
             this.location = location;
             this.body = body;
             this.chunked = chunked;
             this.declared = declared;
+            this.slowGapMs = slowGapMs;
+            this.splitAt = splitAt;
+            this.slowHeaders = slowHeaders;
         }
     }
 
@@ -122,6 +137,18 @@ public class UpdateFeedTest {
             return this;
         }
 
+        /** v0.5.4: a slow body — headers, the first `splitAt` body bytes, a pause of `gapMs`, then the rest. */
+        FakeServer onSlow(String path, int code, String body, int splitAt, int gapMs) {
+            routes.put(path, new Resp(code, null, body, gapMs, splitAt, false));
+            return this;
+        }
+
+        /** v0.5.4: a slow server — the request is read and recorded, then it stays silent for `gapMs` before the status line. */
+        FakeServer onSlowHeaders(String path, int code, String body, int gapMs) {
+            routes.put(path, new Resp(code, null, body, gapMs, 0, true));
+            return this;
+        }
+
         static Resp reply(int code, String body) {
             return new Resp(code, null, body);
         }
@@ -159,12 +186,29 @@ public class UpdateFeedTest {
                     if (r.chunked) out.append("Transfer-Encoding: chunked\r\n");
                     else out.append("Content-Length: ").append(r.declared >= 0 ? r.declared : body.length).append("\r\n");
                     out.append("Connection: close\r\n\r\n");
+                    if (r.slowHeaders && r.slowGapMs > 0) {
+                        try {
+                            Thread.sleep(r.slowGapMs);  // v0.5.4: a server that answers late
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
                     final OutputStream os = s.getOutputStream();
                     os.write(out.toString().getBytes(StandardCharsets.ISO_8859_1));
                     if (r.chunked && body.length > 0) {
                         os.write((Integer.toHexString(body.length) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
                         os.write(body);
                         os.write("\r\n0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    } else if (!r.slowHeaders && r.slowGapMs > 0) {
+                        final int cut = Math.max(0, Math.min(body.length, r.splitAt));
+                        os.write(body, 0, cut);
+                        os.flush();
+                        try {
+                            Thread.sleep(r.slowGapMs);  // v0.5.4: a slow drip / long pause in the middle of the body
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                        os.write(body, cut, body.length - cut);
                     } else {
                         os.write(body);
                     }
@@ -1501,6 +1545,94 @@ public class UpdateFeedTest {
                 }
             } finally {
                 deleteTree(iDir);
+            }
+
+            // 19) v0.5.4: 250 ms wait slices — a cancel or a spent 3-minute budget ends a blocked slow-server read within
+            // one slice, while a legitimately slow server (no cancel) still finishes because SO_TIMEOUT is not sliced.
+            is(UpdateFeed.CANCEL_POLL_MS, 250, "v0.5.4 CANCEL_POLL_MS is 250 ms");
+            final String slowSha = UpdateFeed.sha256Hex(ASCII_APK.getBytes(StandardCharsets.UTF_8));
+            final java.nio.file.Path wDir = java.nio.file.Files.createTempDirectory("smoothos-watch-");
+            try {
+                final FakeFs wfs = new FakeFs(wDir);
+                final java.io.File wpart = wfs.file("SmoothOS-9.9.8.apk.part");
+
+                // (a) cancel while the body read is blocked: ends within one tick, far before the 1200 ms server pause
+                try (FakeServer slow = new FakeServer()) {
+                    final Redirects.Rule srule = localRule(slow.port());
+                    final String sbase = "http://127.0.0.1:" + slow.port() + "/safe/";
+                    slow.onSlow("/safe/slow.apk", 200, ASCII_APK, 40, 1200);
+                    final UpdateFeed.Download[] slowGot = new UpdateFeed.Download[1];
+                    final Thread worker = new Thread(() -> slowGot[0] = UpdateFeed.downloadApk(sbase + "slow.apk", wpart, 1 << 20,
+                            slowSha, 15000, 5, UpdateFeedTest::open, srule, "refused", null, UpdateFeed.DISK_SPACE,
+                            Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK), "slow-cancel");
+                    worker.start();
+                    for (int i = 0; i < 300 && !slow.seen.contains("/safe/slow.apk"); ++i) Thread.sleep(10);
+                    Thread.sleep(120);  // inside the 1200 ms pause between the first 40 bytes and the rest
+                    final long t0 = System.nanoTime();
+                    worker.interrupt();
+                    worker.join(3000);
+                    final long cancelMs = (System.nanoTime() - t0) / 1_000_000L;
+                    no(worker.isAlive(), "v0.5.4: the slow-server download ends after a cancel");
+                    yes(slowGot[0] != null && !slowGot[0].ok, "v0.5.4: the cancelled slow download is not ok");
+                    is(slowGot[0].why, "interrupted", "v0.5.4: the watch-disconnected slow download reports interrupted, not a truncated body");
+                    yes(cancelMs <= 700, "v0.5.4: a cancel ends a blocked slow-server read within one 250 ms tick (took " + cancelMs + " ms; server pause 1200 ms, read timeout 15 s)");
+                    no(wfs.has("SmoothOS-9.9.8.apk.part") || wfs.has("SmoothOS-9.9.8.apk.part.dl"), "v0.5.4: no temp file after a watch cancel");
+                    Thread.interrupted();
+                }
+
+                // (b) the same slow body without a cancel finishes: SO_TIMEOUT stays 15 s, so a 700 ms pause is not a failure
+                try (FakeServer slow = new FakeServer()) {
+                    final Redirects.Rule srule = localRule(slow.port());
+                    final String sbase = "http://127.0.0.1:" + slow.port() + "/safe/";
+                    slow.onSlow("/safe/slowok.apk", 200, ASCII_APK, 40, 700);
+                    final UpdateFeed.Download okSlow = UpdateFeed.downloadApk(sbase + "slowok.apk", wpart, 1 << 20, slowSha,
+                            15000, 5, UpdateFeedTest::open, srule, "refused", null, UpdateFeed.DISK_SPACE,
+                            Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK);
+                    yes(okSlow.ok && okSlow.bytes == ASCII_APK.getBytes(StandardCharsets.UTF_8).length,
+                            "v0.5.4: a legitimate 700 ms pause between body chunks still succeeds (SO_TIMEOUT is not sliced to 250 ms): " + okSlow.why);
+                    is(wfs.read("SmoothOS-9.9.8.apk.part"), ASCII_APK, "v0.5.4: the slow download's bytes are intact");
+                    UpdateFeed.deleteQuiet(wpart);
+                }
+
+                // (c) a spent 3-minute budget cuts a blocked slow read within one tick and reports timeout
+                try (FakeServer slow = new FakeServer()) {
+                    final Redirects.Rule srule = localRule(slow.port());
+                    final String sbase = "http://127.0.0.1:" + slow.port() + "/safe/";
+                    slow.onSlow("/safe/slowtimeout.apk", 200, ASCII_APK, 40, 1200);
+                    final long t0 = System.nanoTime();
+                    final UpdateFeed.Download late = UpdateFeed.downloadApk(sbase + "slowtimeout.apk", wpart, 1 << 20, slowSha,
+                            15000, 5, UpdateFeedTest::open, srule, "refused", null, UpdateFeed.DISK_SPACE,
+                            t0 + 300_000_000L, Redirects.SYSTEM_CLOCK);
+                    final long budgetMs = (System.nanoTime() - t0) / 1_000_000L;
+                    no(late.ok, "v0.5.4: a download past its 3-minute budget fails");
+                    is(late.why, "timeout", "v0.5.4: the budget watch reports timeout (not SocketException / short body)");
+                    yes(budgetMs <= 900, "v0.5.4: a spent budget ends a blocked read within one tick (took " + budgetMs + " ms, deadline 300 ms, server pause 1200 ms)");
+                    no(wfs.has("SmoothOS-9.9.8.apk.part") || wfs.has("SmoothOS-9.9.8.apk.part.dl"), "v0.5.4: no temp file after a budget timeout");
+                }
+
+                // (d) a server that stalls before the status line: the 250 ms header wait ends on a cancel too
+                try (FakeServer slow = new FakeServer()) {
+                    final Redirects.Rule srule = localRule(slow.port());
+                    final String sbase = "http://127.0.0.1:" + slow.port() + "/safe/";
+                    slow.onSlowHeaders("/safe/slowhdr.apk", 200, ASCII_APK, 1200);
+                    final UpdateFeed.Download[] hdrGot = new UpdateFeed.Download[1];
+                    final Thread worker = new Thread(() -> hdrGot[0] = UpdateFeed.downloadApk(sbase + "slowhdr.apk", wpart, 1 << 20,
+                            slowSha, 15000, 5, UpdateFeedTest::open, srule, "refused", null, UpdateFeed.DISK_SPACE,
+                            Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK), "slow-header-cancel");
+                    worker.start();
+                    for (int i = 0; i < 300 && !slow.seen.contains("/safe/slowhdr.apk"); ++i) Thread.sleep(10);
+                    Thread.sleep(120);
+                    final long t0 = System.nanoTime();
+                    worker.interrupt();
+                    worker.join(3000);
+                    final long hdrMs = (System.nanoTime() - t0) / 1_000_000L;
+                    no(worker.isAlive(), "v0.5.4: the slow-header download ends after a cancel");
+                    is(hdrGot[0].why, "interrupted", "v0.5.4: a cancel while waiting for the response headers reports interrupted");
+                    yes(hdrMs <= 700, "v0.5.4: a cancel ends a stalled response-header wait within one tick (took " + hdrMs + " ms)");
+                    Thread.interrupted();
+                }
+            } finally {
+                deleteTree(wDir);
             }
         }
         System.out.println("update feed ok (" + checks + " checks)");

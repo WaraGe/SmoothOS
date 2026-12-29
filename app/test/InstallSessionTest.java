@@ -360,7 +360,7 @@ yes(InstallSession.receive(0, 0, UpdateHistory.INSTALL_SUCCESS, false, "").accep
         final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
         yes(upd.contains("InstallSession.plan(Broker.PKG, list, storedId, waiting())") && upd.contains("InstallSession.receive(id, sp.getInt(SESSION, -1), s, next != null, msg)")
                 && upd.contains("if (plan.busy) throw new IOException") && upd.contains("all.abandonSession(old);")
-                && upd.contains("if (!InstallSession.usableApk(size))") && upd.contains("private static boolean hand(Context c, File file)"),
+                && upd.contains("if (!InstallSession.usableApk(size))") && upd.contains("private static int hand(Context c, File file)"),
                 "v0.4.7 Update: hand()/Result use InstallSession.plan / receive and refuse an unusable APK");
         yes(upd.contains("UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)))")
                 && upd.contains("throw new IOException(prep.why == null || prep.why.isEmpty() ? \"download\" : prep.why)")

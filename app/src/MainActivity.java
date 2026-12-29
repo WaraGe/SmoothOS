@@ -2270,7 +2270,8 @@ public class MainActivity extends Activity {
                 smoothDlRows.addView(t);
                 Ui.gap(t, 4);
             } else {
-                Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r), () -> showDownloadDetail(r));
+                Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r), () -> showDownloadDetail(r),
+                        () -> copy(Lang.s("s_dl_detail_copied"), UpdateHistory.downloadDetailMessage(r)));  // v0.5.4: long-press copies the masked detail
             }
         }
         final String trend = UpdateHistory.rateLimitTrend(records);
@@ -2300,13 +2301,27 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    /** v0.5.3: the token-masked failure detail dialog of one download row — time, result, full reason (400 chars) and next step — with [복사]/[닫기]. */
+    /**
+     * v0.5.3: the token-masked failure detail dialog of one download row — time, result, full reason (400 chars) and next step — with [복사]/[닫기].
+     * v0.5.4: a checksum / integrity / timeout failure also gets [다시 받기], which starts the same release download again
+     * right from the dialog (only while a newer release is known and no download is running).
+     */
     private void showDownloadDetail(UpdateHistory.DownloadRecord rec) {
         if (rec == null || rec.ok) return;
         final String msg = UpdateHistory.downloadDetailMessage(rec);
         if (msg.isEmpty()) return;
-        Ui.dialog(this, UpdateHistory.downloadDetailTitle(rec), msg, Lang.s("s_dl_detail_copy"),
-                () -> copy(Lang.s("s_dl_detail_copied"), msg), Lang.s("s_close"));
+        final String title = UpdateHistory.downloadDetailTitle(rec);
+        final Runnable copyDetail = () -> copy(Lang.s("s_dl_detail_copied"), msg);
+        if (UpdateHistory.downloadRetryable(rec.error) && Update.newest(this) != null) {
+            Ui.dialogAction(this, title, msg, Lang.s("s_dl_detail_copy"), copyDetail, Lang.s("s_close"),
+                    Lang.s("s_dl_retry_btn"), () -> {
+                        if (Update.busy) return;
+                        Update.install(getApplicationContext());
+                        refresh();
+                    });
+            return;
+        }
+        Ui.dialog(this, title, msg, Lang.s("s_dl_detail_copy"), copyDetail, Lang.s("s_close"));
     }
 
     /**
@@ -2820,7 +2835,8 @@ public class MainActivity extends Activity {
 
         // update status
         smoothUpdateCheck.setEnabled(!Update.checking && !Update.busy);
-        Ui.say(smoothUpdateCheck, Update.busy ? Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt))
+        final Update.Snapshot snap = Update.snapshot();  // v0.5.4: percent and try number from one immutable read
+        Ui.say(smoothUpdateCheck, Update.busy ? Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
                 : Update.checking ? Lang.s("s_reading") : Lang.s("s_update_check"));
         // v0.5.3: [다운로드 취소] shows only while a download (or its retry pause) runs; the label says it is canceling
         if (smoothDlCancel != null) {
@@ -2833,7 +2849,7 @@ public class MainActivity extends Activity {
             }
         }
         String up;
-        if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt))
+        if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
                 + (Update.problem.isEmpty() ? "" : "\n" + Update.problem);  // v0.5.3: the retry notice sits on its own line
         else if (Update.checking) up = Lang.s("s_reading");
         else if (!Update.problem.isEmpty()) up = Update.problem;
@@ -3887,7 +3903,8 @@ public class MainActivity extends Activity {
         }
         Ui.say(freshTitle, t("새 버전 ", "New version ") + v);
         final boolean waiting = Update.waiting();
-        final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
+        final Update.Snapshot snap = Update.snapshot();  // v0.5.4: percent and try number from one immutable read
+        final String downloading = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
         final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend (home card has no filter chips)
         Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));

@@ -403,6 +403,85 @@ final class UpdateFeed {
         return startNanos > Long.MAX_VALUE - add ? Long.MAX_VALUE : startNanos + add;
     }
 
+    /**
+     * v0.5.4 (PadCTS v1.3.14 · PadFont v1.3.11 cross-patch): the wait for a slow server is sliced into 250 ms steps.
+     *
+     * <p>v0.5.3 could only notice [다운로드 취소] between body chunks: a `read()` (or `getResponseCode()`) blocked on a
+     * slow server waited out the whole socket timeout (up to 16 s, or the rest of the 3-minute budget). Shrinking
+     * SO_TIMEOUT itself to 250 ms does not work — a socket read timeout is terminal for that stream (the JDK throws
+     * SocketTimeoutException again on the next read, and Android's OkHttp-backed HttpURLConnection closes the socket
+     * on a read timeout), so a legitimately slow server would be broken. Instead each blocking socket call runs on a
+     * short-lived daemon helper, and the download thread waits for its answer in CANCEL_POLL_MS steps: on every step
+     * it re-reads Thread.isInterrupted() (set by [다운로드 취소]) and the remaining 3-minute budget
+     * (UpdateCheck.expired) and returns "interrupted" or "timeout" at once — the helper's connection is disconnected
+     * best-effort and the daemon ends by itself when its read times out. A slow server that is not cancelled is never
+     * cut off.
+     */
+    static final int CANCEL_POLL_MS = 250;
+
+    /** v0.5.4: end-of-body marker handed from the body reader helper to the download thread. */
+    private static final Object BODY_END = new Object();
+
+    /** v0.5.4: a failure of the body reader helper, re-thrown on the download thread. */
+    private static final class ReadFail {
+        final Exception error;
+
+        ReadFail(Exception error) {
+            this.error = error;
+        }
+    }
+
+    /** v0.5.4: best-effort disconnect of a connection a helper thread is still using (never throws). */
+    private static void disconnectQuiet(HttpURLConnection h) {
+        if (h == null) return;
+        try {
+            h.disconnect();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * v0.5.4: disconnects a connection a daemon helper is still blocked on, off the download thread — on the JDK a
+     * disconnect() while another thread is in read() waits for that read to end, which would defeat the 250 ms cancel.
+     */
+    private static void closeLater(final HttpURLConnection h) {
+        if (h == null) return;
+        final Thread t = new Thread(() -> disconnectQuiet(h), "smoothos-dl-close");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * v0.5.4: waits for the redirect/header helper in 250 ms steps (see {@link #CANCEL_POLL_MS}). Returns the final
+     * connection, or null when the wait ended early because of a cancel or a spent budget (d.why says which).
+     */
+    private static HttpURLConnection awaitOpen(java.util.concurrent.FutureTask<HttpURLConnection> opening,
+            long deadlineNanos, Redirects.Clock c, Download d) throws Exception {
+        for (;;) {
+            try {
+                return opening.get(CANCEL_POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException te) {
+                if (Thread.currentThread().isInterrupted()) {  // v0.5.4: [다운로드 취소] while the server stays silent
+                    d.why = "interrupted";
+                    return null;
+                }
+                if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {  // v0.5.4: the 3-minute budget ran out in the wait
+                    d.why = "timeout";
+                    return null;
+                }
+            } catch (InterruptedException ie) {  // v0.5.4: [다운로드 취소] interrupts the step at once
+                Thread.currentThread().interrupt();
+                d.why = "interrupted";
+                return null;
+            } catch (java.util.concurrent.ExecutionException ee) {
+                final Throwable cause = ee.getCause();
+                if (cause instanceof Exception) throw (Exception) cause;
+                if (cause instanceof Error) throw (Error) cause;
+                throw new IOException(String.valueOf(cause));
+            }
+        }
+    }
+
     /** v0.5.2: true when `f` itself is a symbolic link (the link is never followed). */
     static boolean isSymlinkNoFollow(File f) {
         try {
@@ -615,6 +694,9 @@ final class UpdateFeed {
             return d;
         }
         final File tmp = new File(part.getPath() + ".dl");
+        final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> active =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final boolean[] readerStartedRef = {false};
         HttpURLConnection h = null;
         boolean moved = false;
         try {
@@ -624,7 +706,20 @@ final class UpdateFeed {
                 deleteQuiet(tmp);
                 if (entryExists(tmp)) throw new IOException("files");
             }
-            h = Redirects.follow(url, wait, maxHops, open, rule, refused, deadlineNanos, c);
+            // v0.5.4: the redirect hops and the status line run on a daemon helper; the download thread waits for
+            // them in CANCEL_POLL_MS steps, so a cancel or a spent budget ends the try within 250 ms even when the
+            // server never sends its response headers. Every opened connection is remembered so it can be closed.
+            final java.util.concurrent.FutureTask<HttpURLConnection> opening = new java.util.concurrent.FutureTask<>(() ->
+                    Redirects.follow(url, wait, maxHops, at -> {
+                        final HttpURLConnection opened = open.open(at);
+                        active.set(opened);
+                        return opened;
+                    }, rule, refused, deadlineNanos, c));
+            final Thread opener = new Thread(opening, "smoothos-dl-open");
+            opener.setDaemon(true);
+            opener.start();
+            h = awaitOpen(opening, deadlineNanos, c, d);
+            if (h == null) return d;
             final int code = h.getResponseCode();
             if (code != 200) {
                 d.why = "HTTP " + code;
@@ -655,36 +750,113 @@ final class UpdateFeed {
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             long n = 0;
             int last = -1;
-            try (InputStream in = h.getInputStream();
-                 OutputStream out = java.nio.file.Files.newOutputStream(tmp.toPath(),
-                         java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)) {
-                if (isSymlinkNoFollow(tmp) || !isRegularNoFollow(tmp)) throw new IOException("files");
-                final byte[] b = new byte[65536];
-                int k;
-                while ((k = in.read(b)) > 0) {
-                    if (Thread.currentThread().isInterrupted()) {  // v0.5.3: [다운로드 취소] stops the body read
-                        d.why = "interrupted";
-                        return d;
+            final InputStream in = h.getInputStream();
+            final HttpURLConnection conn = h;
+            // v0.5.4: the blocking body read runs on a daemon helper that hands 64 KB chunks over a small queue; the
+            // download thread polls that queue in CANCEL_POLL_MS steps and is the only one that writes and hashes.
+            final java.util.concurrent.ArrayBlockingQueue<Object> chunks = new java.util.concurrent.ArrayBlockingQueue<>(8);
+            final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+            final Thread reader = new Thread(() -> {
+                try (InputStream r = in) {
+                    final byte[] rb = new byte[65536];
+                    int k;
+                    while (!done.get() && (k = r.read(rb)) >= 0) {
+                        if (k == 0) continue;
+                        final byte[] chunk = java.util.Arrays.copyOf(rb, k);
+                        while (!done.get()) {
+                            try {
+                                if (chunks.offer(chunk, CANCEL_POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) break;
+                            } catch (InterruptedException e) {
+                                return;
+                            }
+                        }
+                        if (done.get()) return;
                     }
-                    if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
-                        d.why = "timeout";
-                        return d;
-                    }
-                    if (n + (long) k > maxBytes) {
-                        d.why = "too large";
-                        return d;
-                    }
-                    out.write(b, 0, k);
-                    md.update(b, 0, k);
-                    n += k;
-                    if (declared > 0L) {
-                        final int p = (int) Math.min(100L, n * 100L / declared);
-                        if (p != last) {
-                            last = p;
-                            if (progress != null) progress.at(Math.max(0, Math.min(99, p)), d.attempts);
+                    while (!done.get()) {
+                        try {
+                            if (chunks.offer(BODY_END, CANCEL_POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) break;
+                        } catch (InterruptedException e) {
+                            return;
                         }
                     }
+                } catch (Exception e) {
+                    if (!done.get()) chunks.offer(new ReadFail(e));
+                } finally {
+                    disconnectQuiet(conn);  // the reader owns this connection's close: it is the thread that used it
                 }
+            }, "smoothos-dl-read");
+            reader.setDaemon(true);
+            try (OutputStream out = java.nio.file.Files.newOutputStream(tmp.toPath(),
+                    java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)) {
+                if (isSymlinkNoFollow(tmp) || !isRegularNoFollow(tmp)) throw new IOException("files");
+                reader.start();
+                readerStartedRef[0] = true;
+                boolean complete = false;
+                try {
+                    for (;;) {
+                        final Object ev;
+                        try {
+                            ev = chunks.poll(CANCEL_POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException ie) {  // v0.5.4: [다운로드 취소] interrupts the poll at once
+                            Thread.currentThread().interrupt();
+                            d.why = "interrupted";
+                            return d;
+                        }
+                        if (ev == null) {  // one 250 ms step: re-read the cancel flag and the remaining 3-minute budget
+                            if (Thread.currentThread().isInterrupted()) {
+                                d.why = "interrupted";
+                                return d;
+                            }
+                            if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                                d.why = "timeout";
+                                return d;
+                            }
+                            continue;
+                        }
+                        if (ev == BODY_END) {
+                            complete = true;
+                            break;
+                        }
+                        if (ev instanceof ReadFail) throw ((ReadFail) ev).error;
+                        final byte[] chunk = (byte[]) ev;
+                        if (Thread.currentThread().isInterrupted()) {  // v0.5.3: [다운로드 취소] stops the body read
+                            d.why = "interrupted";
+                            return d;
+                        }
+                        if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                            d.why = "timeout";
+                            return d;
+                        }
+                        if (n + (long) chunk.length > maxBytes) {
+                            d.why = "too large";
+                            return d;
+                        }
+                        out.write(chunk);
+                        md.update(chunk);
+                        n += chunk.length;
+                        if (declared > 0L) {
+                            final int p = (int) Math.min(100L, n * 100L / declared);
+                            if (p != last) {
+                                last = p;
+                                if (progress != null) progress.at(Math.max(0, Math.min(99, p)), d.attempts);
+                            }
+                        }
+                    }
+                } finally {
+                    done.set(true);
+                    reader.interrupt();
+                    if (!complete) closeLater(conn);  // v0.5.4: let a still-blocked reader go (Android closes at once)
+                }
+            }
+            // v0.5.4: a cancel or a spent budget that ended the wait is reported as such, never as a truncated body
+            // or a checksum mismatch.
+            if (Thread.currentThread().isInterrupted()) {
+                d.why = "interrupted";
+                return d;
+            }
+            if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                d.why = "timeout";
+                return d;
             }
             if (declared >= 0L && n != declared) {
                 d.why = "short " + n + "/" + declared;
@@ -724,14 +896,22 @@ final class UpdateFeed {
                 d.why = "files";
                 return d;
             }
-            if ("interrupted".equals(m)) {  // v0.5.3: the redirect/read loop's own interrupt keeps the short token
+            // v0.5.4: an interrupt (or the redirect loop's own interrupt) is reported as "interrupted", and an error
+            // after the 3-minute budget ran out as "timeout".
+            if (Thread.currentThread().isInterrupted() || "interrupted".equals(m)) {
                 d.why = "interrupted";
+                return d;
+            }
+            if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                d.why = "timeout";
                 return d;
             }
             d.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
             return d;
         } finally {
-            if (h != null) h.disconnect();
+            // v0.5.4: a helper still blocked on this connection is disconnected off this thread (see closeLater).
+            if (h != null && !readerStartedRef[0]) disconnectQuiet(h);
+            if (h == null) closeLater(active.get());
             if (!moved) deleteQuiet(tmp);
         }
     }
