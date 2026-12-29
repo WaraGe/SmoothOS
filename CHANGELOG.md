@@ -31,6 +31,7 @@
 
 - `bash tools/test.sh` 전체 통과: `VrrTest` **23,308검사**(v0.4.9 22,855 → +453), `UpdateFeedTest` **389검사**(379 → +10), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개(13,234참조 · 150클래스), 6개 언어 448문장 OK, `44 plans equal`.
 - 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 50 / versionName 0.5.0, 권한 9개 그대로.
+- 라이브 프로브(2026-12-29 20:36 KST, 공개 릴리스 기준): `releases/latest` → tag `v0.5.0`·draft false·prerelease false, 자산 `SmoothOS-0.5.0.apk` 1,035,956바이트(1.04 MB)·`.apk.sha256` 85바이트, `UpdateFeed.parse` ok·`r.tag=0.5.0`·`News.newer(0.5.0, 0.4.9)=true`, API `digest`=`sha256:adf3cab1…9f044f78` == APK SHA-256 == `.sha256` 자산(`parseSha256` 통과·`digestAgrees=true`), 실제 GitHub 302 `Location` **949자**(고유 서명 쿼리, `release-assets.githubusercontent.com`) → `Vrr.downloadRedirect`·`Vrr.downloadUrl` 통과 → 그 Location으로 내려받은 1,035,956바이트의 SHA-256 `adf3cab1…9f044f78` 일치. `/workspace/downloads/SmoothOS-0.5.0.apk`·`.sha256` 복사 후 `sha256sum -c` OK. 프로브 출력 `/workspace/tmp/release050/probe_out.txt`.
 - **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 새 필터 칩·TalkBack 선택 상태·빈 상태 안내, 경과 시간·시도 횟수가 붙은 받기 결과 줄, [진단 복사]/[진단 공유] 버튼과 공유 시트, 빈 값 안내는 직접 확인하지 않았습니다. 실제 다운로드·설치 방송과 공유 시트는 실행하지 않았습니다.
 
 ### 파일
