@@ -208,6 +208,7 @@ public class MainActivity extends Activity {
         Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
         loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
         loadTextDrafts();  // v0.4.2: pending package-name / app-search drafts come back too
+        updFilterSel = Update.historyFilter();  // v0.5.1: the chosen update-history filter survives a process restart
         build();
         wake(getIntent());
     }
@@ -233,6 +234,7 @@ public class MainActivity extends Activity {
         b.putStringArrayList("folds", Ui.foldsSave());  // v0.3.6: open accordions survive rotation and recreation
         captureNumDrafts();  // v0.4.0: typed numeric drafts and their inline errors survive recreation and process death
         captureTextDrafts();  // v0.4.2: package-name and app-search texts survive recreation and process death too
+        captureUpdateFilter();  // v0.5.1: the chosen update-history filter chip survives recreation and process death
     }
 
     @Override
@@ -1302,8 +1304,13 @@ public class MainActivity extends Activity {
                 UpdateHistory.filterLabel(UpdateHistory.FILTER_FAIL, 0));
         smoothUpdFilter.setOnCheckedChangeListener((g, id) -> {
             if (id < UPD_FILTER || id > UPD_FILTER + 2) return;
-            updFilterSel = id - UPD_FILTER;
-            if (updFilterReady) refreshSmooth();
+            final int chosen = id - UPD_FILTER;
+            if (chosen == updFilterSel) return;  // v0.5.1: a programmatic re-check (reset to 전체) must not loop
+            updFilterSel = chosen;
+            if (updFilterReady) {
+                Update.saveHistoryFilter(updFilterSel);  // v0.5.1: kept across pause, rebuild and restart
+                refreshSmooth();
+            }
         });
         // v0.4.6: forgets only the update check history — an opaque confirmation with the count, like the other clear buttons.
         smoothUpdHistClear = Ui.button(this, f7, Lang.f("s_upd_hist_clear", 0), false);
@@ -1764,6 +1771,11 @@ public class MainActivity extends Activity {
      * error) and a search query survive recreation, a theme/language switch and a process kill in the background.
      * A blank box has no draft. Never applied: the draft only refills the box.
      */
+    /** v0.5.1: keeps the chosen update-history filter chip in prefs (onPause, save state, rebuild). */
+    private void captureUpdateFilter() {
+        if (updFilterReady) Update.saveHistoryFilter(updFilterSel);
+    }
+
     private void captureTextDrafts() {
         // v0.4.2 audit: before the screen is built (onCreate -> build) there is no box to read from — leave the
         // loaded drafts alone instead of overwriting an app-search draft with the still-empty appQuery.
@@ -1890,6 +1902,10 @@ public class MainActivity extends Activity {
         }
         Ui.dialog(this, Lang.s("s_upd_hist_clear_q"), Lang.f("s_upd_hist_clear_msg", n), Lang.s("s_hist_clear_btn"), () -> {
             final int removed = Update.clearCheckHistory(getApplicationContext());
+            // v0.5.1: clearing the history resets the chosen filter to 전체 (clearCheckHistory also drops the key).
+            updFilterSel = UpdateHistory.FILTER_ALL;
+            Update.saveHistoryFilter(updFilterSel);
+            if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
             Toast.makeText(this, Lang.f("s_upd_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
             refresh();
         }, Lang.s("s_cancel"));
@@ -1997,7 +2013,8 @@ public class MainActivity extends Activity {
         in.updateCheckLine = UpdateHistory.lastSummary(Update.lastCheckAt(), Update.lastCheckOk(), Update.lastCheckError());  // v0.4.6
         in.installResultLine = Update.installResultLine();  // v0.4.8: the last PackageInstaller result stays in the report after [기록 비우기]
         in.downloadResultLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason) in the report too
-        in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory());  // v0.5.0: up to five check records + summary + next action
+        in.downloadHistoryLine = Update.downloadHistoryReportBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend in the report
+        in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory(), updFilterSel);  // v0.5.1: all five records + the chosen filter line
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2064,7 +2081,7 @@ public class MainActivity extends Activity {
         try {
             startActivity(Intent.createChooser(send, chooserTitle));
         } catch (ActivityNotFoundException | SecurityException e) {
-            copy(Lang.s("s_report_share_none"), text);  // no share target: keep the report on the clipboard
+            copy(Lang.s("s_share_none_copied"), text);  // v0.5.1: exact no-share-app notice (no share target)
         }
     }
 
@@ -2084,9 +2101,16 @@ public class MainActivity extends Activity {
         copy(Lang.s("s_upd_diag_copied"), rep);
     }
 
-    /** v0.5.0: [진단 공유] on the update card — shares the same masked report through ACTION_SEND (no new permission). */
+    /**
+     * v0.5.0: [진단 공유] on the update card — shares the same masked report through ACTION_SEND (no new permission).
+     * v0.5.1: subject "SmoothOS v0.5.1 진단" and a body header (version · chosen filter · summary) are added by
+     * UpdateHistory.diagShareSubject / diagShareBody; an empty report still never opens the share sheet.
+     */
     private void shareUpdateDiagnostics() {
-        shareText(Lang.s("s_report_share_subject"), updateDiagnostics(), Lang.s("s_upd_diag_share"));
+        final String report = updateDiagnostics();
+        shareText(UpdateHistory.diagShareSubject(Update.VERSION),
+                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory()),
+                Lang.s("s_upd_diag_share"));
     }
 
     /** v0.5.0: refreshes the three filter chip labels/counts and their TalkBack selected state (only when changed). */
@@ -2633,10 +2657,16 @@ public class MainActivity extends Activity {
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
+        // v0.5.1: with no history (or after [기록 비우기]) the filter always falls back to 전체 and the stored choice goes.
+        if (updRecords.isEmpty() && updFilterSel != UpdateHistory.FILTER_ALL) {
+            updFilterSel = UpdateHistory.FILTER_ALL;
+            Update.saveHistoryFilter(updFilterSel);
+            if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+        }
         final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
-        // v0.4.9: the last download result (ok / failed with the classified six-language reason).
-        final String updDownload = Update.downloadResultLine();
+        // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
+        final String updDownload = Update.downloadHistoryBlock();
         if (!updDownload.isEmpty()) up += "\n" + updDownload;
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
@@ -3421,6 +3451,7 @@ public class MainActivity extends Activity {
         main.removeCallbacks(poll);
         captureNumDrafts();  // v0.4.0: a draft typed before leaving the app survives the pause (and a kill in the background)
         captureTextDrafts();  // v0.4.2: package-name and app-search texts survive the pause (and a kill in the background)
+        captureUpdateFilter();  // v0.5.1: the chosen update-history filter chip survives the pause and a kill
     }
 
     private final Runnable poll = new Runnable() {
@@ -3571,7 +3602,7 @@ public class MainActivity extends Activity {
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
         final String appHistory = UpdateHistory.historyCard(Update.checkHistory(), updFilterSel);  // v0.5.0: same filter chip as the update card
-        final String appDownload = Update.downloadResultLine();  // v0.4.9: last download result on the app card
+        final String appDownload = Update.downloadHistoryBlock();  // v0.5.1: recent download history on the app card
         final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
                 : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + UpdateHistory.reasonText(Update.why) : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
@@ -3647,7 +3678,7 @@ public class MainActivity extends Activity {
         final boolean waiting = Update.waiting();
         final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
-        final String downloadLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason)
+        final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend
         Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);

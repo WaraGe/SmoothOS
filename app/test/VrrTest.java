@@ -411,14 +411,14 @@ public class VrrTest {
         is(atLimit.length(), Vrr.BACKUP_MAX);
         yes(Vrr.parseBackup(atLimit.toString()).ok, "backup exactly at 1 MB parses: " + Vrr.parseBackup(atLimit.toString()).error);
         // v0.0.8: optional versionCode field (1..1000000), refused outside that range or with a wrong type.
-        yes(json.contains("\"versionCode\": 50"), "export writes versionCode 20: " + json.substring(0, 80));
+        yes(json.contains("\"versionCode\": 51"), "export writes versionCode 20: " + json.substring(0, 80));
         yes(Vrr.parseBackup(json).ok, "backup with versionCode ok");
-        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 50,\n", "")).ok, "backup without versionCode (old) still ok");
-        final String vc8 = json.replace("\"versionCode\": 50", "\"versionCode\": 7");
+        yes(Vrr.parseBackup(json.replace("  \"versionCode\": 51,\n", "")).ok, "backup without versionCode (old) still ok");
+        final String vc8 = json.replace("\"versionCode\": 51", "\"versionCode\": 7");
         yes(Vrr.parseBackup(vc8).ok, "older versionCode 7 accepted");
-        yes(Vrr.parseBackup(json.replace("\"versionCode\": 50", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
+        yes(Vrr.parseBackup(json.replace("\"versionCode\": 51", "\"versionCode\": 1000000")).ok, "max versionCode accepted");
         for (String badVc : new String[]{"0", "-1", "1000001", "8.5", "\"8\"", "true", "null", "2147483648"}) {
-            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 50", "\"versionCode\": " + badVc));
+            final Vrr.Backup vb = Vrr.parseBackup(json.replace("\"versionCode\": 51", "\"versionCode\": " + badVc));
             no(vb.ok, "bad versionCode refused: " + badVc);
         }
         // abnormal appRates values: nested object/array/null and a control character in the key are refused
@@ -1645,8 +1645,8 @@ public class VrrTest {
         no(Vrr.rebooted("", "", 1000L, 1030L), "same boot stamp within a minute is not a reboot");
 
         // --- version and new UI strings in all six languages
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "versionCode in export");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "versionCode in export");
         // v0.0.9 replaces the what's new strings; v008 only checks the keys they used to have below.
 
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
@@ -1659,7 +1659,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.8 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names the current version in " + code);
             yes(Lang.f("s_doc_last_check", "12-28 13:40:00").contains("12-28 13:40:00"), "last check format " + code);
             yes(Lang.f("s_backup_diff_apps", 1, 2, 3).contains("1") && Lang.f("s_backup_diff_apps", 1, 2, 3).contains("3"), "diff apps format " + code);
             yes(Lang.f("s_backup_diff_settings", 4).contains("4"), "diff settings format " + code);
@@ -1981,8 +1981,8 @@ public class VrrTest {
         yes(Vrr.parseHistory("{\"schema\":1,\"entries\":[" + "{".repeat(7000)).entries.isEmpty(), "unclosed objects salvage nothing");
 
         // --- version and the six-language keys (the what's-new title moves to the current version)
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "versionCode 20 in export");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "versionCode 20 in export");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             for (String key : new String[]{"s_hist_badge_title", "s_hist_fold", "s_hist_about", "s_hist_empty", "s_hist_clear",
@@ -1993,7 +1993,7 @@ public class VrrTest {
                 final String v = Lang.s(key);
                 yes(v != null && !v.trim().isEmpty() && !v.equals(key), "v0.0.9 key " + key + " in " + code);
             }
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names the current version in " + code);
             yes(Lang.f("s_hist_clear", 3).contains("3"), "clear count format in " + code);
             yes(Lang.f("s_hist_clear_msg", 4).contains("4"), "clear message format in " + code);
             yes(Lang.f("s_hist_clear_ok", 2).contains("2"), "clear ok format in " + code);
@@ -2204,12 +2204,12 @@ public class VrrTest {
             yes(Lang.f("s_report_backoff", "x").contains("x"), "report backoff format in " + code);
         }
         Lang.set("ko");
-        yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title is the current version");
+        yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title is the current version");
         yes(Lang.s("s_credit_text").contains("v0.2.4"), "credit text names the current version");
         for (String code : new String[]{"en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
             yes(Lang.s("s_credit_text").contains("v0.2.4"), "credit text names the current version in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names the current version in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names the current version in " + code);
         }
         Lang.set("system");
 
@@ -3041,7 +3041,7 @@ public class VrrTest {
             yes(cav.contains("dsk66625") && cav.contains("OPD2515"), "priority table caveat names source and unverified device in " + code);
             yes(Lang.s("s_vote_ota_note").contains("OTA") && Lang.s("s_vote_ota_note").contains("dsk66625"),
                     "OTA note names OTA and source in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
                     "credit text names v0.1.9 and keeps history in " + code);
         }
@@ -3200,7 +3200,7 @@ public class VrrTest {
             yes(Lang.f("s_ev_thermal_resume", "37.8°C").contains("37.8°C"), "thermal resume format in " + code);
             yes(Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("60.00 Hz")
                     && Lang.f("s_ev_active_change", "60.00 Hz", "120.00 Hz").contains("120.00 Hz"), "active change format in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6") && Lang.s("s_credit_text").contains("v0.1.5"),
                     "credit text names v0.1.9 and keeps v0.1.7/v0.1.6/v0.1.5 history in " + code);
             yes(Lang.s("s_reboot_wait_note").length() > 20, "reboot wait note in " + code);
@@ -3419,7 +3419,7 @@ public class VrrTest {
             yes(Lang.f("s_event_clear_ok", 7).contains("7"), "clear result count format in " + code);
             yes(Lang.s("s_cmd_multi_note").contains("-s ") && Lang.s("s_cmd_multi_note").contains("adb"),
                     "multi-device note names adb and -s in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7") && Lang.s("s_credit_text").contains("v0.1.6"),
                     "credit text names v0.1.9 and keeps v0.1.7/v0.1.6 history in " + code);
         }
@@ -3499,7 +3499,7 @@ public class VrrTest {
                     "serial about names adb and -s in " + code);
             yes(Lang.s("s_vote_peak_note").contains("dsk66625") && Lang.s("s_vote_peak_note").contains("overridePeakRefreshRateIfNeed"),
                     "peak note names source and the ColorOS hook in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.7"),
                     "credit text names v0.1.9 and keeps v0.1.7 history in " + code);
         }
@@ -3729,7 +3729,7 @@ public class VrrTest {
             }
             yes(Lang.s("s_upstream_engine_note").contains("qoqoqi") && Lang.s("s_upstream_engine_note").contains("0.25")
                     && Lang.s("s_upstream_engine_note").contains("3"), "upstream engine note names the source and engine 3 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.1.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.1.9 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.1.8"),
                     "credit text names v0.1.9 and keeps v0.1.8 history in " + code);
         }
@@ -3834,7 +3834,7 @@ public class VrrTest {
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.2.0") && Lang.s("s_credit_text").contains("SmoothEngine 3")
                     && Lang.s("s_credit_text").contains("qoqoqi/android-frame-interpolation"),
                     "credit text keeps upstream source and names v0.2.1/v0.2.0 in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.1 in " + code);
         }
         Lang.set("ko");
 
@@ -3892,7 +3892,7 @@ public class VrrTest {
             yes(caveat.contains("GPL-3.0-or-later") && caveat.contains("LICENSE-EXCEPTION.md") && !caveat.contains("\n"),
                     "v0.2.1 SmoothEngine 3 caveat keeps the license and honest limits in " + code + ": " + caveat);
             yes(Glossary.body("smoothengine").contains(core) && Glossary.body("smoothengine").contains(caveat), "glossary body in " + code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.1 in " + code);
             yes(Lang.s("s_credit_text").contains("v0.2.4") && Lang.s("s_credit_text").contains("v0.2.0")
                     && Lang.s("s_credit_text").contains("SmoothEngine 3") && Lang.s("s_credit_text").contains("qoqoqi/android-frame-interpolation"),
                     "credit text keeps the history and names v0.2.1 in " + code);
@@ -3904,8 +3904,8 @@ public class VrrTest {
                     "upstream engine note keeps attribution in " + code);
         }
         Lang.set("ko");
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.1 export writes versionCode 21");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.1 export writes versionCode 21");
 
         // --- v0.2.1 audit: Grafana Cloud glc_ token pattern (prefix assembled at runtime, never a token literal)
         final String glc = cat("gl", "c_", "Ab3+/=".repeat(6));
@@ -3922,11 +3922,11 @@ public class VrrTest {
 
     private static void v022() {
         // --- v0.2.2: version, backup export versionCode and the six-language What's New / credits
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.2 export writes versionCode 22");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.2 export writes versionCode 22");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.2 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.2 what's new " + i + " in " + code);
@@ -3950,11 +3950,11 @@ public class VrrTest {
 
     private static void v023() {
         // --- v0.2.3: version, backup export versionCode and the six-language What's New / credits / guard caution
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.3 export writes versionCode 23");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.3 export writes versionCode 23");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.3 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.3 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.3 what's new " + i + " in " + code);
@@ -4026,11 +4026,11 @@ public class VrrTest {
 
     private static void v024() {
         // --- v0.2.4: version, backup export versionCode and the six-language What's New / credits / guard lines
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.4 export writes versionCode 24");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.4 export writes versionCode 24");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.4 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.4 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.4 what's new " + i + " in " + code);
@@ -4128,11 +4128,11 @@ public class VrrTest {
 
     private static void v025() {
         // --- v0.2.5: version, backup export versionCode and the six-language What's New / credits / GPU line
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.5 export writes versionCode 25");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.5 export writes versionCode 25");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.5 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.5 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.5 what's new " + i + " in " + code);
@@ -4461,11 +4461,11 @@ public class VrrTest {
 
     private static void v026() {
         // --- v0.2.6: version, backup export versionCode, six-language What's New / credits / GPU card line
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.6 export writes versionCode 26");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.6 export writes versionCode 26");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.6 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.6 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.6 what's new " + i + " in " + code);
@@ -4553,11 +4553,11 @@ public class VrrTest {
 
     private static void v027() {
         // --- v0.2.7: version, backup export versionCode, six-language What's New / credits / smoothengine caveat
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.7 export writes versionCode 27");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.7 export writes versionCode 27");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.7 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.7 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.7 what's new " + i + " in " + code);
@@ -4610,11 +4610,11 @@ public class VrrTest {
 
     private static void v028() {
         // --- v0.2.8: version, backup export versionCode, six-language What's New / credits / SmoothEngine 3 core
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.8 export writes versionCode 28");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.8 export writes versionCode 28");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.8 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.8 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.8 what's new " + i + " in " + code);
@@ -4674,11 +4674,11 @@ public class VrrTest {
 
     private static void v029() {
         // --- v0.2.9: version, backup export versionCode, six-language What's New / credits / expiry reason strings
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.2.9 export writes versionCode 29");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.2.9 export writes versionCode 29");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.2.9 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.2.9 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.2.9 what's new " + i + " in " + code);
@@ -4809,11 +4809,11 @@ public class VrrTest {
 
     private static void v030() {
         // --- v0.3.0: version, backup export versionCode, six-language What's New / credits / smoothengine caveat
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.0 export writes versionCode 30");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.0 export writes versionCode 30");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.3.0 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.3.0 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.0 what's new " + i + " in " + code);
@@ -4972,15 +4972,15 @@ public class VrrTest {
 
     private static void v031() {
         // --- v0.3.1: version, backup export versionCode, six-language What's New / credits / engine state strings
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.1 export writes versionCode 31");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.1 export writes versionCode 31");
         is(Vrr.ENGINE_OK, 0);
         is(Vrr.ENGINE_ABSENT, 1);
         is(Vrr.ENGINE_CORRUPT, 2);
         is(Vrr.ENGINE_ROLLBACK_FAILED, 3);
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.3.1 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.3.1 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.1 what's new " + i + " in " + code);
@@ -5121,8 +5121,8 @@ public class VrrTest {
 
     private static void v032() {
         // --- v0.3.2: version, backup export versionCode, six-language What's New / credits / smoothengine caveat
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.2 export writes versionCode 32");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.2 export writes versionCode 32");
         // the pure startup decision for engine.dll / engine-before.dll (Packs.load uses it)
         is(Vrr.ENGINE_FIX_READ, 0);
         is(Vrr.ENGINE_FIX_RECOVER, 1);
@@ -5138,7 +5138,7 @@ public class VrrTest {
         is(Vrr.engineFix(false, false, false), Vrr.ENGINE_FIX_NONE);
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.3.2 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.3.2 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.2 what's new " + i + " in " + code);
@@ -5178,8 +5178,8 @@ public class VrrTest {
 
     private static void v033() {
         // --- v0.3.3: version, backup export versionCode, six-language What's New / credits / smoothengine caveat
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.3 export writes versionCode 33");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.3 export writes versionCode 33");
         // the pure keep/delete decision for Packs.custom(false) (Vrr.engineBackupKeep)
         no(Vrr.engineBackupKeep(true, false, false, true), "a missing backup is never kept");
         no(Vrr.engineBackupKeep(false, false, false, true), "a missing unknown backup is never kept");
@@ -5219,7 +5219,7 @@ public class VrrTest {
         is(parts, Vrr.engineChunks(16 * 1024 * 1024));
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.3.3 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.3.3 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.3 what's new " + i + " in " + code);
@@ -5299,11 +5299,11 @@ public class VrrTest {
 
     private static void v034() {
         // --- v0.3.4: version, backup export versionCode, six-language What's New / credits / spacing formulas
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.4 export writes versionCode 34");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.4 export writes versionCode 34");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "what's new title names v0.3.4 in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "what's new title names v0.3.4 in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.4 what's new " + i + " in " + code);
@@ -5492,14 +5492,14 @@ public class VrrTest {
 
     private static void v035() {
         // --- v0.3.5: version, backup export versionCode, six-language hero / accordion / What's New / credits
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.5 export writes versionCode 35");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.5 export writes versionCode 35");
         final String[] uiKeys = {"s_hero_wait", "s_hero_connecting", "s_hero_apply", "s_hero_unknown", "s_hero_summary",
                 "s_hero_battery", "s_hero_active", "s_hero_root", "s_hero_stock", "s_details_fold", "s_fold_more",
                 "s_fold_less", "s_fold_open", "s_fold_closed"};
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.3.5 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.3.5 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.5 what's new " + i + " in " + code);
@@ -5698,12 +5698,12 @@ public class VrrTest {
 
     private static void v036() {
         // --- v0.3.6: version, backup export versionCode, six-language hero badges / What's New / credits
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.6 export writes versionCode 36");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.6 export writes versionCode 36");
         final String[] badgeKeys = {"s_badge_reapply", "s_badge_thermal", "s_badge_powersave", "s_badge_low_battery"};
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.3.6 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.3.6 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.6 what's new " + i + " in " + code);
@@ -5752,12 +5752,12 @@ public class VrrTest {
 
     private static void v037() {
         // --- v0.3.8: version, backup export versionCode, six-language keys / What's New / credit history
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.8 export writes versionCode 37");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.8 export writes versionCode 37");
         final String[] keys = {"s_fold_all_open", "s_fold_all_close", "s_badge_reapply_action", "s_badge_reapply_start"};
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.3.8 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.3.8 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.8 what's new " + i + " in " + code);
@@ -5817,11 +5817,11 @@ public class VrrTest {
 
     private static void v038() {
         // --- v0.3.8: version, engine leftover state, light re-apply count, upload retry note, six-language keys
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.8 export writes versionCode 38");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.8 export writes versionCode 38");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.3.8 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.3.8 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.8 what's new " + i + " in " + code);
@@ -5891,11 +5891,11 @@ public class VrrTest {
      * clean release notes, tab bar tap/clipping, readable width, six-language strings. */
     private static void v039() {
         // --- version, What's New and credits in six languages
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.3.9 export writes versionCode 39");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.3.9 export writes versionCode 39");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.3.9 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.3.9 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.3.9 what's new " + i + " in " + code);
@@ -6231,11 +6231,11 @@ public class VrrTest {
     /** v0.4.0: settings apply history & one-tap undo, dumpsys power fallback, panel-max chips, NumberField.Draft. */
     private static void v040() {
         // --- version, What's New and credits in six languages
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.0 export writes versionCode 40");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.0 export writes versionCode 40");
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.0 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.0 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.4.0 what's new " + i + " in " + code);
@@ -6541,14 +6541,14 @@ public class VrrTest {
     /** v0.4.1: history clear/report, adb-shell fallback setting read, strict check URLs, text-field checks, PairActivity drafts. */
     private static void v041() {
         // --- version, What's New and credits in six languages
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.1 export writes versionCode 41");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.1 export writes versionCode 41");
         is(Vrr.MAX_REDIRECT_HOPS, 5);
         is(Vrr.REPORT_SETLOG_MAX, 5);
         final String api = "https://api.github.com/repos/WaraGe/SmoothOS/releases/latest";
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.1 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.1 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.4.1 what's new " + i + " in " + code);
@@ -6737,15 +6737,15 @@ public class VrrTest {
 
     private static void v042() {
         // --- version, What's New, credits (six languages)
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.2 export writes versionCode 42");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.2 export writes versionCode 42");
         is(Vrr.OP_SETTINGS_GET_BATCH, 13);
         is(Vrr.TEXT_DRAFT_MAX, 128);
         is(Vrr.TEXT_DRAFTS_MAX, 4);
         is(Vrr.SETTINGS_BATCH_MAX, 5);
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.2 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.2 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.4.2 what's new " + i + " in " + code);
@@ -6956,14 +6956,14 @@ public class VrrTest {
 
     private static void v043() {
         // --- version, What's New, credits (six languages)
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.3 export writes versionCode 43");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.3 export writes versionCode 43");
         is(Vrr.NOTES_SUMMARY_CHARS, 140);
         is(Vrr.NOTES_FULL_MAX_CHARS, 4000);
         is(Vrr.TEXT_DRAFTS_MAX, 4);
         for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.3 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.3 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.4.3 what's new " + i + " in " + code);
@@ -7133,13 +7133,13 @@ public class VrrTest {
     /** v0.4.4: engine download integration, update dialog cross-patch, exact download hosts, size bounds, draft a11y, Lang single-pass. */
     private static void v044() {
         // --- version, What's New, credits (six languages)
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.4 export writes versionCode 44");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.4 export writes versionCode 44");
         is(Vrr.MAX_APK_BYTES, 200L * 1024 * 1024);
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.4 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.4 what's new title in " + code);
             for (int i = 1; i <= 3; ++i) {
                 final String w = Lang.s("s_whats_new_" + i);
                 yes(w != null && !w.trim().isEmpty() && !w.equals("s_whats_new_" + i), "v0.4.4 what's new " + i + " in " + code);
@@ -7302,7 +7302,7 @@ public class VrrTest {
                     "v0.4.4 UpdateFeed: fetchEngine, fetchShaOrNull, sha256Hex and the MAX_APK size bound");
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
             yes(upd.contains("static UpdateFeed.Engine fetchEngine(String tag)") && upd.contains("static String pendingApkSha(Context c, String version)")
-                    && upd.contains("Vrr.isSha256Hex(sha)") && upd.contains("MAX_APK = Vrr.MAX_APK_BYTES") && upd.contains("VERSION = \"0.5.0\""),
+                    && upd.contains("Vrr.isSha256Hex(sha)") && upd.contains("MAX_APK = Vrr.MAX_APK_BYTES") && upd.contains("VERSION = \"0.5.1\""),
                     "v0.4.4 Update: engine fetch, pendingApkSha 64-hex check and the shared MAX_APK bound");
             final String packs = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Packs.java")), cs);
             yes(packs.contains("Update.fetchEngine(tag(e.number))") && packs.contains("static String engineSha()")
@@ -7324,13 +7324,13 @@ public class VrrTest {
 
     private static void v045() {
         // --- version, What's New, credits (six languages)
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.5 export writes versionCode 45");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.5 export writes versionCode 45");
         is(Vrr.MAX_APK_BYTES, 200L * 1024 * 1024);
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.5 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.5 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"),
                     "what's new 1 names prepareApk, .prev, cleanup and the fake-fs test in " + code);
@@ -7549,7 +7549,7 @@ public class VrrTest {
                     && histSrc.contains("static String line(Record rec)") && histSrc.contains("static String block(List<Record> records)"),
                     "v0.4.5 UpdateHistory: records capped at MAX_RECORDS (v0.5.0: 5), 120-char error, parse/append/line/block");
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"") && upd.contains("private static void recordCheck(Context c, boolean ok, String error)")
+            yes(upd.contains("VERSION = \"0.5.1\"") && upd.contains("private static void recordCheck(Context c, boolean ok, String error)")
                     && upd.contains("static java.util.List<UpdateHistory.Record> checkHistory()") && upd.contains("Vrr.resetUpdateToggles(oldTag, r.tag, News.newer(r.tag, installed(c)))")
                     && upd.contains("UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK, 3, 15000")
                     && upd.contains("checked = \"offline\";") && upd.contains("problem = \"\";")
@@ -7577,12 +7577,12 @@ public class VrrTest {
 
     private static void v046() {
         // --- version, What's New, credits, new six-language keys
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.6 export writes versionCode 47");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.6 export writes versionCode 47");
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.6 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.6 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"),
                     "v0.4.8 what's new 1 names the 16 s UpdateCheck budget and the 4-callback queue in " + code);
@@ -7714,7 +7714,7 @@ public class VrrTest {
                     && feed.contains("p.discarded = true") && feed.contains("p.reused = true") && feed.contains("p.why = \"cache\""),
                     "v0.4.6 UpdateFeed: Fs/DISK_FS, sha256File, cleanup, commitDownloaded and prepareApk (reuse/discard)");
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"") && upd.contains("UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK")
+            yes(upd.contains("VERSION = \"0.5.1\"") && upd.contains("UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK")
                     && upd.contains("UpdateFeed.DISK_FS") && upd.contains("static void clearDialogToggles(Context c)")
                     && upd.contains("clearDialogToggles(app);") && upd.contains("clearInstallResult(app);")
                     && upd.contains("private static void recordInstall(Context c, int status, String message)")
@@ -7763,12 +7763,12 @@ public class VrrTest {
     /** v0.4.7: install session boundary, weak callbacks, SafePrefs, six-language failure reasons and the audit fixes. */
     private static void v047() {
         // --- version, What's New, credits, new six-language keys
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.7 export writes versionCode 47");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.7 export writes versionCode 47");
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.7 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.7 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"),
                     "v0.4.8 what's new 1 names the 16 s UpdateCheck budget and the 4-callback queue in " + code);
@@ -8021,7 +8021,7 @@ public class VrrTest {
         try {
             final java.nio.charset.Charset cs = java.nio.charset.StandardCharsets.UTF_8;
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"") && upd.contains("InstallSession.plan(Broker.PKG, list, storedId, waiting())")
+            yes(upd.contains("VERSION = \"0.5.1\"") && upd.contains("InstallSession.plan(Broker.PKG, list, storedId, waiting())")
                     && upd.contains("InstallSession.receive(id, sp.getInt(SESSION, -1), s, next != null, msg)")
                     && upd.contains("UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)))")
                     && upd.contains("UpdateHistory.downloadProblem(why)") && upd.contains("private static boolean hand(Context c, File file)")
@@ -8038,7 +8038,7 @@ public class VrrTest {
                     && hist.contains("rec.hasError() ? reasonText(rec.error) : \"\""),
                     "v0.4.7 UpdateHistory: reasonKind / reasonText / httpCode used by line()");
             final String vrr = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Vrr.java")), cs);
-            yes(vrr.contains("static final int VERSION_CODE = 50") && vrr.contains("static <T> Runnable weakRunnable(T owner, java.util.function.Predicate<T> alive, java.util.function.Consumer<T> work)")
+            yes(vrr.contains("static final int VERSION_CODE = 51") && vrr.contains("static <T> Runnable weakRunnable(T owner, java.util.function.Predicate<T> alive, java.util.function.Consumer<T> work)")
                     && vrr.contains("new java.lang.ref.WeakReference<>(owner)"),
                     "v0.4.7 Vrr: VERSION_CODE 47 and weakRunnable with a WeakReference capture");
             final String inst = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/InstallSession.java")), cs);
@@ -8075,12 +8075,12 @@ public class VrrTest {
     /** v0.4.8: Update.check budget and bounded queue, six-language install failure reasons, unified retention,
      *  MAX_AT_MS, JSON depth 64, canonical release tag and the audit fixes. */
     private static void v048() throws Exception {
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.8 export writes versionCode 48");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.8 export writes versionCode 48");
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.8 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.8 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"),
                     "v0.4.8 what's new 1 names the 16 s UpdateCheck budget and the 4-callback queue in " + code);
@@ -8342,11 +8342,12 @@ public class VrrTest {
         is(UpdateHistory.KEY_INSTALL_STATUS, "install_status");
         is(UpdateHistory.KEY_INSTALL_AT, "install_at");
         is(UpdateHistory.KEY_INSTALL_MSG, "install_msg");
-        is(UpdateHistory.CLEARED_BY_HISTORY_RESET.length, 1, "only one key is cleared by [기록 비우기]");
+        is(UpdateHistory.CLEARED_BY_HISTORY_RESET.length, 2, "v0.5.1: check_history and the saved filter are cleared by [기록 비우기]");
         is(UpdateHistory.CLEARED_BY_HISTORY_RESET[0], "check_history");
+        is(UpdateHistory.CLEARED_BY_HISTORY_RESET[1], "update_history_filter");
         yes(UpdateHistory.clearedByHistoryReset("check_history"), "check_history is cleared by the history reset");
         for (String k : new String[]{"last_check", "last_ok", "last_error", "install_status", "install_at", "install_msg",
-                "download_ok", "download_at", "download_msg", "download_ms", "download_try"}) {
+                "download_ok", "download_at", "download_msg", "download_ms", "download_try", "download_history"}) {
             yes(!UpdateHistory.clearedByHistoryReset(k), "not cleared by [기록 비우기]: " + k);
             yes(UpdateHistory.keptForReport(k), "kept in the report: " + k);
         }
@@ -8354,13 +8355,13 @@ public class VrrTest {
         no(UpdateHistory.keptForReport(null), "null is never kept for the report");
         no(UpdateHistory.keptForReport("check_history"), "check_history itself is cleared, not kept as report state");
         no(UpdateHistory.keptForReport("another_key"), "an unknown key is not report state");
-        is(UpdateHistory.KEPT_FOR_REPORT.length, 11, "v0.4.9 added three download result keys; v0.5.0 adds download_ms and download_try");
+        is(UpdateHistory.KEPT_FOR_REPORT.length, 12, "v0.4.9 added three download result keys; v0.5.0 adds download_ms and download_try; v0.5.1 adds download_history");
 
         // --- source contracts (v0.4.8)
         try {
             final java.nio.charset.Charset cs = java.nio.charset.StandardCharsets.UTF_8;
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"")
+            yes(upd.contains("VERSION = \"0.5.1\"")
                     && upd.contains("afterCheck = UpdateCheck.enqueue(afterCheck, done);")
                     && upd.contains("private static Runnable[] afterCheck;")
                     && upd.contains("final long deadline = UpdateCheck.deadline(System.nanoTime());")
@@ -8404,7 +8405,7 @@ public class VrrTest {
             yes(hist.contains("static final long MAX_AT_MS = Vrr.RevoteBackoff.MAX_TIME_MS;")
                     && hist.contains("static int installReasonKind(String rawMessage)")
                     && hist.contains("static String installReasonText(String rawMessage)")
-                    && hist.contains("static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY};")
+                    && hist.contains("static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY, KEY_HISTORY_FILTER};")
                     && hist.contains("static boolean clearedByHistoryReset(String key)")
                     && hist.contains("static boolean keptForReport(String key)")
                     && hist.contains("rec.hasError() ? reasonText(rec.error) : \"\"")
@@ -8428,7 +8429,7 @@ public class VrrTest {
                     && main.split(java.util.regex.Pattern.quote("if (Update.checking || Update.busy) return;"), -1).length - 1 == 2,
                     "v0.4.8 MainActivity: install result line in the report inputs and two repeated-tap guards");
             final String lt = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("tools/test.sh")), cs);
-            yes(lt.contains("if beta != 50:") && lt.contains("app/src/UpdateCheck.java app/test/stand-ins/packs/android/content/SharedPreferences.java")
+            yes(lt.contains("if beta != 51:") && lt.contains("app/src/UpdateCheck.java app/test/stand-ins/packs/android/content/SharedPreferences.java")
                     && lt.contains("dev.warage.smoothos.InstallSessionTest"),
                     "tools/test.sh expects versionCode 48 and compiles UpdateCheck with VrrTest");
             final String ft = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/test/UpdateFeedTest.java")), cs);
@@ -8448,8 +8449,8 @@ public class VrrTest {
     /** v0.4.9: six-language download failure reasons and download result, check-history summary and next action,
      *  strict .sha256 line parser, httpStatus word boundary, host-only offline fix, isValidVersion, signed Location. */
     private static void v049() throws Exception {
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.4.9 export writes versionCode 49");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.4.9 export writes versionCode 49");
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         final String[] newKeys = {"s_update_summary", "s_update_summary_reasons", "s_upd_short_offline", "s_upd_short_timeout",
                 "s_upd_short_release", "s_upd_short_url", "s_upd_short_other", "s_upd_short_checksum", "s_upd_short_mismatch",
@@ -8462,7 +8463,7 @@ public class VrrTest {
                 "s_installer_open_failed", "s_install_failed_reason", "s_engine_dl_failed"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.4.9 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.4.9 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"),
                     "v0.4.9 what's new 1 names the download reasons in " + code);
@@ -8697,7 +8698,7 @@ public class VrrTest {
         try {
             final java.nio.charset.Charset cs = java.nio.charset.StandardCharsets.UTF_8;
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"")
+            yes(upd.contains("VERSION = \"0.5.1\"")
                     && upd.contains("return News.isValidVersion(v) ? v : \"\";")
                     && upd.contains("final UpdateFeed.Sha shaRes = fetchShaResult(shaUrl);")
                     && upd.contains("recordDownload(app, true, \"\", elapsedMs(startedNanos), prep.attempts);") && upd.contains("recordDownload(app, false, why, elapsedMs(startedNanos), Math.max(0, attempt));")
@@ -8728,7 +8729,7 @@ public class VrrTest {
                     && hist.contains("KEY_DOWNLOAD_OK = \"download_ok\""),
                     "v0.4.9 UpdateHistory: unified download classifier, summary, next action, historyCard, download result");
             final String vrr = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Vrr.java")), cs);
-            yes(vrr.contains("static final int VERSION_CODE = 50") && vrr.contains("String downloadResultLine = \"\";")
+            yes(vrr.contains("static final int VERSION_CODE = 51") && vrr.contains("String downloadResultLine = \"\";")
                     && vrr.contains("s_report_download_result"),
                     "v0.4.9 Vrr: VERSION_CODE 49 and the download result line in the unified report");
             final String cos = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/ColorOs.java")), cs);
@@ -8737,8 +8738,8 @@ public class VrrTest {
             final String main = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/MainActivity.java")), cs);
             yes(main.contains("UpdateHistory.historyCard(Update.checkHistory(), updFilterSel)") && main.contains("UpdateHistory.historyCard(updRecords, updFilterSel)")
                     && main.contains("in.downloadResultLine = Update.downloadResultLine();")
-                    && main.contains("final String updDownload = Update.downloadResultLine();")
-                    && main.contains("final String downloadLine = Update.downloadResultLine();"),
+                    && main.contains("final String updDownload = Update.downloadHistoryBlock();")
+                    && main.contains("final String downloadLine = Update.downloadHistoryBlock();"),
                     "v0.4.9 MainActivity: summary/next-action card block and download result line on cards and report");
             final String news = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/News.java")), cs);
             yes(news.contains("static boolean isValidVersion(Object raw)") && news.contains("v.length() <= 64 && isVersion(v)"),
@@ -8747,7 +8748,7 @@ public class VrrTest {
             yes(packs.contains("s_engine_dl_failed") && packs.contains("UpdateHistory.reasonText(why)"),
                     "v0.4.9 Packs: engine failures use the shared classifier");
             final String lt = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("tools/test.sh")), cs);
-            yes(lt.contains("if beta != 50:"), "tools/test.sh expects versionCode 49");
+            yes(lt.contains("if beta != 51:"), "tools/test.sh expects versionCode 49");
             final String ft = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/test/UpdateFeedTest.java")), cs);
             yes(ft.contains("UpdateFeed.fetchShaResult(") && ft.contains("two different digests reject the whole file")
                     && ft.contains("a hash embedded in a file name is refused") && ft.contains("a 65-hex run (a hex letter attached after) is refused"),
@@ -8759,15 +8760,15 @@ public class VrrTest {
 
 
     private static void v050() throws Exception {
-        is(Vrr.VERSION_CODE, 50);
-        yes(Vrr.exportBackup(null).contains("\"versionCode\": 50"), "v0.5.0 export writes versionCode 50");
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.5.0 export writes versionCode 50");
         final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
         final String[] newKeys = {"s_upd_filter_all", "s_upd_filter_ok", "s_upd_filter_fail", "s_upd_filter_none_ok",
                 "s_upd_filter_none_fail", "s_upd_filter_selected", "s_upd_filter_not_selected", "s_dur_ms", "s_dur_sec",
                 "s_dl_attempts", "s_upd_diag_copy", "s_upd_diag_share", "s_upd_diag_copied", "s_copy_empty"};
         for (String code : langs) {
             Lang.set(code);
-            yes(Lang.s("s_whats_new_title").contains("0.5.0"), "v0.5.0 what's new title in " + code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.5.0 what's new title in " + code);
             final String w1 = Lang.s("s_whats_new_1");
             yes(w1.contains("5") && w1.contains("TalkBack"), "v0.5.0 what's new 1 names five records and TalkBack in " + code);
             final String w2 = Lang.s("s_whats_new_2");
@@ -9001,7 +9002,7 @@ public class VrrTest {
                     && hist.contains("KEY_DOWNLOAD_MS = \"download_ms\", KEY_DOWNLOAD_TRY = \"download_try\""),
                     "v0.5.0 UpdateHistory: five records, filter helpers, report block, duration and try count");
             final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
-            yes(upd.contains("VERSION = \"0.5.0\"")
+            yes(upd.contains("VERSION = \"0.5.1\"")
                     && upd.contains("private static void recordDownload(Context c, boolean ok, String why, long elapsedMs, int attempts)")
                     && upd.contains("private static long elapsedMs(long startNanos)")
                     && upd.contains("final long startedNanos = System.nanoTime();")
@@ -9016,7 +9017,7 @@ public class VrrTest {
             yes(feed.contains("int attempts;") && feed.contains("p.attempts = got.attempts;"),
                     "v0.5.0 UpdateFeed: Prep.attempts reports the real try count");
             final String vrr = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Vrr.java")), cs);
-            yes(vrr.contains("static final int VERSION_CODE = 50") && vrr.contains("String checkHistoryLine = \"\";")
+            yes(vrr.contains("static final int VERSION_CODE = 51") && vrr.contains("String checkHistoryLine = \"\";")
                     && vrr.contains("for (String line : in.checkHistoryLine.split(\"\\n\", -1))")
                     && vrr.contains("final String safe = clip(clean(line), 200);"),
                     "v0.5.0 Vrr: versionCode 50 and the cleaned, clipped check-history block in the unified report");
@@ -9029,7 +9030,7 @@ public class VrrTest {
                     && main.contains("Ui.show(smoothUpdFilter, !updRecords.isEmpty());")
                     && main.contains("UpdateHistory.historyCard(updRecords, updFilterSel)")
                     && main.contains("UpdateHistory.historyCard(Update.checkHistory(), updFilterSel)")
-                    && main.contains("in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory());")
+                    && main.contains("in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory(), updFilterSel);")
                     && main.contains("smoothUpdDiagCopy = Ui.button(this, updDiagRow, Lang.s(\"s_upd_diag_copy\"), false);")
                     && main.contains("smoothUpdDiagShare = Ui.button(this, updDiagRow, Lang.s(\"s_upd_diag_share\"), false);")
                     && main.contains("private void copyUpdateDiagnostics()") && main.contains("private void shareUpdateDiagnostics()")
@@ -9041,7 +9042,7 @@ public class VrrTest {
                     && main.contains("copy(Lang.s(\"s_upd_diag_copied\"), rep);"),
                     "v0.5.0 MainActivity: filter chips, update-card [진단 복사]/[진단 공유], ACTION_SEND and the no-fake-success guard");
             final String lt = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("tools/test.sh")), cs);
-            yes(lt.contains("if beta != 50:") && lt.contains("UpdateHistory.java"), "tools/test.sh expects versionCode 50 and compiles UpdateHistory");
+            yes(lt.contains("if beta != 51:") && lt.contains("UpdateHistory.java"), "tools/test.sh expects versionCode 50 and compiles UpdateHistory");
             final String ft = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/test/UpdateFeedTest.java")), cs);
             yes(ft.contains("v0.5.0: a fresh download reports one try") && ft.contains("v0.5.0: a reused cache reports zero tries")
                     && ft.contains("v0.5.0: a retried download that succeeded on try 2 reports two tries")
@@ -9049,6 +9050,330 @@ public class VrrTest {
                     "UpdateFeedTest covers Prep.attempts on fresh, reused, retried and failed downloads");
         } catch (Exception e) {
             yes(false, "v0.5.0 source contract read failed: " + e);
+        }
+    }
+
+
+    /** v0.5.1: filter selection kept, report filter line, download history (last 3) with 403/429 trend, share template. */
+    private static void v051() throws Exception {
+        is(Vrr.VERSION_CODE, 51);
+        yes(Vrr.exportBackup(null).contains("\"versionCode\": 51"), "v0.5.1 export writes versionCode 51");
+        final String[] langs = {"ko", "en", "zh-CN", "zh-TW", "ja", "th"};
+        final String[] newKeys = {"s_upd_filter_state", "s_upd_diag_subject", "s_upd_diag_header", "s_share_none_copied",
+                "s_dl_history_title", "s_dl_rate_ok", "s_dl_rate_other", "s_dl_rate_worse", "s_dl_rate_once",
+                "s_dl_rate_cleared", "s_dl_rate_trend"};
+        for (String code : langs) {
+            Lang.set(code);
+            yes(Lang.s("s_whats_new_title").contains("0.5.1"), "v0.5.1 what's new title in " + code);
+            final String w1 = Lang.s("s_whats_new_1");
+            yes(w1.contains("onPause") && w1.contains("5") && w1.contains("TalkBack"), "v0.5.1 what's new 1 names onPause, 5 records and TalkBack in " + code);
+            final String w2 = Lang.s("s_whats_new_2");
+            yes(w2.contains("3") && w2.contains("ms") && w2.contains("429/403"), "v0.5.1 what's new 2 names 3 records, ms and 429/403 in " + code);
+            final String w3 = Lang.s("s_whats_new_3");
+            yes(w3.contains("EXTRA_SUBJECT") && w3.contains("ACTION_SEND") && w3.contains("0"), "v0.5.1 what's new 3 names EXTRA_SUBJECT, ACTION_SEND and 0 new permissions in " + code);
+            final String cr = Lang.s("s_credit_text");
+            yes(cr.contains("v0.5.1") && cr.contains("VrrTest v051") && cr.contains("update_history_filter"), "v0.5.1 credit history names VrrTest v051 and update_history_filter in " + code);
+            for (String key : newKeys) {
+                final String v = Lang.s(key);
+                yes(v != null && !v.trim().isEmpty() && !v.equals(key) && v.length() <= 80,
+                        "v0.5.1 key " + key + " is translated in " + code + " (" + (v == null ? -1 : v.length()) + ")");
+            }
+            yes(Lang.f("s_upd_filter_state", "X").contains("X"), "v0.5.1 filter state format inserts its value in " + code);
+            yes(Lang.f("s_upd_diag_subject", "0.5.1").contains("0.5.1") && Lang.f("s_upd_diag_header", "0.5.1").contains("0.5.1"),
+                    "v0.5.1 share subject/header insert the version in " + code);
+            yes(Lang.f("s_dl_history_title", 3).contains("3"), "v0.5.1 download history title inserts its count in " + code);
+            yes(Lang.f("s_dl_rate_trend", "A", "B").contains("A") && Lang.f("s_dl_rate_trend", "A", "B").contains("B"),
+                    "v0.5.1 rate-limit trend format inserts both values in " + code);
+        }
+        Lang.set("ko");
+        is(Lang.s("s_share_none_copied"), "공유 앱이 없어 복사했습니다");
+        is(Lang.s("s_upd_diag_subject"), "SmoothOS v%1$s 진단");
+        is(Lang.s("s_upd_diag_header"), "SmoothOS v%1$s 통합 진단");
+        is(UpdateHistory.diagShareSubject("0.5.1"), "SmoothOS v0.5.1 진단");
+        Lang.set("en");
+        is(UpdateHistory.diagShareSubject("0.5.1"), "SmoothOS v0.5.1 diagnostics");
+        is(Lang.s("s_share_none_copied"), "No app to share with, copied instead");
+        Lang.set("ko");
+
+        // --- v0.5.1: filter persistence helpers
+        is(UpdateHistory.KEY_HISTORY_FILTER, "update_history_filter");
+        is(UpdateHistory.filterFromStored("1"), UpdateHistory.FILTER_OK);
+        is(UpdateHistory.filterFromStored("2"), UpdateHistory.FILTER_FAIL);
+        is(UpdateHistory.filterFromStored(null), UpdateHistory.FILTER_ALL);
+        is(UpdateHistory.filterFromStored(""), UpdateHistory.FILTER_ALL);
+        is(UpdateHistory.filterFromStored("3"), UpdateHistory.FILTER_ALL, "an unknown stored value falls back to All");
+        is(UpdateHistory.filterFromStored(" 2 "), UpdateHistory.FILTER_FAIL, "whitespace around the value is tolerated");
+        is(UpdateHistory.filterStored(UpdateHistory.FILTER_OK), "1");
+        is(UpdateHistory.filterStored(UpdateHistory.FILTER_FAIL), "2");
+        is(UpdateHistory.filterStored(UpdateHistory.FILTER_ALL), "", "All removes the key");
+        is(UpdateHistory.filterStored(99), "", "an unknown filter stores nothing");
+        is(UpdateHistory.clearedByHistoryReset(UpdateHistory.KEY_HISTORY_FILTER), true, "[기록 비우기] clears the saved filter");
+        is(UpdateHistory.clearedByHistoryReset(UpdateHistory.KEY_HISTORY), true);
+        is(UpdateHistory.clearedByHistoryReset(UpdateHistory.KEY_DOWNLOAD_HISTORY), false, "the download history is diagnostics state kept after [기록 비우기]");
+        is(UpdateHistory.keptForReport(UpdateHistory.KEY_DOWNLOAD_HISTORY), true, "the download history is kept for the report");
+
+        final long at51 = 1798547000000L;
+        final UpdateHistory.Record ok51 = new UpdateHistory.Record(true, at51, "");
+        final UpdateHistory.Record fail51 = new UpdateHistory.Record(false, at51 - 1000L, "HTTP 403 (GitHub API)");
+        final java.util.List<UpdateHistory.Record> recs51 = java.util.Arrays.asList(ok51, fail51);  // 1 ok, 1 fail
+        is(UpdateHistory.effectiveFilter(recs51, UpdateHistory.FILTER_FAIL), UpdateHistory.FILTER_FAIL);
+        is(UpdateHistory.effectiveFilter(recs51, 77), UpdateHistory.FILTER_ALL, "an unknown filter is All");
+        is(UpdateHistory.effectiveFilter(java.util.Collections.<UpdateHistory.Record>emptyList(), UpdateHistory.FILTER_FAIL), UpdateHistory.FILTER_ALL,
+                "no records reset the filter to All");
+        is(UpdateHistory.effectiveFilter(null, UpdateHistory.FILTER_OK), UpdateHistory.FILTER_ALL);
+        is(UpdateHistory.filterStateLine(UpdateHistory.FILTER_OK, recs51), "필터 선택: 성공 1");
+        is(UpdateHistory.filterStateLine(UpdateHistory.FILTER_FAIL, recs51), "필터 선택: 실패 1");
+        is(UpdateHistory.filterStateLine(UpdateHistory.FILTER_ALL, recs51), "필터 선택: 전체 2");
+        is(UpdateHistory.filterStateLine(UpdateHistory.FILTER_FAIL, null), "");
+        Lang.set("en");
+        is(UpdateHistory.filterStateLine(UpdateHistory.FILTER_OK, recs51), "Selected filter: Success 1");
+        Lang.set("ko");
+
+        // reportBlock(records, filter): every record kept whatever the filter, one extra filter line under the title
+        final String rep51Ok = UpdateHistory.reportBlock(recs51, UpdateHistory.FILTER_OK);
+        final String[] rp51 = rep51Ok.split("\n");
+        is(rp51.length, 6, "v0.5.1 report block with filter: title + filter line + 2 bullets + summary + next action");
+        yes(rep51Ok.startsWith(Lang.f("s_update_history_title", 2)), "v0.5.1 report block title counts all records");
+        is(rp51[1], "필터 선택: 성공 1", "the chosen filter is the second line");
+        yes(rep51Ok.contains("성공 · ") && rep51Ok.contains("실패 · "), "all records stay in the report whatever the filter");
+        final String rep51Fail = UpdateHistory.reportBlock(recs51, UpdateHistory.FILTER_FAIL);
+        is(rep51Fail.split("\n").length, 6);
+        is(rep51Fail.split("\n")[1], "필터 선택: 실패 1");
+        yes(rep51Fail.contains("성공 · ") && rep51Fail.contains("실패 · "), "failure filter also keeps every record in the report");
+        is(UpdateHistory.reportBlock(java.util.Collections.<UpdateHistory.Record>emptyList(), UpdateHistory.FILTER_OK), "");
+        yes(UpdateHistory.reportBlock(recs51, UpdateHistory.FILTER_OK).compareTo(UpdateHistory.reportBlock(recs51)) > 0,
+                "the filtered report block adds the filter line over the 1-argument block");
+
+        // share subject + body header
+        is(UpdateHistory.diagShareSubject(" 0.5.1\u001b "), "SmoothOS v0.5.1 진단", "dirty version is cleaned before the subject");
+        is(UpdateHistory.diagShareSubject(""), "SmoothOS v? 진단", "an empty version never prints blank");
+        is(UpdateHistory.diagShareSubject(null), "SmoothOS v? 진단");
+        yes(UpdateHistory.diagShareSubject("v" + "1".repeat(60)).length() <= 60, "the version in the subject is clipped");
+        is(UpdateHistory.diagShareBody("0.5.1", "  ", UpdateHistory.FILTER_OK, recs51), "", "an empty report makes no share body");
+        is(UpdateHistory.diagShareBody("0.5.1", null, UpdateHistory.FILTER_OK, recs51), "", "a null report makes no share body");
+        final String body51 = UpdateHistory.diagShareBody("0.5.1", "REPORT BODY", UpdateHistory.FILTER_OK, recs51);
+        yes(body51.startsWith("SmoothOS v0.5.1 통합 진단 · 필터 선택: 성공 1 · 성공 1 · 실패 1"),
+                "share header carries version, filter and summary: " + body51.split("\n")[0]);
+        yes(body51.endsWith("\n\nREPORT BODY"), "the report body follows the header after a blank line");
+        is(UpdateHistory.diagShareBody("0.5.1", "BODY2", UpdateHistory.FILTER_ALL, null), "SmoothOS v0.5.1 통합 진단\n\nBODY2",
+                "without records the header is just the version line");
+        no(UpdateHistory.diagShareBody("0.5.1", "BODY", UpdateHistory.FILTER_ALL, recs51).split("\n")[0].contains("\u001b"),
+                "share body header has no escape sequences");
+        no(UpdateHistory.diagShareBody("0.5.1\u001b[31m", "BODY", UpdateHistory.FILTER_ALL, null).contains("\u001b"),
+                "a dirty version leaves no escape sequence in the share body");
+        // the unified report prints the filter-state line and all records
+        final Vrr.StatusIn in51 = new Vrr.StatusIn();
+        in51.version = "0.5.1";
+        in51.checkHistoryLine = rep51Fail;
+        final String report51 = Vrr.stateReport(in51);
+        yes(report51.contains("필터 선택: 실패 1"), "the unified report prints the chosen filter line");
+        yes(report51.contains("성공 · ") && report51.contains("실패 · "), "the unified report keeps the whole check history");
+
+        // --- v0.5.1: download history (last 3)
+        is(UpdateHistory.MAX_DOWNLOAD_RECORDS, 3);
+        is(UpdateHistory.KEY_DOWNLOAD_HISTORY, "download_history");
+        is(UpdateHistory.parseDownloads(null).size(), 0);
+        is(UpdateHistory.parseDownloads("[]").size(), 0);
+        is(UpdateHistory.parseDownloads("not json").size(), 0);
+        is(UpdateHistory.parseDownloads("{\"ok\":true}").size(), 0, "a non-array is refused");
+        is(UpdateHistory.parseDownloads("[{} , {}, {}]").size(), 0, "entries without ok/at are refused");
+        is(UpdateHistory.parseDownloads("[{\"ok\":true,\"at\":1e300}]").size(), 0, "an exponent time is refused");
+        is(UpdateHistory.parseDownloads("[{\"ok\":true,\"at\":0}]").size(), 0, "a zero time is refused");
+        is(UpdateHistory.parseDownloads("[{\"ok\":true,\"at\":" + (UpdateHistory.MAX_AT_MS + 1) + "}]").size(), 0, "a time past MAX_AT_MS is refused");
+        String dh = "";
+        dh = UpdateHistory.appendDownload(dh, true, at51, "", 1240L, 2);
+        dh = UpdateHistory.appendDownload(dh, false, at51 + 1000L, "HTTP 429", 850L, 1);
+        dh = UpdateHistory.appendDownload(dh, false, at51 + 2000L, "HTTP 403 (GitHub API)", 2300L, 3);
+        dh = UpdateHistory.appendDownload(dh, false, at51 + 3000L, "HTTP 429", 950L, 1);
+        final java.util.List<UpdateHistory.DownloadRecord> dl3 = UpdateHistory.parseDownloads(dh);
+        is(dl3.size(), 3, "four appends keep the three newest download records");
+        is(dl3.get(0).atMs, at51 + 3000L, "newest download first");
+        is(dl3.get(2).atMs, at51 + 1000L, "the oldest one was dropped");
+        no(dl3.get(0).ok, "a failure keeps ok=false");
+        is(dl3.get(0).error, "HTTP 429");
+        is(dl3.get(0).elapsedMs, 950L);
+        is(dl3.get(0).attempts, 1);
+        is(dl3.get(1).error, "HTTP 403 (GitHub API)");
+        is(dl3.get(1).attempts, 3);
+        is(UpdateHistory.appendDownload("", true, 0L, "", 10L, 1), "", "a zero time is not stored");
+        final String weird = UpdateHistory.appendDownload("", false, at51, "HTTP 403", UpdateHistory.MAX_DURATION_MS + 5L, 500);
+        final UpdateHistory.DownloadRecord wr = UpdateHistory.parseDownloads(weird).get(0);
+        is(wr.elapsedMs, -1L, "an over-cap elapsed time is stored as unknown");
+        is(wr.attempts, 0, "an over-cap try count is stored as none");
+        final String rawBad = "[{\"ok\":true,\"at\":" + at51 + ",\"error\":\"\",\"ms\":1e300,\"try\":\"x\"}]";
+        final UpdateHistory.DownloadRecord br = UpdateHistory.parseDownloads(rawBad).get(0);
+        is(br.elapsedMs, -1L, "a non-long ms is unknown");
+        is(br.attempts, 0, "a non-number try count is none");
+        String dhEmo = "";
+        final String emo51 = "\uD83D\uDE00".repeat(70);
+        for (int i = 0; i < 3; ++i) dhEmo = UpdateHistory.appendDownload(dhEmo, false, at51 + i * 1000L, emo51, 500L, 1);
+        yes(dhEmo.length() <= UpdateHistory.MAX_DOWNLOAD_RAW_CHARS, "a three-record emoji-heavy download history fits the cap (" + dhEmo.length() + ")");
+        is(UpdateHistory.parseDownloads(dhEmo).size(), 3);
+        is(UpdateHistory.parseDownloads("[" + " ".repeat(UpdateHistory.MAX_DOWNLOAD_RAW_CHARS) + "]").size(), 0, "an over-cap value is not read");
+
+        // legacy fallback: a v0.5.0 single result becomes a one-record history
+        final java.util.List<UpdateHistory.DownloadRecord> legacy = UpdateHistory.downloadHistory("", false, at51, "space", 850L, 2);
+        is(legacy.size(), 1, "a v0.5.0 single result reads as a one-record history");
+        is(legacy.get(0).error, "space");
+        is(legacy.get(0).elapsedMs, 850L);
+        is(legacy.get(0).attempts, 2);
+        is(UpdateHistory.downloadHistory("[{\"ok\":true,\"at\":" + at51 + "}]", false, at51 - 1, "old", 1L, 1).get(0).ok, true,
+                "the stored history wins over the legacy single result");
+        is(UpdateHistory.downloadHistory("", false, 0L, "old", 1L, 1).size(), 0, "no valid legacy time makes no history");
+        is(UpdateHistory.downloadHistory("broken", true, at51, "", 10L, 1).size(), 1, "a damaged history falls back to the legacy result");
+
+        // card block: one record = the v0.5.0 single line; 2-3 = title + bullets + trend
+        final String single51 = UpdateHistory.downloadHistoryBlock(legacy);
+        is(single51, UpdateHistory.downloadResultBlock(false, at51, "space", 850L, 2), "one download record keeps the single result line");
+        is(UpdateHistory.downloadHistoryBlock(null), "");
+        is(UpdateHistory.downloadHistoryBlock(java.util.Collections.<UpdateHistory.DownloadRecord>emptyList()), "");
+        is(UpdateHistory.downloadHistoryBlock(java.util.Arrays.asList(new UpdateHistory.DownloadRecord(true, 0L, "", 1L, 1))), "", "an invalid record is dropped");
+        final java.util.List<UpdateHistory.DownloadRecord> three51 = java.util.Arrays.asList(
+                new UpdateHistory.DownloadRecord(false, at51 + 3000L, "HTTP 429", 950L, 1),
+                new UpdateHistory.DownloadRecord(false, at51 + 2000L, "HTTP 403 (GitHub API)", 2300L, 3),
+                new UpdateHistory.DownloadRecord(false, at51 + 1000L, "HTTP 429", 850L, 1));
+        final String card51 = UpdateHistory.downloadHistoryBlock(three51);
+        final String[] cl51 = card51.split("\n");
+        is(cl51.length, 5, "three download records: title + 3 bullets + trend line");
+        is(cl51[0], "받기 이력 3건");
+        yes(cl51[1].startsWith("\u2022 " + Lang.s("s_download_failed") + " \u00b7 "), "bullet starts with the kind: " + cl51[1]);
+        yes(cl51[1].contains("950 ms") && cl51[1].contains("시도 1회") && cl51[1].endsWith(Lang.s("s_upd_reason_429")),
+                "newest bullet carries duration, tries and classified reason");
+        yes(cl51[2].contains("2.3초") && cl51[2].contains("시도 3회") && cl51[2].endsWith(Lang.s("s_upd_reason_403")),
+                "second bullet carries duration, tries and classified reason");
+        no(cl51[1].contains("받기 결과"), "history bullets do not repeat the 받기 결과 prefix");
+        is(cl51[4], "한도 응답 추이: 429 → 403 → 429 · 악화", "oldest to newest trend with worsening verdict");
+
+        // trend variants
+        is(UpdateHistory.rateLimitTrend(java.util.Arrays.asList(new UpdateHistory.DownloadRecord(true, at51, "", 10L, 1))), "", "no rate-limit hit makes no trend line");
+        is(UpdateHistory.rateLimitTrend(three51), "한도 응답 추이: 429 → 403 → 429 · 악화");
+        final java.util.List<UpdateHistory.DownloadRecord> oneHit = java.util.Arrays.asList(
+                new UpdateHistory.DownloadRecord(false, at51 + 1000L, "HTTP 429", 100L, 1),
+                new UpdateHistory.DownloadRecord(true, at51, "", 100L, 1));
+        is(UpdateHistory.rateLimitTrend(oneHit), "한도 응답 추이: 정상 → 429 · 최근 1건");
+        final java.util.List<UpdateHistory.DownloadRecord> cleared = java.util.Arrays.asList(
+                new UpdateHistory.DownloadRecord(true, at51 + 1000L, "", 100L, 1),
+                new UpdateHistory.DownloadRecord(false, at51, "HTTP 403", 100L, 1));
+        is(UpdateHistory.rateLimitTrend(cleared), "한도 응답 추이: 403 → 정상 · 해소");
+        final java.util.List<UpdateHistory.DownloadRecord> otherFail = java.util.Arrays.asList(
+                new UpdateHistory.DownloadRecord(false, at51 + 1000L, "space", 100L, 1),
+                new UpdateHistory.DownloadRecord(false, at51, "HTTP 429", 100L, 1));
+        is(UpdateHistory.rateLimitTrend(otherFail), "한도 응답 추이: 429 → 실패 · 해소");
+        yes(UpdateHistory.rateLimitTrend(java.util.Collections.singletonList(new UpdateHistory.DownloadRecord(false, at51, "HTTP 403", 1L, 1))).endsWith("최근 1건"), "a single 403 in the history says latest only");
+        Lang.set("en");
+        is(UpdateHistory.rateLimitTrend(three51), "Rate-limit trend: 429 → 403 → 429 · worsening");
+        Lang.set("ko");
+
+        // report block: title + bullets with full 받기 결과 prefix + trend, each line <= 200
+        final String repDl51 = UpdateHistory.downloadHistoryReportBlock(three51);
+        final String[] rdl = repDl51.split("\n");
+        is(rdl.length, 5, "download report block: title + 3 bullets + trend");
+        yes(rdl[1].startsWith("\u2022 " + Lang.s("s_download_result") + " \u00b7 "), "report bullet keeps the full download result wording");
+        final String dirtyDl51 = UpdateHistory.downloadHistoryReportBlock(java.util.Collections.singletonList(
+                new UpdateHistory.DownloadRecord(false, at51, "HTTP 403 \u001b[31m" + "z".repeat(500), 500L, 1)));
+        no(dirtyDl51.contains("\u001b"), "the download report block has no escape sequences");
+        for (String line : dirtyDl51.split("\n")) yes(line.length() <= 200, "every download report line is clipped to 200 chars (" + line.length() + ")");
+        final Vrr.StatusIn inDl51 = new Vrr.StatusIn();
+        inDl51.version = "0.5.1";
+        inDl51.downloadHistoryLine = repDl51;
+        final String reportDl51 = Vrr.stateReport(inDl51);
+        yes(reportDl51.contains("받기 이력 3건") && reportDl51.contains("한도 응답 추이: 429 → 403 → 429 · 악화"),
+                "the unified report prints the download history and trend");
+        final Vrr.StatusIn inDirtyDl51 = new Vrr.StatusIn();
+        inDirtyDl51.downloadHistoryLine = " \n \u001b[31mbad " + "q".repeat(300) + "\n ";
+        final String dirtyReportDl51 = Vrr.stateReport(inDirtyDl51);
+        no(dirtyReportDl51.contains("\u001b"), "a dirty download history line is cleaned by the report");
+        no(dirtyReportDl51.contains("q".repeat(210)), "a download history line is clipped to 200 chars by the report");
+        final Vrr.StatusIn inOldDl = new Vrr.StatusIn();
+        inOldDl.downloadResultLine = "OLD LINE";
+        yes(Vrr.stateReport(inOldDl).contains(Lang.f("s_report_download_result", "OLD LINE")),
+                "the v0.4.9 single download line still prints without a history block");
+
+        // 360 dp / 1.15x budgets for the v0.5.1 lines
+        final java.util.List<UpdateHistory.DownloadRecord> two51 = java.util.Arrays.asList(
+                new UpdateHistory.DownloadRecord(false, at51, "HTTP 403 (GitHub API)", 12340L, 3),
+                new UpdateHistory.DownloadRecord(false, at51 - 1000L, "HTTP 429", 850L, 1));
+        final String bullet51 = UpdateHistory.downloadHistoryBlock(two51).split("\n")[1];
+        for (String code : langs) {
+            Lang.set(code);
+            yes(Vrr.estimatedTextDp(bullet51, 14f, 1.15f) <= 328f * 4f, "360 dp / 1.15x: a download history bullet within 4 lines in " + code);
+            yes(Vrr.estimatedTextDp(Lang.f("s_dl_history_title", 3), 14f, 1.15f) <= 328f, "360 dp / 1.15x: the download history title within 1 line in " + code);
+            yes(Vrr.estimatedTextDp(Lang.f("s_dl_rate_trend", "429 → 403 → 429", Lang.s("s_dl_rate_worse")), 14f, 1.15f) <= 328f * 2f,
+                    "360 dp / 1.15x: the rate-limit trend line within 2 lines in " + code);
+            yes(Vrr.estimatedTextDp(Lang.s("s_share_none_copied"), 14f, 1.15f) <= 328f * 2f, "360 dp / 1.15x: the no-share-app notice within 2 lines in " + code);
+            yes(Vrr.estimatedTextDp(Lang.f("s_upd_filter_state", "실패 5"), 14f, 1.15f) <= 328f, "360 dp / 1.15x: the filter state line within 1 line in " + code);
+        }
+        Lang.set("ko");
+
+        // --- source contracts (v0.5.1)
+        try {
+            final java.nio.charset.Charset cs = java.nio.charset.StandardCharsets.UTF_8;
+            final String hist = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/UpdateHistory.java")), cs);
+            yes(hist.contains("static final String KEY_HISTORY_FILTER = \"update_history_filter\"")
+                    && hist.contains("static final String KEY_DOWNLOAD_HISTORY = \"download_history\"")
+                    && hist.contains("static final int MAX_DOWNLOAD_RECORDS = 3")
+                    && hist.contains("static int filterFromStored(String raw)")
+                    && hist.contains("static String filterStored(int filter)")
+                    && hist.contains("static int effectiveFilter(List<Record> records, int filter)")
+                    && hist.contains("static String filterStateLine(int filter, List<Record> records)")
+                    && hist.contains("static String reportBlock(List<Record> records, int filter)")
+                    && hist.contains("static String diagShareSubject(String version)")
+                    && hist.contains("static String diagShareBody(String version, String report, int filter, List<Record> records)")
+                    && hist.contains("static final class DownloadRecord")
+                    && hist.contains("static List<DownloadRecord> parseDownloads(String raw)")
+                    && hist.contains("static String appendDownload(String raw, boolean ok, long atMs, String error, long elapsedMs, int attempts)")
+                    && hist.contains("static List<DownloadRecord> downloadHistory(String rawHistory, boolean legacyOk, long legacyAt, String legacyMsg,")
+                    && hist.contains("static String downloadHistoryBlock(List<DownloadRecord> records)")
+                    && hist.contains("static String downloadHistoryReportBlock(List<DownloadRecord> records)")
+                    && hist.contains("static String rateLimitTrend(List<DownloadRecord> records)")
+                    && hist.contains("CLEARED_BY_HISTORY_RESET = {KEY_HISTORY, KEY_HISTORY_FILTER}")
+                    && hist.contains("KEY_DOWNLOAD_TRY, KEY_DOWNLOAD_HISTORY}"),
+                    "v0.5.1 UpdateHistory: filter persistence, report filter line, share template, download history and rate-limit trend");
+            final String upd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Update.java")), cs);
+            yes(upd.contains("VERSION = \"0.5.1\"")
+                    && upd.contains("static java.util.List<UpdateHistory.DownloadRecord> downloadHistory()")
+                    && upd.contains("static String downloadHistoryBlock()")
+                    && upd.contains("static String downloadHistoryReportBlock()")
+                    && upd.contains("static int historyFilter()")
+                    && upd.contains("static void saveHistoryFilter(int filter)")
+                    && upd.contains("UpdateHistory.KEY_HISTORY_FILTER")
+                    && upd.contains(".putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,")
+                    && upd.contains("UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries)")
+                    && upd.contains("static String downloadResultLine()")
+                    && upd.contains("clearDownloadResult(app);")
+                    && upd.contains("synchronized (Update.class) {  // v0.5.1 audit: no read-modify-write of recordCheck crosses this clear")
+                    && upd.contains("historyParsed = parsed;\n        historyRaw = raw;"),
+                    "v0.5.1 Update: history filter persistence, download history recording and reading, check-history race fix");
+            final String vrr = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Vrr.java")), cs);
+            yes(vrr.contains("static final int VERSION_CODE = 51")
+                    && vrr.contains("String downloadHistoryLine = \"\";")
+                    && vrr.contains("in.downloadHistoryLine.split(\"\\n\", -1)"),
+                    "v0.5.1 Vrr: versionCode 51 and the cleaned download-history block in the unified report");
+            final String main = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/MainActivity.java")), cs);
+            yes(main.contains("updFilterSel = Update.historyFilter();")
+                    && main.contains("private void captureUpdateFilter()")
+                    && main.contains("Update.saveHistoryFilter(updFilterSel);")
+                    && main.contains("captureUpdateFilter();")
+                    && main.contains("UpdateHistory.reportBlock(Update.checkHistory(), updFilterSel)")
+                    && main.contains("in.downloadHistoryLine = Update.downloadHistoryReportBlock();")
+                    && main.contains("final String updDownload = Update.downloadHistoryBlock();")
+                    && main.contains("final String appDownload = Update.downloadHistoryBlock();")
+                    && main.contains("final String downloadLine = Update.downloadHistoryBlock();")
+                    && main.contains("UpdateHistory.diagShareSubject(Update.VERSION)")
+                    && main.contains("UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory())")
+                    && main.contains("copy(Lang.s(\"s_share_none_copied\"), text);")
+                    && main.contains("updFilterSel = UpdateHistory.FILTER_ALL;")
+                    && main.contains("if (updRecords.isEmpty() && updFilterSel != UpdateHistory.FILTER_ALL) {")
+                    && main.contains("if (chosen == updFilterSel) return;"),
+                    "v0.5.1 MainActivity: filter persistence/reset, report filter line, download history block and share template");
+            final String lt = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("tools/test.sh")), cs);
+            yes(lt.contains("if beta != 51:"), "tools/test.sh expects versionCode 51 and compiles UpdateHistory");
+            final String lng = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/Lang.java")), cs);
+            yes(lng.contains("\"s_share_none_copied\"") && lng.contains("\"s_upd_filter_state\"")
+                    && lng.contains("\"s_dl_rate_trend\"") && lng.contains("\"s_upd_diag_subject\""),
+                    "v0.5.1 Lang: the new six-language keys are present");
+        } catch (Exception e) {
+            yes(false, "v0.5.1 source contract read failed: " + e);
         }
     }
 
@@ -9136,6 +9461,7 @@ public class VrrTest {
         v048();
         v049();
         v050();
+        v051();
         redos();
         System.out.println("vrr ok (" + checks + " checks)");
     }

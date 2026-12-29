@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.0";
+    static final String VERSION = "0.5.1";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -274,14 +274,18 @@ public class Update extends JobService {
     private static void recordCheck(Context c, boolean ok, String error) {
         if (c == null) return;
         try {
-            final android.content.SharedPreferences p = prefs(c);
             final long now = System.currentTimeMillis();
             final String err = ok ? "" : UpdateHistory.sanitizeError(error);
             // v0.4.8: the stored keys live in UpdateHistory (one place for the card, the clear action and the report).
-            p.edit().putLong(UpdateHistory.KEY_LAST_CHECK, now).putBoolean(UpdateHistory.KEY_LAST_OK, ok)
-                    .putString(UpdateHistory.KEY_LAST_ERROR, err)
-                    .putString(UpdateHistory.KEY_HISTORY, UpdateHistory.append(p.getString(UpdateHistory.KEY_HISTORY, ""), ok, now, err))
-                    .apply();
+            // v0.5.1 audit: the read-modify-write of the history array is serialised with clearCheckHistory on
+            // Update.class, so a worker finishing a check cannot write the cleared records back after [기록 비우기].
+            synchronized (Update.class) {
+                final android.content.SharedPreferences p = prefs(c);
+                p.edit().putLong(UpdateHistory.KEY_LAST_CHECK, now).putBoolean(UpdateHistory.KEY_LAST_OK, ok)
+                        .putString(UpdateHistory.KEY_LAST_ERROR, err)
+                        .putString(UpdateHistory.KEY_HISTORY, UpdateHistory.append(p.getString(UpdateHistory.KEY_HISTORY, ""), ok, now, err))
+                        .apply();
+            }
         } catch (RuntimeException ignored) {
             // v0.4.5: a preference failure must never turn a successful check into a failed one (or crash the worker)
         }
@@ -297,8 +301,10 @@ public class Update extends JobService {
         if (raw.equals(historyRaw)) return historyParsed;
         // v0.4.5: parsed only when the stored text changed — the once-a-second refresh must not parse JSON every tick
         final java.util.List<UpdateHistory.Record> parsed = UpdateHistory.parse(raw);
-        historyRaw = raw;
+        // v0.5.1 audit: publish the parsed list before the raw key, so a reader that sees the new key never gets the
+        // previous list for one tick (the old order wrote raw first and could pair the new key with the old list).
         historyParsed = parsed;
+        historyRaw = raw;
         return parsed;
     }
 
@@ -370,6 +376,9 @@ public class Update extends JobService {
      * UpdateHistory.downloadResultBlock line. Never throws.
      * v0.5.0: also records the elapsed time (ms) and the try count, clamped to what the card accepts (negative /
      * over MAX_DURATION_MS time and 0..MAX_ATTEMPTS tries); an out-of-range value is stored as unknown (-1 / 0).
+     * v0.5.1: also prepends the result to the recent download history (KEY_DOWNLOAD_HISTORY, last 3) so a worsening
+     * 403/429 rate limit is visible across attempts; the old single-result keys stay as the newest value and the
+     * fallback for a preference written by v0.5.0.
      */
     private static void recordDownload(Context c, boolean ok, String why, long elapsedMs, int attempts) {
         if (c == null) return;
@@ -379,9 +388,14 @@ public class Update extends JobService {
             final String msg = ok ? "" : UpdateHistory.sanitizeError(why);
             final long ms = elapsedMs >= 0L && elapsedMs <= UpdateHistory.MAX_DURATION_MS ? elapsedMs : -1L;
             final int tries = attempts >= 0 && attempts <= UpdateHistory.MAX_ATTEMPTS ? attempts : 0;
-            prefs(c).edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
+            final android.content.SharedPreferences p = prefs(c);
+            final String prev = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
+            p.edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
                     .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
-                    .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries).apply();
+                    .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries)
+                    .putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,
+                            UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries))
+                    .apply();
         } catch (RuntimeException ignored) {
             // a preference failure must never turn a finished download into a crash
         }
@@ -396,22 +410,69 @@ public class Update extends JobService {
     }
 
     /**
-     * v0.4.9: the last download result as one card line ("" when none or damaged). Reads prefs only.
-     * v0.4.9 audit: one getAll() snapshot feeds all three keys — the once-a-second card refresh called
-     * downloadResultLine from three places and SafePrefs.getX copies the whole settings map on every call.
+     * v0.5.1: the recent download-result history (up to 3, newest first) from one prefs snapshot: the stored array
+     * when it has any valid record, otherwise the v0.5.0 single result keys as a one-record history. Never throws.
      */
-    static String downloadResultLine() {
-        if (Link.prefs == null) return "";
+    static java.util.List<UpdateHistory.DownloadRecord> downloadHistory() {
+        if (Link.prefs == null) return java.util.Collections.emptyList();
         try {
             final java.util.Map<String, ?> all = Link.prefs.getAll();
-            final long at = SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_AT, 0L);
-            if (at <= 0L) return "";
-            return UpdateHistory.downloadResultBlock(SafePrefs.boolOf(all, UpdateHistory.KEY_DOWNLOAD_OK, false), at,
+            return UpdateHistory.downloadHistory(SafePrefs.stringOf(all, UpdateHistory.KEY_DOWNLOAD_HISTORY, ""),
+                    SafePrefs.boolOf(all, UpdateHistory.KEY_DOWNLOAD_OK, false),
+                    SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_AT, 0L),
                     SafePrefs.stringOf(all, UpdateHistory.KEY_DOWNLOAD_MSG, ""),
                     SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_MS, -1L),
                     SafePrefs.intOf(all, UpdateHistory.KEY_DOWNLOAD_TRY, 0));
         } catch (RuntimeException e) {
-            return "";
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    /**
+     * v0.4.9: the last download result as one card line ("" when none or damaged). Reads prefs only.
+     * v0.4.9 audit: one getAll() snapshot feeds all three keys — the once-a-second card refresh called
+     * downloadResultLine from three places and SafePrefs.getX copies the whole settings map on every call.
+     * v0.5.1: the newest record of the recent download history (a v0.5.0 single result still reads through it).
+     */
+    static String downloadResultLine() {
+        final java.util.List<UpdateHistory.DownloadRecord> h = downloadHistory();
+        if (h.isEmpty()) return "";
+        final UpdateHistory.DownloadRecord r = h.get(0);
+        return UpdateHistory.downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+    }
+
+    /** v0.5.1: the recent download history block for the update card and the app card ("" when none). */
+    static String downloadHistoryBlock() {
+        return UpdateHistory.downloadHistoryBlock(downloadHistory());
+    }
+
+    /** v0.5.1: the recent download history block for the unified diagnostic report ("" when none). */
+    static String downloadHistoryReportBlock() {
+        return UpdateHistory.downloadHistoryReportBlock(downloadHistory());
+    }
+
+    /**
+     * v0.5.1: the persisted update-history filter chip (All / Success / Failed) — always All when there is no valid
+     * history (an empty or cleared history resets the choice). Never throws.
+     */
+    static int historyFilter() {
+        if (Link.prefs == null) return UpdateHistory.FILTER_ALL;
+        try {
+            final int f = UpdateHistory.filterFromStored(Link.prefs.getString(UpdateHistory.KEY_HISTORY_FILTER, ""));
+            return UpdateHistory.effectiveFilter(checkHistory(), f);
+        } catch (RuntimeException e) {
+            return UpdateHistory.FILTER_ALL;
+        }
+    }
+
+    /** v0.5.1: stores the chosen filter chip; All removes the key so the default leaves no setting behind. */
+    static void saveHistoryFilter(int filter) {
+        if (Link.prefs == null) return;
+        try {
+            final String v = UpdateHistory.filterStored(filter);
+            if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_HISTORY_FILTER).apply();
+            else Link.prefs.edit().putString(UpdateHistory.KEY_HISTORY_FILTER, v).apply();
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -652,7 +713,12 @@ public class Update extends JobService {
         }
     }
 
-    /** v0.4.9: starts a new download attempt — the previous download result no longer describes the card. */
+    /**
+     * v0.4.9: starts a new download attempt — the previous download result no longer describes the card.
+     * v0.5.1: only the legacy single-result keys are removed; the recent download history (KEY_DOWNLOAD_HISTORY)
+     * stays so the last three attempts, including a worsening 403/429 limit, remain visible and are kept after
+     * [기록 비우기] as diagnostics state.
+     */
     static void clearDownloadResult(Context c) {
         if (c == null) return;
         try {
@@ -682,15 +748,18 @@ public class Update extends JobService {
         if (c == null) return 0;
         try {
             final android.content.SharedPreferences p = prefs(c);
-            final int n = UpdateHistory.parse(p.getString(UpdateHistory.KEY_HISTORY, "")).size();
-            // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
-            // check and the last install result stay as diagnostics state and the report prints them.
-            final android.content.SharedPreferences.Editor ed = p.edit();
-            for (String key : UpdateHistory.CLEARED_BY_HISTORY_RESET) if (UpdateHistory.clearedByHistoryReset(key)) ed.remove(key);
-            ed.apply();
-            historyRaw = "\u0000";
-            historyParsed = java.util.Collections.emptyList();
-            return n;
+            synchronized (Update.class) {  // v0.5.1 audit: no read-modify-write of recordCheck crosses this clear
+                final int n = UpdateHistory.parse(p.getString(UpdateHistory.KEY_HISTORY, "")).size();
+                // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
+                // check and the last install result stay as diagnostics state and the report prints them.
+                // v0.5.1: the saved filter choice goes too, so the empty history is shown as 전체.
+                final android.content.SharedPreferences.Editor ed = p.edit();
+                for (String key : UpdateHistory.CLEARED_BY_HISTORY_RESET) if (UpdateHistory.clearedByHistoryReset(key)) ed.remove(key);
+                ed.apply();
+                historyParsed = java.util.Collections.emptyList();
+                historyRaw = "\u0000";
+                return n;
+            }
         } catch (RuntimeException e) {
             return 0;
         }

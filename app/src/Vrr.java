@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 50;
+    static final int VERSION_CODE = 51;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2905,6 +2905,8 @@ final class Vrr {
         String installResultLine = "";
         /** v0.4.9: the persisted last download result (UpdateHistory.downloadResultBlock), "" omits. */
         String downloadResultLine = "";
+        /** v0.5.1: the recent download history block (UpdateHistory.downloadHistoryReportBlock: up to 3 + trend), "" omits. */
+        String downloadHistoryLine = "";
         /** v0.5.0: the shown check history block (UpdateHistory.reportBlock: records + summary + next action), "" omits. */
         String checkHistoryLine = "";
     }
@@ -3042,7 +3044,14 @@ final class Vrr {
             b.append(Lang.f("s_report_install_result", clip(clean(in.installResultLine), 200))).append('\n');
         // v0.4.9: the last download result (ok / failed with the classified six-language reason) is printed too —
         // the card, the diagnostic report and this unified report show the same UpdateHistory.downloadResultBlock line.
-        if (in.downloadResultLine != null && !in.downloadResultLine.trim().isEmpty())
+        // v0.5.1: the recent download history (up to 3 records + the 403/429 trend line) replaces the single line when
+        // present; every line is cleaned and clipped to 200 chars here as well.
+        if (in.downloadHistoryLine != null && !in.downloadHistoryLine.trim().isEmpty()) {
+            for (String line : in.downloadHistoryLine.split("\n", -1)) {
+                final String safe = clip(clean(line), 200);
+                if (!safe.isEmpty()) b.append(safe).append('\n');
+            }
+        } else if (in.downloadResultLine != null && !in.downloadResultLine.trim().isEmpty())
             b.append(Lang.f("s_report_download_result", clip(clean(in.downloadResultLine), 200))).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))

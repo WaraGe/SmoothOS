@@ -1,5 +1,46 @@
 # 변경 내역
 
+## 0.5.1 (2026-12-29)
+
+`v0.5.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 51). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 필터 선택 보존 + 진단의 필터 한 줄 (`UpdateHistory`, `Update`, `MainActivity`, `Vrr`, `Lang`)
+
+- **필터 선택 보존:** 업데이트 카드의 `전체/성공/실패` 필터 선택을 `update_history_filter`에 저장해 `onPause`·재생성·프로세스 재시작 후에도 유지합니다(`UpdateHistory.filterFromStored`·`filterStored`·`effectiveFilter`, `Update.historyFilter`·`saveHistoryFilter`, `MainActivity.captureUpdateFilter`). 기록이 0건이거나 `[기록 비우기]` 뒤에는 `전체`로 돌아가고 저장된 선택도 지웁니다(`CLEARED_BY_HISTORY_RESET = {KEY_HISTORY, KEY_HISTORY_FILTER}`, `refreshSmooth`의 0건 초기화).
+- **진단은 전체 기록 + 필터 상태:** `[진단 복사]`/`[진단 공유]`는 선택 필터와 무관하게 확인 기록 5건 전체를 그대로 담고, 제목 바로 아래에 `필터 선택: 성공 3` 한 줄을 더합니다(`reportBlock(records, filter)`·`filterStateLine`, 6개 언어 `s_upd_filter_state`).
+
+### ② 받기 결과 이력 최근 3건 + 403/429 한도 추이 (`UpdateHistory`, `Update`, `MainActivity`, `Vrr`, `Lang`)
+
+- **최근 3건 이력:** 받기 결과를 `download_history`에 최근 **3건**의 이력(경과 ms/초·시도 횟수·분류 사유)으로 남깁니다(`DownloadRecord`, `parseDownloads`, `appendDownload`, `downloadHistory`). v0.5.0의 단일 결과 키(`download_ok/at/msg/ms/try`)는 새 이력이 없을 때의 마이그레이션 폴백으로만 읽습니다. `[기록 비우기]`는 받기 이력을 지우지 않고(`KEPT_FOR_REPORT`), 새 받기 시도는 레거시 단일 키만 비웁니다.
+- **카드·진단 표시:** 1건이면 기존 v0.5.0 단일 결과 줄 그대로, 2건 이상이면 `받기 이력 3건` 제목 + 최신순 불릿(경과·시도·분류 사유) + `한도 응답 추이: 정상 → 429 → 429 · 악화`(HTTP 403/429가 있을 때만) 줄을 카드와 통합 진단 보고서에 표시합니다(`downloadHistoryBlock`, `downloadHistoryReportBlock`, `rateLimitTrend`, 6개 언어 `s_dl_history_title`·`s_dl_rate_*`). 추이 판정: 최신이 한도 응답이고 2건 이상이면 `악화`, 최신 1건만이면 `최근 1건`, 최신은 아니면 `해소`.
+- **이력 상한:** 3건 × 120자 이모지 사유가 JSON 이스케이프 6배가 되는 최악(약 2,400자)이 `MAX_DOWNLOAD_RAW_CHARS = 4096` 안에 들며, 테스트로 고정했습니다.
+
+### ③ 공유 템플릿 정리 (`UpdateHistory`, `MainActivity`, `Lang`)
+
+- `[진단 공유]`의 제목(`EXTRA_SUBJECT`)은 `SmoothOS v0.5.1 진단`(`diagShareSubject`, 6개 언어 `s_upd_diag_subject`)입니다. 본문 머리말로 `SmoothOS v0.5.1 통합 진단 · 필터 선택: 성공 3 · 성공 3 · 실패 2 · 사유별 …` 한 줄을 자동으로 붙인 뒤 빈 줄과 마스킹된 보고서를 보냅니다(`diagShareBody`, `s_upd_diag_header`). 보고서가 비면 지금처럼 공유 시트를 열지 않습니다.
+- 공유 대상이 없을 때의 안내를 `공유 앱이 없어 복사했습니다`(6개 언어 `s_share_none_copied`)로 정확히 바꿨습니다.
+
+### ④ 심층 감사
+
+- `[기록 비우기]`(`clearCheckHistory`)와 확인 기록 저장(`recordCheck`)의 read-modify-write를 `Update.class` 동기화로 묶어 작업 스레드가 지운 기록을 되살리지 못하게 했고, `checkHistory()` 캐시는 파싱 결과를 먼저 게시한 뒤 raw 키를 써 새 키와 이전 목록이 한 틱 짝지어지던 경합을 없앴습니다.
+- 360dp·1.15× 예산(받기 이력 불릿 4줄, 추이 2줄, 제목·필터 줄 1줄, 공유 앱 없음 안내 2줄, 6개 언어), 보고서 줄마다 200자 정제·클립, 다운로드 이력 시간·경과·시도 범위 밖 값 정규화, 공유 제목·머리말 버전 정제(`Vrr.clean`·`clip(24)`).
+- 참고 스킬 5종(ponytail·security-audit·impeccable·taste-skill·ECC) 점검.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **23,671검사**(v0.5.0 23,308 → +363, 신규 `v051`), `UpdateFeedTest` 389검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개(13,420참조 · 151클래스), 6개 언어 448문장 OK, `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 51 / versionName 0.5.1, 권한 9개 그대로.
+- 라이브 프로브 결과는 릴리스 후 후속 기록에 남깁니다.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 필터 선택 보존(`onPause`·재시작), 0건/`[기록 비우기]` 시 전체 초기화, 받기 이력 3건 카드와 추이 줄, `[진단 공유]` 제목·본문 머리말, 공유 앱 없음 안내는 직접 확인하지 않았습니다. 실제 다운로드·설치 방송과 공유 시트는 실행하지 않았습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.5.1` · versionCode `51` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.5.1.apk` + `SmoothOS-0.5.1.apk.sha256`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+
 ## 0.5.0 (2026-12-29)
 
 `v0.4.9` 위에 업데이트할 수 있는 마이너 도약 버전입니다(versionCode 50). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

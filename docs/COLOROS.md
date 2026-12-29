@@ -642,3 +642,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v050`(23,308검사), `UpdateFeedTest` 389검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,234참조 · 150클래스), 448문장.
 - **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(release/engine-3 `6f69420`, release/engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`·v1.1.6·GPL-3.0, LTPO-X-COS `e4eaa58`·v1.0.5, OShin `252c35a`·v17.1.3955, ColorX `35bc25f`·v1.1, Macyear `162e84d`, dsk66625 `b76df70`, Kangmori v1.3.2, OneOS `9c8fb94`·v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5.
 - **v0.5.0 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.1 (2026-12-29): 필터 선택 보존·받기 결과 이력 3건·공유 템플릿·심층 감사
+
+- **필터 선택 보존 (`UpdateHistory`·`Update`·`MainActivity`):** `update_history_filter`("1" 성공, "2" 실패, 없음 = 전체), `filterFromStored`·`filterStored`·`effectiveFilter`. `MainActivity.captureUpdateFilter`가 `onPause`·`onSaveInstanceState`에서 저장하고, `onCreate`에서 `Update.historyFilter()`로 복원합니다. 기록 0건이면 `refreshSmooth`가 `전체`로 되돌리고 저장된 선택을 지우며, `[기록 비우기]`도 `CLEARED_BY_HISTORY_RESET = {KEY_HISTORY, KEY_HISTORY_FILTER}`로 함께 지웁니다.
+- **진단의 필터 한 줄 (`UpdateHistory.reportBlock(records, filter)`·`filterStateLine`):** 선택 필터와 무관하게 5건 전체 기록을 나열하고 제목 아래에 `필터 선택: 성공 3` 한 줄을 둡니다. 1인자 `reportBlock(records)`는 v0.5.0 줄 수 그대로입니다.
+- **받기 결과 이력 3건 (`download_history`):** `DownloadRecord`·`parseDownloads`·`appendDownload`·`downloadHistory`(레거시 단일 키 폴백)·`downloadHistoryBlock`·`downloadHistoryReportBlock`·`rateLimitTrend`. 1건은 v0.5.0 단일 줄, 2건 이상은 제목 + 불릿 + `한도 응답 추이: 정상 → 429 → 429 · 악화`(403/429가 있을 때만). `KEPT_FOR_REPORT`에 `download_history` 추가, `clearDownloadResult`는 레거시 단일 키만 비웁니다. `StatusIn.downloadHistoryLine`을 `Vrr.stateReport`가 줄마다 정제·200자 클립해 출력합니다.
+- **공유 템플릿 (`diagShareSubject`·`diagShareBody`):** 제목 `SmoothOS v0.5.1 진단`(`EXTRA_SUBJECT`), 본문 머리말 `SmoothOS v0.5.1 통합 진단 · 필터 선택: … · 요약`. 공유 대상이 없을 때의 안내는 `s_share_none_copied`("공유 앱이 없어 복사했습니다", 6개 언어).
+- **심층 감사:** `clearCheckHistory`↔`recordCheck` read-modify-write를 `Update.class` 동기화로 직렬화, `checkHistory()` 캐시 게시 순서(`historyParsed` 먼저, `historyRaw` 나중) 수정, 다운로드 이력 범위 밖 값 정규화, 360dp·1.15× 예산(불릿 4줄·추이 2줄·제목/필터 1줄·안내 2줄), 보고서 200자 클립.
+- **회귀:** `VrrTest v051`(23,671검사 — 23,308 → +363), `UpdateFeedTest` 389검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,420참조 · 151클래스), 448문장.
+- **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(release/engine-3 `6f69420`, release/engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`·v1.1.6·GPL-3.0, LTPO-X-COS `e4eaa58`·v1.0.5, OShin `252c35a`·v17.1.3955, ColorX `35bc25f`·v1.1, Macyear `162e84d`, dsk66625 `b76df70`, Kangmori v1.3.2, OneOS `9c8fb94`·v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5.
+- **v0.5.1 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

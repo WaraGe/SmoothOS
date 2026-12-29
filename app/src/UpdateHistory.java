@@ -31,6 +31,16 @@ final class UpdateHistory {
     static final int MAX_RAW_CHARS = 4096;
     /** v0.5.0: the history filter chips — all / only successes / only failures. */
     static final int FILTER_ALL = 0, FILTER_OK = 1, FILTER_FAIL = 2;
+    /** v0.5.1: persisted filter choice ("1" success, "2" failure; absent = all) — survives pause, rebuild and restart. */
+    static final String KEY_HISTORY_FILTER = "update_history_filter";
+    /** v0.5.1: recent download-result history (up to MAX_DOWNLOAD_RECORDS, newest first). */
+    static final String KEY_DOWNLOAD_HISTORY = "download_history";
+    static final int MAX_DOWNLOAD_RECORDS = 3;
+    /**
+     * v0.5.1: stored download history longer than this is damaged and not read. The worst valid value is three
+     * records of a 120-char emoji reason escaped six times plus fields = about 2,400 chars, well inside this cap.
+     */
+    static final int MAX_DOWNLOAD_RAW_CHARS = 4096;
     /** v0.5.0: longest download duration shown on the card (1 hour); beyond or negative reads as unknown (""). */
     static final long MAX_DURATION_MS = 3_600_000L;
     /** v0.5.0: largest try count shown (above this is damaged data and omitted). */
@@ -58,10 +68,11 @@ final class UpdateHistory {
     static final String KEY_DOWNLOAD_OK = "download_ok", KEY_DOWNLOAD_AT = "download_at", KEY_DOWNLOAD_MSG = "download_msg";
     /** v0.5.0: the last download's elapsed time (ms) and try count — diagnostics state kept like the result. */
     static final String KEY_DOWNLOAD_MS = "download_ms", KEY_DOWNLOAD_TRY = "download_try";
-    static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY};
+    /** v0.5.1: [기록 비우기] also forgets the saved filter choice (it returns to 전체 with the empty history). */
+    static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY, KEY_HISTORY_FILTER};
     static final String[] KEPT_FOR_REPORT = {KEY_LAST_CHECK, KEY_LAST_OK, KEY_LAST_ERROR, KEY_INSTALL_STATUS,
             KEY_INSTALL_AT, KEY_INSTALL_MSG, KEY_DOWNLOAD_OK, KEY_DOWNLOAD_AT, KEY_DOWNLOAD_MSG, KEY_DOWNLOAD_MS,
-            KEY_DOWNLOAD_TRY};
+            KEY_DOWNLOAD_TRY, KEY_DOWNLOAD_HISTORY};
 
     /** v0.4.8: true when the key is removed by [기록 비우기]. */
     static boolean clearedByHistoryReset(String key) {
@@ -458,6 +469,36 @@ final class UpdateHistory {
         return l + ", " + Lang.s(selected ? "s_upd_filter_selected" : "s_upd_filter_not_selected");
     }
 
+    /** v0.5.1: the stored filter value — FILTER_OK for "1", FILTER_FAIL for "2", anything else FILTER_ALL. */
+    static int filterFromStored(String raw) {
+        if (raw == null) return FILTER_ALL;
+        final String t = raw.trim();
+        if ("1".equals(t)) return FILTER_OK;
+        if ("2".equals(t)) return FILTER_FAIL;
+        return FILTER_ALL;
+    }
+
+    /** v0.5.1: the string stored for one filter — "" for FILTER_ALL (the caller removes the key). */
+    static String filterStored(int filter) {
+        return filter == FILTER_OK ? "1" : filter == FILTER_FAIL ? "2" : "";
+    }
+
+    /** v0.5.1: the filter really in effect — with no valid record at all the history is always shown as 전체. */
+    static int effectiveFilter(List<Record> records, int filter) {
+        if (kept(records).isEmpty()) return FILTER_ALL;
+        return filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+    }
+
+    /** v0.5.1: one report line of the chosen filter chip with its count ("필터 선택: 성공 3"); "" when no history. */
+    static String filterStateLine(int filter, List<Record> records) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int[] counts = filterCounts(all);
+        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2] : counts[0];
+        return Lang.f("s_upd_filter_state", filterLabel(f, count));
+    }
+
     /** v0.4.9: the non-null records shown on the card (at most MAX_RECORDS, order kept). */
     private static List<Record> kept(List<Record> records) {
         final List<Record> keep = new ArrayList<>(MAX_RECORDS);
@@ -571,6 +612,56 @@ final class UpdateHistory {
         return b.toString();
     }
 
+    /**
+     * v0.5.1: the report block with the chosen filter written as one extra line right under the title. Every
+     * shown record (up to MAX_RECORDS) is still listed whatever filter is selected, so the diagnostic report keeps
+     * the whole history and only states which chip is chosen. "" when there is no valid record.
+     */
+    static String reportBlock(List<Record> records, int filter) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder(clipLine(Lang.f("s_update_history_title", all.size())));
+        final String fs = filterStateLine(filter, all);
+        if (!fs.isEmpty()) b.append('\n').append(clipLine(fs));
+        for (Record r : all) b.append('\n').append("\u2022 ").append(clipLine(line(r)));
+        final String sum = summaryLine(all);
+        if (!sum.isEmpty()) b.append('\n').append(clipLine(sum));
+        final String next = nextActionLine(all);
+        if (!next.isEmpty()) b.append('\n').append(clipLine(next));
+        return b.toString();
+    }
+
+    /** v0.5.1: the share subject of the update-card diagnostic report (EXTRA_SUBJECT): "SmoothOS v0.5.1 진단". */
+    static String diagShareSubject(String version) {
+        final String v = safeVersion(version);
+        return Lang.f("s_upd_diag_subject", v.isEmpty() ? "?" : v);
+    }
+
+    /**
+     * v0.5.1: the share body of the update-card diagnostic report — a header (app version · chosen filter ·
+     * summary, one line) above the masked report. "" when the report itself is empty (no empty share).
+     */
+    static String diagShareBody(String version, String report, int filter, List<Record> records) {
+        final String rep = report == null ? "" : report.trim();
+        if (rep.isEmpty()) return "";
+        final String v = safeVersion(version);
+        final StringBuilder header = new StringBuilder(clipLine(Lang.f("s_upd_diag_header", v.isEmpty() ? "?" : v)));
+        final List<Record> all = kept(records);
+        if (!all.isEmpty()) {
+            final String fs = filterStateLine(filter, all);
+            if (!fs.isEmpty()) header.append(" \u00b7 ").append(clipLine(fs));
+            final String sum = summaryLine(all);
+            if (!sum.isEmpty()) header.append(" \u00b7 ").append(clipLine(sum));
+        }
+        return header + "\n\n" + rep;
+    }
+
+    /** v0.5.1: a clean, short version string for the share subject and header (never raw stored text). */
+    private static String safeVersion(String version) {
+        if (version == null) return "";
+        return Vrr.clip(Vrr.clean(version.trim()), 24);
+    }
+
     /** v0.5.0: one report line — cleaned of controls/FORMAT and clipped to 200 characters (surrogate safe). */
     private static String clipLine(String s) {
         return Vrr.clip(Vrr.clean(s), 200);
@@ -592,13 +683,226 @@ final class UpdateHistory {
      * APK (0 tries) shows only the elapsed time. The three-argument form keeps the v0.4.9 line unchanged.
      */
     static String downloadResultBlock(boolean ok, long atMs, String rawMessage, long elapsedMs, int attempts) {
+        final String body = downloadRecordText(ok, atMs, rawMessage, elapsedMs, attempts);
+        return body.isEmpty() ? "" : Lang.s("s_download_result") + " \u00b7 " + body;
+    }
+
+    /** v0.5.1: one download record without the "받기 결과 · " prefix (used inside the history bullets). */
+    private static String downloadRecordText(boolean ok, long atMs, String rawMessage, long elapsedMs, int attempts) {
         if (atMs <= 0L || atMs > MAX_AT_MS) return "";
         final String reason = ok ? "" : reasonText(rawMessage);
         final String dur = durationText(elapsedMs);
         final String att = attemptText(attempts);
-        return Lang.s("s_download_result") + " \u00b7 " + Lang.s(ok ? "s_download_ok" : "s_download_failed")
-                + " \u00b7 " + Vrr.time(atMs) + (dur.isEmpty() ? "" : " \u00b7 " + dur)
-                + (att.isEmpty() ? "" : " \u00b7 " + att) + (reason.isEmpty() ? "" : " \u2014 " + reason);
+        return Lang.s(ok ? "s_download_ok" : "s_download_failed") + " \u00b7 " + Vrr.time(atMs)
+                + (dur.isEmpty() ? "" : " \u00b7 " + dur) + (att.isEmpty() ? "" : " \u00b7 " + att)
+                + (reason.isEmpty() ? "" : " \u2014 " + reason);
+    }
+
+    // ------------------------------------------------------------------ v0.5.1: recent download history (last 3)
+
+    /** v0.5.1: one stored download result — ok, time, sanitized reason, elapsed ms (-1 unknown) and try count (0 none). */
+    static final class DownloadRecord {
+        final boolean ok;
+        final long atMs;
+        final String error;
+        final long elapsedMs;
+        final int attempts;
+
+        DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts) {
+            this.ok = ok;
+            this.atMs = atMs;
+            this.error = error == null ? "" : error;
+            this.elapsedMs = elapsedMs;
+            this.attempts = attempts;
+        }
+
+        boolean hasError() {
+            return !ok && !error.isEmpty();
+        }
+    }
+
+    /** v0.5.1: an elapsed time accepted on the card — 0..MAX_DURATION_MS, anything else unknown (-1). */
+    private static long validElapsed(long ms) {
+        return ms >= 0L && ms <= MAX_DURATION_MS ? ms : -1L;
+    }
+
+    /** v0.5.1: a try count accepted on the card — 0..MAX_ATTEMPTS, anything else none (0). */
+    private static int validAttempts(int attempts) {
+        return attempts >= 0 && attempts <= MAX_ATTEMPTS ? attempts : 0;
+    }
+
+    /** v0.5.1: parses the stored download history (newest first, at most MAX_DOWNLOAD_RECORDS); damaged = empty. */
+    static List<DownloadRecord> parseDownloads(String raw) {
+        final List<DownloadRecord> out = new ArrayList<>();
+        if (raw == null) return out;
+        final String text = raw.trim();
+        if (text.isEmpty() || text.length() > MAX_DOWNLOAD_RAW_CHARS) return out;
+        try {
+            final Vrr.Node root = Vrr.parse(text);
+            if (root == null || root.kind != 'a') return out;
+            for (Vrr.Node n : root.arr) {
+                if (out.size() >= MAX_DOWNLOAD_RECORDS) break;
+                if (n == null || n.kind != 'o') continue;
+                final Vrr.Node okN = n.obj.get("ok"), atN = n.obj.get("at"), errN = n.obj.get("error");
+                final Vrr.Node msN = n.obj.get("ms"), tryN = n.obj.get("try");
+                if (okN == null || okN.kind != 'b' || atN == null || atN.kind != 'n' || atN.num == null) continue;
+                final long at;
+                try {
+                    at = Long.parseLong(atN.num);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (at <= 0L || at > MAX_AT_MS) continue;
+                final boolean ok = okN.bool;
+                final String err = !ok && errN != null && errN.kind == 's' ? sanitizeError(errN.str) : "";
+                long ms = -1L;
+                if (msN != null && msN.kind == 'n' && msN.num != null) {
+                    try {
+                        ms = validElapsed(Long.parseLong(msN.num));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                int tries = 0;
+                if (tryN != null && tryN.kind == 'n' && tryN.num != null) {
+                    try {
+                        tries = validAttempts(Integer.parseInt(tryN.num));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                out.add(new DownloadRecord(ok, at, err, ms, tries));
+            }
+        } catch (Vrr.Bad | RuntimeException e) {
+            return new ArrayList<>();
+        }
+        return out;
+    }
+
+    /**
+     * v0.5.1: puts one new download result in front of the stored history and serialises the newest
+     * MAX_DOWNLOAD_RECORDS entries. An invalid time is not stored; out-of-range elapsed time / tries become
+     * unknown (-1 / 0); a damaged old value is ignored instead of throwing.
+     */
+    static String appendDownload(String raw, boolean ok, long atMs, String error, long elapsedMs, int attempts) {
+        final List<DownloadRecord> prev = parseDownloads(raw);
+        final List<DownloadRecord> all = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
+        if (atMs > 0L && atMs <= MAX_AT_MS) {
+            all.add(new DownloadRecord(ok, atMs, ok ? "" : sanitizeError(error), validElapsed(elapsedMs), validAttempts(attempts)));
+        }
+        for (DownloadRecord r : prev) {
+            if (all.size() >= MAX_DOWNLOAD_RECORDS) break;
+            if (r != null) all.add(r);
+        }
+        if (all.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder("[");
+        for (int i = 0; i < all.size(); ++i) {
+            final DownloadRecord r = all.get(i);
+            if (i > 0) b.append(',');
+            b.append("{\"ok\":").append(r.ok).append(",\"at\":").append(r.atMs).append(",\"error\":")
+                    .append(Vrr.q(r.error)).append(",\"ms\":").append(r.elapsedMs).append(",\"try\":")
+                    .append(r.attempts).append('}');
+        }
+        return b.append(']').toString();
+    }
+
+    /**
+     * v0.5.1: the recent download history read from prefs — the new array when it has any valid record, otherwise
+     * the single v0.4.9/v0.5.0 legacy result (keys download_ok/at/msg/ms/try) as a one-record history.
+     */
+    static List<DownloadRecord> downloadHistory(String rawHistory, boolean legacyOk, long legacyAt, String legacyMsg,
+            long legacyMs, int legacyTries) {
+        final List<DownloadRecord> parsed = parseDownloads(rawHistory);
+        if (!parsed.isEmpty()) return parsed;
+        final List<DownloadRecord> out = new ArrayList<>(1);
+        if (legacyAt > 0L && legacyAt <= MAX_AT_MS) {
+            out.add(new DownloadRecord(legacyOk, legacyAt, legacyOk ? "" : sanitizeError(legacyMsg),
+                    validElapsed(legacyMs), validAttempts(legacyTries)));
+        }
+        return out;
+    }
+
+    /** v0.5.1: the non-null valid download records (at most MAX_DOWNLOAD_RECORDS, order kept). */
+    private static List<DownloadRecord> keptDownloads(List<DownloadRecord> records) {
+        final List<DownloadRecord> keep = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
+        if (records == null) return keep;
+        for (DownloadRecord r : records) {
+            if (r == null || r.atMs <= 0L || r.atMs > MAX_AT_MS || keep.size() >= MAX_DOWNLOAD_RECORDS) continue;
+            keep.add(r);
+        }
+        return keep;
+    }
+
+    /**
+     * v0.5.1: the card block of the recent download history. One record keeps the v0.5.0 single result line; two or
+     * three records are a title + bullet lines + the 403/429 rate-limit trend when present. "" when none.
+     */
+    static String downloadHistoryBlock(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        if (all.size() == 1) {
+            final DownloadRecord r = all.get(0);
+            return downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+        }
+        final StringBuilder b = new StringBuilder(Lang.f("s_dl_history_title", all.size()));
+        for (DownloadRecord r : all) {
+            b.append('\n').append('\u2022').append(' ')
+                    .append(downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts));
+        }
+        final String trend = rateLimitTrend(all);
+        if (!trend.isEmpty()) b.append('\n').append(trend);
+        return b.toString();
+    }
+
+    /**
+     * v0.5.1: the download-history block of the unified diagnostic report — title, up to three cleaned/clipped
+     * record lines (full "받기 결과 · ..." form) and the 403/429 trend line. "" when none.
+     */
+    static String downloadHistoryReportBlock(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        final StringBuilder b = new StringBuilder(clipLine(Lang.f("s_dl_history_title", all.size())));
+        for (DownloadRecord r : all) {
+            final String body = downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+            if (body.isEmpty()) continue;
+            b.append('\n').append("\u2022 ").append(clipLine(Lang.s("s_download_result") + " \u00b7 " + body));
+        }
+        final String trend = rateLimitTrend(all);
+        if (!trend.isEmpty()) b.append('\n').append(clipLine(trend));
+        return b.toString();
+    }
+
+    /**
+     * v0.5.1: the 403/429 rate-limit trend over the shown download history (oldest to newest arrow sequence):
+     * "한도 응답 추이: 정상 → 429 → 429 · 악화". "" when no record hit HTTP 403/429. Verdict: 악화 when the newest
+     * record is a limit hit and the limit hit more than once, 최근 1건 for one hit at the newest, 해소 when the
+     * newest is no longer a limit hit.
+     */
+    static String rateLimitTrend(List<DownloadRecord> records) {
+        final List<DownloadRecord> keep = keptDownloads(records);
+        if (keep.isEmpty()) return "";
+        int hits = 0;
+        final StringBuilder seq = new StringBuilder();
+        for (int i = keep.size() - 1; i >= 0; --i) {  // oldest first
+            final DownloadRecord r = keep.get(i);
+            final int kind = r.ok ? -1 : reasonKind(sanitizeError(r.error));
+            final String token;
+            if (r.ok) token = Lang.s("s_dl_rate_ok");
+            else if (kind == REASON_403) {
+                token = "403";
+                ++hits;
+            } else if (kind == REASON_429) {
+                token = "429";
+                ++hits;
+            } else token = Lang.s("s_dl_rate_other");
+            if (seq.length() > 0) seq.append(" \u2192 ");
+            seq.append(token);
+        }
+        if (hits == 0) return "";
+        final DownloadRecord newest = keep.get(0);
+        final int newestKind = newest.ok ? -1 : reasonKind(sanitizeError(newest.error));
+        final boolean newestHit = newestKind == REASON_403 || newestKind == REASON_429;
+        final String verdict = newestHit ? (hits >= 2 ? Lang.s("s_dl_rate_worse") : Lang.s("s_dl_rate_once"))
+                : Lang.s("s_dl_rate_cleared");
+        return Lang.f("s_dl_rate_trend", seq.toString(), verdict);
     }
 
     /** v0.5.0: elapsed time text — "850 ms" under one second, "1.2초" (six languages) from one second; "" when out of range. */
