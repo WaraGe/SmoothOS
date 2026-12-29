@@ -28,7 +28,7 @@
 
 ### ⑤ 검증·문서
 
-- `bash tools/test.sh` 전체 통과: `VrrTest` **20,820검사**(v0.4.4 20,616 → +201), `UpdateFeedTest` **166검사**(123 → +43), `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개, 6개 언어 461문장 OK, `44 plans equal`.
+- `bash tools/test.sh` 전체 통과: `VrrTest` **20,820검사**(v0.4.4 20,616 → +204), `UpdateFeedTest` **166검사**(123 → +43), `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개, 6개 언어 461문장 OK, `44 plans equal`.
 - 서명: 기존 키 v3-only(`ecbb201c…0d9cd2`), `zipalign -c 4` OK, 권한 9개 그대로.
 - 해외 ColorOS 17 동향: 2026-12-29 재확인 결과 변동 없음.
 - **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 직접 확인하지 않았습니다(경로 바인딩·확인 기록 3줄·재시도/`.part` 정리·이전 APK 복원·예외 기록).
