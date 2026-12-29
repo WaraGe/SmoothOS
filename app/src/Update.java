@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.6";
+    static final String VERSION = "0.5.7";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -681,7 +681,8 @@ public class Update extends JobService {
 
     /** v0.4.3: short signing-certificate fingerprint of a downloaded APK file on disk, or "" when unreadable. */
     static String apkSigner(Context c, File apk) {
-        if (c == null || apk == null || !apk.isFile()) return "";
+        // v0.5.7 audit: only a regular file is read as an APK — a planted symbolic link is never followed.
+        if (c == null || apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) return "";
         try {
             return signerFingerprint(c.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES));
         } catch (RuntimeException e) {
@@ -700,16 +701,90 @@ public class Update extends JobService {
         return apkSigner(c, downloadedApk(c, version));
     }
 
+    /** v0.5.7: cache key and value of the last hashed pending APK (the once-a-second refresh must not re-hash it). */
+    private static volatile String pendingShaKey = "", pendingShaValue = "";
+
     /**
      * v0.4.4 (PadCTS v1.3.4 / PayCal v0.4.8 parity): the 64-hex SHA-256 of the downloaded APK of this version in the
      * cache directory, or "" when it is not there or cannot be read. Only a strict 64-hex digest
      * (Vrr.isSha256Hex) is returned, so a missing, failed or damaged value is never shown as a verified hash.
+     * v0.5.7 audit: only a regular file read without following links is hashed (a planted link is refused), and the
+     * digest is cached by path, size and mtime so the once-a-second card refresh does not re-read the APK.
      */
     static String pendingApkSha(Context c, String version) {
         final File apk = downloadedApk(c, version);
-        if (apk == null || !apk.isFile()) return "";
+        if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) return "";
+        final String key = apk.getAbsolutePath() + "|" + UpdateFeed.regularFileSizeNoFollow(apk) + "|"
+                + UpdateFeed.regularFileMtimeNoFollow(apk);
+        final String cached = pendingShaValue;
+        if (key.equals(pendingShaKey) && Vrr.isSha256Hex(cached)) return cached;
         final String sha = sha256(apk);
-        return Vrr.isSha256Hex(sha) ? sha : "";
+        if (!Vrr.isSha256Hex(sha)) return "";
+        pendingShaKey = key;
+        pendingShaValue = sha;
+        return sha;
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): the newest release version that has a verified downloaded APK
+     * waiting in the cache directory, or "" when none. Derived from the latest checked version and a regular,
+     * non-symlink file at the download name — after the update is installed the latest version stays recorded, so
+     * the file can still be cleaned from the card.
+     */
+    static String pendingApkVersion(Context c) {
+        // v0.5.7: only a release newer than the installed app waits to be installed (PadCTS pendingState parity);
+        // after the update is installed the leftover cache file is cleaned by the next download's cleanup.
+        final String v = newest(c);
+        if (v == null || v.isEmpty()) return "";
+        final File apk = downloadedApk(c, v);
+        return apk != null && UpdateFeed.isRegularNoFollow(apk) && !UpdateFeed.isSymlinkNoFollow(apk) ? v : "";
+    }
+
+    /** v0.5.7: file name of the waiting APK ("SmoothOS-<version>.apk"), or "" when there is none. */
+    static String pendingApkName(Context c) {
+        final String v = pendingApkVersion(c);
+        return v.isEmpty() ? "" : UpdateFeed.apkName(v);
+    }
+
+    /** v0.5.7: byte size of the waiting APK read without following links, 0 when there is none. */
+    static long pendingApkSize(Context c) {
+        final String v = pendingApkVersion(c);
+        return v.isEmpty() ? 0L : UpdateFeed.regularFileSizeNoFollow(downloadedApk(c, v));
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): [파일 지우기] — deletes the waiting update APK and its
+     * pending dialog prefs, then removes leftover SmoothOS-* temp / old APK files (`UpdateFeed.cleanup`). Refuses
+     * while a download is running (false). A symbolic link is deleted as the link itself (its target is never
+     * followed), a real directory or special file is left untouched (false), and a missing entry still clears the
+     * prefs and returns true. Never throws.
+     */
+    static boolean deletePendingApk(Context c) {
+        if (c == null) return false;
+        // v0.5.7 audit: the busy check and the delete/cleanup run under the same lock Update.install takes when it
+        // flips busy — a download starting at the same moment cannot have its fresh .part removed by cleanup.
+        synchronized (Update.class) {
+            if (busy) return false;
+            try {
+                final String v = latest();
+                final File apk = v.isEmpty() ? null : downloadedApk(c, v);
+                boolean gone = true;
+                if (apk != null) gone = UpdateFeed.deletePendingFile(apk);
+                try {
+                    // pending prefs of the waiting file: the dialog's expand / SHA states do not outlive the file.
+                    prefs(c).edit().remove("updateNotesOpen").remove("updateShaOpen").apply();
+                } catch (RuntimeException ignored) {
+                }
+                try {
+                    UpdateFeed.cleanup(new File(c.getCacheDir(), "updates"), UpdateFeed.DISK_FS);
+                } catch (RuntimeException ignored) {
+                }
+                if (apk != null && UpdateFeed.entryExists(apk)) gone = false;
+                return gone;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
     }
 
     /** The latest APK size from the release JSON in bytes (0 when unknown). */

@@ -174,6 +174,57 @@ final class UpdateHistory {
         return Lang.f("s_dl_detail_sha_api", e, a);
     }
 
+    /** v0.5.7: longest file name shown in the pending-file summary / success detail (surrogate safe). */
+    static final int MAX_FILE_CHARS = 80;
+
+    /** v0.5.7: one safe single-line file name — cleaned, token-masked, clipped to MAX_FILE_CHARS. */
+    static String cleanFile(String raw) {
+        if (raw == null) return "";
+        return clipClean(sanitizeBase(raw), MAX_FILE_CHARS);
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): one line describing the verified update APK waiting on disk
+     * — "받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.07 MB · SHA-256 ecbb201c4fd3…" (six languages,
+     * s_dl_pending_file). The decimal size (formatBytes: KB/MB/GB/TB) and the first-12-hex digest are omitted
+     * when unknown; "" when the file name is empty.
+     */
+    static String pendingSummary(String name, long sizeBytes, String sha256) {
+        final String file = cleanFile(name);
+        if (file.isEmpty()) return "";
+        final StringBuilder sb = new StringBuilder(Lang.s("s_dl_pending_file")).append(" \u00b7 ").append(file);
+        if (sizeBytes > 0L) {
+            final String size = Vrr.formatBytes(sizeBytes);
+            if (!size.isEmpty()) sb.append(" \u00b7 ").append(size);
+        }
+        final String sha = Vrr.isSha256Hex(sha256) ? Vrr.shortSha(sha256.trim().toLowerCase(java.util.Locale.ROOT)) : "";
+        if (!sha.isEmpty()) sb.append(" \u00b7 SHA-256 ").append(sha);
+        return sb.toString();
+    }
+
+    /**
+     * v0.5.7: the cause code of a damaged .sha256 asset token ("sha-asset:len65" -> "len65") — len65, name, two,
+     * empty or format (unknown / missing cause reads as format). "" for any other error.
+     */
+    static String shaAssetCause(String rawError) {
+        final String clean = sanitizeError(rawError);
+        if (!clean.startsWith("sha-asset")) return "";
+        String rest = clean.substring("sha-asset".length());
+        if (rest.startsWith(":")) rest = rest.substring(1);
+        if (rest.equals("len65") || rest.equals("name") || rest.equals("two") || rest.equals("empty")) return rest;
+        return "format";
+    }
+
+    /**
+     * v0.5.7: the cause summary line of a damaged .sha256 asset failure — "체크섬 파일 손상 · 원인: 65자 해시" (six
+     * languages, s_dl_detail_sha_asset) with the localized cause word; "" for any other error.
+     */
+    static String shaAssetSummaryLine(String rawError) {
+        final String cause = shaAssetCause(rawError);
+        if (cause.isEmpty()) return "";
+        return Lang.f("s_dl_detail_sha_asset", Lang.s("s_dl_sha_asset_" + cause));
+    }
+
     /**
      * v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): the full failure reason for the detail dialog — the same
      * cleaning and token masking as {@link #sanitizeError(String)}, clipped to MAX_DETAIL_CHARS (400, surrogate safe).
@@ -306,7 +357,7 @@ final class UpdateHistory {
             REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10,
             REASON_CHECKSUM = 11, REASON_MISMATCH = 12, REASON_TOO_LARGE = 13, REASON_SPACE = 14, REASON_EMPTY = 15,
             REASON_INCOMPLETE = 16, REASON_FILES = 17, REASON_CACHE = 18, REASON_VERSION = 19, REASON_INTERRUPTED = 20,
-            REASON_NO_URL = 21, REASON_DIGEST = 22, REASON_INTEGRITY = 23;
+            REASON_NO_URL = 21, REASON_DIGEST = 22, REASON_INTEGRITY = 23, REASON_SHA_ASSET = 24;
 
     /**
      * The first HTTP status code of a reason — "HTTP 403 (GitHub API)", "HTTP 500", "IOException: HTTP 404" or
@@ -405,6 +456,7 @@ final class UpdateHistory {
         if (clean.equals("checksum")) return REASON_CHECKSUM;
         if (clean.equals("sha256 mismatch")) return REASON_MISMATCH;
         if (clean.equals("digest-disagree")) return REASON_DIGEST;
+        if (clean.equals("sha-asset") || clean.startsWith("sha-asset:")) return REASON_SHA_ASSET;  // v0.5.7: the asset content itself is damaged
         if (clean.equals("integrity")) return REASON_INTEGRITY;  // v0.5.3: APK structure check failed
         if (clean.equals("too large") || clean.startsWith("too large:")) return REASON_TOO_LARGE;
         if (clean.equals("space") || clean.startsWith("space:")) return REASON_SPACE;
@@ -449,6 +501,7 @@ final class UpdateHistory {
             case REASON_NO_URL: return Lang.s("s_dl_reason_no_url");
             case REASON_DIGEST: return Lang.s("s_dl_reason_digest");
             case REASON_INTEGRITY: return Lang.s("s_dl_reason_integrity");
+            case REASON_SHA_ASSET: return Lang.s("s_dl_reason_sha_asset");  // v0.5.7
             default: return clean;
         }
     }
@@ -495,6 +548,7 @@ final class UpdateHistory {
             case REASON_CHECKSUM: return Lang.s("s_upd_short_checksum");
             case REASON_MISMATCH: return Lang.s("s_upd_short_mismatch");
             case REASON_DIGEST: return Lang.s("s_upd_short_digest");  // v0.5.6: API digest vs .sha256 asset, a separate word
+            case REASON_SHA_ASSET: return Lang.s("s_upd_short_sha_asset");  // v0.5.7: the .sha256 asset itself is damaged
             case REASON_TOO_LARGE: return Lang.s("s_upd_short_too_large");
             case REASON_SPACE: return Lang.s("s_upd_short_space");
             case REASON_EMPTY: return Lang.s("s_upd_short_empty");
@@ -1144,9 +1198,69 @@ final class UpdateHistory {
         final String shaShown = reasonKind(r.error) == REASON_DIGEST
                 ? shaApiSummaryLine(r.shaExpected, r.shaActual) : shaLine;
         if (!shaShown.isEmpty()) b.append("\n\n").append(shaShown);
+        // v0.5.7: a damaged .sha256 asset adds its own cause line between the reason / SHA line and the next step.
+        final String assetLine = reasonKind(r.error) == REASON_SHA_ASSET ? shaAssetSummaryLine(r.error) : "";
+        if (!assetLine.isEmpty()) b.append("\n\n").append(assetLine);
         final String next = downloadNextAction(r.error);
         if (!next.isEmpty()) b.append("\n\n").append(Lang.s("s_dl_detail_next")).append('\n').append(next);
         return b.toString();
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): the detail body of one successful download record — time,
+     * elapsed and tries, the result, the pending file name (when known), a short note and the waiting APK
+     * summary (name · decimal size · SHA-256 first 12 hex). "" for a failure or an invalid record.
+     */
+    static String downloadSuccessDetailMessage(DownloadRecord r, String pendingName, long pendingSizeBytes,
+            String pendingSha) {
+        if (r == null || !r.ok || r.atMs <= 0L || r.atMs > MAX_AT_MS) return "";
+        final StringBuilder b = new StringBuilder();
+        b.append(Lang.s("s_dl_detail_time")).append(" \u00b7 ").append(Vrr.time(r.atMs));
+        final String dur = durationText(r.elapsedMs);
+        if (!dur.isEmpty()) b.append(" \u00b7 ").append(dur);
+        final String att = attemptText(r.attempts);
+        if (!att.isEmpty()) b.append(" \u00b7 ").append(att);
+        b.append('\n').append(Lang.s("s_dl_detail_result")).append(" \u00b7 ").append(Lang.s("s_download_ok"));
+        final String file = cleanFile(pendingName);
+        if (!file.isEmpty()) b.append('\n').append(Lang.s("s_dl_detail_file_label")).append(" \u00b7 ").append(file);
+        b.append("\n\n").append(Lang.s("s_dl_detail_ok_body"));
+        final String pending = pendingSummary(pendingName, pendingSizeBytes, pendingSha);
+        if (!pending.isEmpty()) b.append("\n\n").append(pending);
+        return b.toString();
+    }
+
+    /**
+     * v0.5.7: the failure detail body plus the waiting-APK summary block when a verified APK is still on disk.
+     * Without a pending file this is exactly {@link #downloadDetailMessage(DownloadRecord)}.
+     */
+    static String downloadDetailMessage(DownloadRecord r, String pendingName, long pendingSizeBytes,
+            String pendingSha) {
+        final String base = downloadDetailMessage(r);
+        if (base.isEmpty()) return "";
+        final String pending = pendingSummary(pendingName, pendingSizeBytes, pendingSha);
+        return pending.isEmpty() ? base : base + "\n\n" + pending;
+    }
+
+    /**
+     * v0.5.7: true when a record's detail dialog can be opened — a failed record, or a successful record while its
+     * verified APK is still waiting on disk.
+     */
+    static boolean downloadDetailOpenable(DownloadRecord r, boolean hasPendingApk) {
+        if (r == null) return false;
+        return !r.ok || hasPendingApk;
+    }
+
+    /**
+     * v0.5.7: TalkBack text of a download row that can be opened — a failed row keeps its v0.5.3 tap hint, and a
+     * successful row with a waiting APK says it opens the waiting file details and that a long press copies them.
+     * Rows without a pending APK keep the plain line.
+     */
+    static String downloadRowA11y(DownloadRecord r, boolean hasPendingApk) {
+        if (r == null) return "";
+        if (!r.ok) return downloadRowA11y(r);
+        final String line = downloadRowText(r);
+        if (!hasPendingApk || line.isEmpty()) return line;
+        return line + ". " + Lang.s("s_dl_open_pending_a11y") + ". " + Lang.s("s_dl_longpress_a11y");
     }
 
     /**
@@ -1167,6 +1281,7 @@ final class UpdateHistory {
             case REASON_INTEGRITY:
             case REASON_INCOMPLETE:
             case REASON_EMPTY: return Lang.s("s_dl_next_verify");
+            case REASON_SHA_ASSET: return Lang.s("s_dl_next_sha_asset");  // v0.5.7: the .sha256 asset itself is damaged
             default: return "";
         }
     }
@@ -1181,6 +1296,7 @@ final class UpdateHistory {
             case REASON_CHECKSUM:
             case REASON_MISMATCH:
             case REASON_DIGEST:
+            case REASON_SHA_ASSET:
             case REASON_INTEGRITY:
             case REASON_INCOMPLETE:
             case REASON_EMPTY:

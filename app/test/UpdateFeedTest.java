@@ -576,7 +576,7 @@ public class UpdateFeedTest {
             is(UpdateFeed.fetchShaResult(base + "/safe/sha/403", 3000, 5, UpdateFeedTest::open, rule, "refused").why, "HTTP 403",
                     "a 403 checksum reply keeps HTTP 403");
             final UpdateFeed.Sha shaBad = UpdateFeed.fetchShaResult(base + "/safe/sha/bad", 3000, 5, UpdateFeedTest::open, rule, "refused");
-            is(shaBad.why, "checksum", "a 200 checksum reply with a 65-hex run is a checksum failure");
+            is(shaBad.why, "sha-asset:len65", "v0.5.7 a 200 checksum reply with a 65-hex run is a damaged asset (sha-asset:len65)");
             is(shaBad.digest, "");
             is(UpdateFeed.fetchShaResult("", 3000, 5, UpdateFeedTest::open, rule, "refused").why, "no-sha-url",
                     "an empty checksum URL says no-sha-url");
@@ -1841,6 +1841,60 @@ public class UpdateFeedTest {
                         "v0.5.6 downloadWithRetries forwards atBytes up to the whole body: " + (rwDone56.isEmpty() ? 0 : rwDone56.get(rwDone56.size() - 1)));
                 yes(!rwAtt56.isEmpty() && rwAtt56.get(rwAtt56.size() - 1) == 1 && rwAtt56.get(0) == 1,
                         "v0.5.6 the forwarded callbacks carry the try number (1), not a stale attempt");
+            }
+        }
+        // 22) v0.5.7: the .sha256 asset's own damage is classified (65-hex / file-name hash / two digests / empty /
+        // format), and the pending-file helpers never follow a symbolic link or touch a directory.
+        final String okSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        final UpdateFeed.ShaAsset good = UpdateFeed.parseSha256Asset(okSha + "  SmoothOS-0.5.7.apk\n");
+        yes(good.ok() && good.digest.equals(okSha) && good.cause.isEmpty(), "v0.5.7 a valid asset parses with no cause");
+        final UpdateFeed.ShaAsset l65 = UpdateFeed.parseSha256Asset(okSha + "a  file.apk");
+        yes(!l65.ok() && l65.digest.isEmpty() && l65.cause.equals("len65"), "v0.5.7 a 65-hex run is len65: " + l65.cause);
+        is(UpdateFeed.parseSha256Asset(okSha + "a").cause, "len65", "v0.5.7 a bare 65-hex run is len65");
+        is(UpdateFeed.parseSha256Asset("a" + okSha).cause, "len65", "v0.5.7 a hex letter before the digest makes a 65-hex run (len65)");
+        is(UpdateFeed.parseSha256Asset("SmoothOS-" + okSha + ".apk").cause, "name", "v0.5.7 a hash embedded in a file name is name");
+        is(UpdateFeed.parseSha256Asset(okSha + "  SmoothOS-" + okSha + ".apk").cause, "name", "v0.5.7 a hash in the file-name part is name");
+        is(UpdateFeed.parseSha256Asset(okSha + "  a.apk\n" + "f".repeat(64) + "  b.apk\n").cause, "two", "v0.5.7 two different digests is two");
+        is(UpdateFeed.parseSha256Asset("").cause, "empty", "v0.5.7 an empty asset is empty");
+        is(UpdateFeed.parseSha256Asset(" \n\n ").cause, "empty", "v0.5.7 a blank asset is empty");
+        is(UpdateFeed.parseSha256Asset(null).cause, "empty", "v0.5.7 a null asset is empty");
+        is(UpdateFeed.parseSha256Asset("no digest here\n").cause, "format", "v0.5.7 plain text without any digest is format");
+        is(UpdateFeed.parseSha256Asset(okSha + "_x  file.apk").cause, "format", "v0.5.7 a bad separator after the digest is format");
+        yes(UpdateFeed.parseSha256Asset(okSha + "  a.apk\n" + okSha + "  b.apk\n").ok(), "v0.5.7 two identical digests are still a valid asset");
+        is(UpdateFeed.parseSha256(okSha + "a  file.apk"), "", "v0.5.7 parseSha256 stays empty for a damaged asset");
+        is(UpdateFeed.parseSha256Asset(okSha + "a  file.apk").digest, "", "v0.5.7 a damaged asset carries no digest");
+
+        final java.nio.file.Path pRoot = java.nio.file.Files.createTempDirectory("smoothos-pending-");
+        try {
+            final java.io.File reg = pRoot.resolve("SmoothOS-0.5.7.apk").toFile();
+            java.nio.file.Files.write(reg.toPath(), "hello".getBytes(StandardCharsets.UTF_8));
+            is(UpdateFeed.regularFileSizeNoFollow(reg), 5L, "v0.5.7 a regular file reports its size without following links");
+            yes(UpdateFeed.regularFileMtimeNoFollow(reg) > 0L, "v0.5.7 a regular file reports its mtime");
+            yes(UpdateFeed.sha256File(reg).length() == 64, "v0.5.7 sha256File hashes a regular file");
+            final java.io.File target = pRoot.resolve("target.bin").toFile();
+            java.nio.file.Files.write(target.toPath(), "secret-target".getBytes(StandardCharsets.UTF_8));
+            final java.io.File link = pRoot.resolve("link.apk").toFile();
+            java.nio.file.Files.createSymbolicLink(link.toPath(), target.toPath());
+            is(UpdateFeed.regularFileSizeNoFollow(link), 0L, "v0.5.7 a symbolic link reports size 0 (never followed)");
+            is(UpdateFeed.sha256File(link), "", "v0.5.7 sha256File refuses a symbolic link");
+            yes(UpdateFeed.deletePendingFile(link), "v0.5.7 deletePendingFile removes a symbolic link (true)");
+            no(UpdateFeed.entryExists(link), "v0.5.7 the symbolic link itself is gone");
+            yes(target.isFile() && target.length() == 13L, "v0.5.7 the link target is untouched");
+            final java.io.File dir = pRoot.resolve("SmoothOS-dir.apk").toFile();
+            yes(dir.mkdirs(), "v0.5.7 test directory created");
+            no(UpdateFeed.deletePendingFile(dir), "v0.5.7 deletePendingFile refuses a real directory (false)");
+            yes(dir.isDirectory(), "v0.5.7 the directory is preserved");
+            yes(UpdateFeed.deletePendingFile(reg), "v0.5.7 deletePendingFile removes a regular file");
+            no(reg.exists(), "v0.5.7 the regular file is gone");
+            yes(UpdateFeed.deletePendingFile(reg), "v0.5.7 deleting a missing file counts as gone");
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> w = java.nio.file.Files.walk(pRoot)) {
+                w.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        java.nio.file.Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                    }
+                });
             }
         }
         System.out.println("update feed ok (" + checks + " checks)");

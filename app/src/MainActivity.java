@@ -169,6 +169,9 @@ public class MainActivity extends Activity {
     private Button smoothDlCancel, updateCancel;
     private String dlRowsKey = "";
     private Button smoothUpdDiagCopy, smoothUpdDiagShare;
+    // v0.5.7: the waiting update APK summary line and its [파일 지우기] button on the update card
+    private TextView smoothPendingNote;
+    private Button smoothPendingDelete;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
@@ -1341,6 +1344,17 @@ public class MainActivity extends Activity {
         Ui.gap(smoothUpdProgress, 6);
         smoothUpdProgress.setVisibility(View.GONE);
         smoothUpd = Ui.note(this, f7, "", 6);
+        // v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): the verified APK waiting in cache/updates (name · decimal
+        // size · SHA-256 prefix) and a [파일 지우기] button right under the update card; hidden when none waits.
+        smoothPendingNote = Ui.text(this, "", 14, Ui.DIM);
+        smoothPendingNote.setLineSpacing(0, 1.15f);
+        f7.addView(smoothPendingNote);
+        Ui.gap(smoothPendingNote, 6);
+        smoothPendingNote.setVisibility(View.GONE);
+        smoothPendingDelete = Ui.button(this, f7, Lang.s("s_dl_delete_btn"), false);
+        smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
+        smoothPendingDelete.setVisibility(View.GONE);
+        smoothPendingDelete.setOnClickListener(v -> deletePendingApkNow());
         // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
         // the selected state). Hidden while there is no history.
         smoothUpdFilter = Ui.choice(this, f7, UPD_FILTER, 13f,
@@ -2261,13 +2275,38 @@ public class MainActivity extends Activity {
      * v0.5.6: the download progress line of the update card and the home card. With a known Content-Length the
      * percent text is used as before; without one (chunked) the real received size is shown in decimal KB/MB
      * ("1.2 MB 받는 중 (시도 1)") instead of a fake 0%. 100% is always shown as 100% (the download finished).
+     * v0.5.7: a known total also carries the decimal received / total sizes — "받는 중 45% · 621 KB / 1.1 MB"
+     * (s_update_downloading_sized); the chunked line and the 100% line keep their v0.5.6 wording.
      */
     private static String progressText(Update.Snapshot snap) {
         if (snap == null) snap = Update.snapshot();
-        if (snap.total <= 0L && snap.percent < 100) {
+        if (snap.total > 0L) {
+            return Lang.f("s_update_downloading_sized", Math.max(0, Math.min(100, snap.percent)),
+                    UpdateFeed.progressSize(Math.max(0L, snap.bytes)), UpdateFeed.progressSize(snap.total));
+        }
+        if (snap.percent < 100) {
             return Lang.f("s_update_downloading_bytes", UpdateFeed.progressSize(Math.max(0L, snap.bytes)), Math.max(1, snap.attempt));
         }
         return Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt));
+    }
+
+    /**
+     * v0.5.7: the waiting update APK as { file name, decimal byte size as text, full 64-hex SHA-256 }; all empty
+     * ("0" for the size) when no verified APK waits in cache/updates.
+     */
+    private String[] pendingApkInfo() {
+        final String v = Update.pendingApkVersion(this);
+        if (v.isEmpty()) return new String[]{"", "0", ""};
+        return new String[]{Update.pendingApkName(this), Long.toString(Update.pendingApkSize(this)), Update.pendingApkSha(this, v)};
+    }
+
+    /** v0.5.7: the byte-size text of {@link #pendingApkInfo()} as a long (0 when unreadable). */
+    private static long parsePendingSize(String s) {
+        try {
+            return Math.max(0L, Long.parseLong(s));
+        } catch (RuntimeException e) {
+            return 0L;
+        }
     }
 
     /**
@@ -2294,7 +2333,12 @@ public class MainActivity extends Activity {
      */
     private void renderDownloadRows(java.util.List<UpdateHistory.DownloadRecord> records) {
         if (smoothDlRows == null) return;
-        final String key = dlRowsSignature(records, dlFilterSel);
+        // v0.5.7: the waiting APK (name · decimal size · SHA-256 prefix) joins the signature and the success rows.
+        final String[] pend = pendingApkInfo();
+        final boolean hasPending = !pend[0].isEmpty();
+        final long pendSize = parsePendingSize(pend[1]);
+        final String pendSha = pend[2];
+        final String key = dlRowsSignature(records, dlFilterSel, hasPending ? pend[0] + "," + pend[1] + "," + pend[2] : "");
         if (key.equals(dlRowsKey)) return;
         dlRowsKey = key;
         smoothDlRows.removeAllViews();
@@ -2314,9 +2358,16 @@ public class MainActivity extends Activity {
             final String line = UpdateHistory.downloadRowText(r);
             if (line.isEmpty()) continue;
             if (r.ok) {
-                final TextView t = Ui.text(this, line, 14, Ui.DIM);
-                smoothDlRows.addView(t);
-                Ui.gap(t, 4);
+                if (hasPending) {
+                    // v0.5.7: while the verified APK still waits on disk a success row opens its detail with [파일 지우기].
+                    final String sMsg = UpdateHistory.downloadSuccessDetailMessage(r, pend[0], pendSize, pendSha);
+                    Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r, true), () -> showDownloadDetail(r),
+                            () -> copy(Lang.s("s_dl_success_copied"), sMsg));
+                } else {
+                    final TextView t = Ui.text(this, line, 14, Ui.DIM);
+                    smoothDlRows.addView(t);
+                    Ui.gap(t, 4);
+                }
             } else {
                 Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r), () -> showDownloadDetail(r),
                         () -> copy(Lang.s("s_dl_detail_copied"), UpdateHistory.downloadDetailMessage(r)));  // v0.5.4: long-press copies the masked detail
@@ -2336,9 +2387,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** v0.5.3: what the download rows currently show (filter + each record's fields) so unchanged refreshes skip a rebuild. */
-    private static String dlRowsSignature(java.util.List<UpdateHistory.DownloadRecord> records, int filter) {
-        final StringBuilder b = new StringBuilder().append(filter).append('/').append(Lang.resolved());
+    /** v0.5.3: what the download rows currently show (filter + each record's fields) so unchanged refreshes skip a rebuild.
+     *  v0.5.7: the waiting APK state joins the signature so deleting the file turns success rows back into plain lines. */
+    private static String dlRowsSignature(java.util.List<UpdateHistory.DownloadRecord> records, int filter, String pending) {
+        final StringBuilder b = new StringBuilder().append(filter).append('/').append(Lang.resolved()).append('/').append(pending);
         if (records != null) {
             for (UpdateHistory.DownloadRecord r : records) {
                 if (r == null) continue;
@@ -2355,8 +2407,23 @@ public class MainActivity extends Activity {
      * right from the dialog (only while a newer release is known and no download is running).
      */
     private void showDownloadDetail(UpdateHistory.DownloadRecord rec) {
-        if (rec == null || rec.ok) return;
-        final String msg = UpdateHistory.downloadDetailMessage(rec);
+        if (rec == null) return;
+        // v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): the waiting APK summary joins both details, and a success
+        // record opens its own detail with [복사] · [닫기] · [파일 지우기] while the verified file still waits on disk.
+        final String[] pend = pendingApkInfo();
+        final String pendName = pend[0];
+        final long pendSize = parsePendingSize(pend[1]);
+        final String pendSha = pend[2];
+        if (rec.ok) {
+            if (pendName.isEmpty()) return;
+            final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha);
+            if (okMsg.isEmpty()) return;
+            final Runnable copyOk = () -> copy(Lang.s("s_dl_success_copied"), okMsg);
+            Ui.dialogAction(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::deletePendingApkNow,
+                    Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyOk);
+            return;
+        }
+        final String msg = UpdateHistory.downloadDetailMessage(rec, pendName, pendSize, pendSha);
         if (msg.isEmpty()) return;
         final String title = UpdateHistory.downloadDetailTitle(rec);
         final Runnable copyDetail = () -> copy(Lang.s("s_dl_detail_copied"), msg);
@@ -2370,6 +2437,21 @@ public class MainActivity extends Activity {
             return;
         }
         Ui.dialog(this, title, msg, Lang.s("s_dl_detail_copy"), copyDetail, Lang.s("s_close"));
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): [파일 지우기] from the waiting-APK card or a success detail —
+     * refuses while a download runs, then deletes the verified file (a symbolic link as the link only) and clears the
+     * pending prefs, with an honest toast and a refresh.
+     */
+    private void deletePendingApkNow() {
+        if (Update.busy) {
+            Toast.makeText(this, Lang.s("s_dl_delete_busy_toast"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final boolean deleted = Update.deletePendingApk(this);
+        Toast.makeText(this, Lang.s(deleted ? "s_dl_deleted_toast" : "s_dl_delete_failed_toast"), Toast.LENGTH_SHORT).show();
+        refresh();
     }
 
     /**
@@ -2948,6 +3030,22 @@ public class MainActivity extends Activity {
         if (dlRecords.isEmpty() && dlFilterSel != UpdateHistory.FILTER_ALL) {
             dlFilterSel = UpdateHistory.FILTER_ALL;
             if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+        }
+        // v0.5.7: the waiting update APK summary + [파일 지우기] (hidden when no verified APK waits on disk).
+        final String[] pend = pendingApkInfo();
+        final String pendSummary = UpdateHistory.pendingSummary(pend[0], parsePendingSize(pend[1]), pend[2]);
+        if (smoothPendingNote != null) {
+            final boolean show = !pendSummary.isEmpty();
+            Ui.show(smoothPendingNote, show);
+            if (show) Ui.say(smoothPendingNote, pendSummary);
+        }
+        if (smoothPendingDelete != null) {
+            final boolean show = !pendSummary.isEmpty();
+            Ui.show(smoothPendingDelete, show);
+            if (show) {
+                Ui.say(smoothPendingDelete, Lang.s("s_dl_delete_btn"));
+                smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
+            }
         }
         renderDownloadRows(dlRecords);
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).

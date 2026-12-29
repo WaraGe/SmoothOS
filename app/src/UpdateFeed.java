@@ -262,12 +262,15 @@ final class UpdateFeed {
                 return r;
             }
             try (InputStream in = h.getInputStream()) {
-                final String d = parseSha256(new String(read(in, MAX_SHA), StandardCharsets.UTF_8));
-                if (d.isEmpty()) {
-                    r.why = "checksum";
+                // v0.5.7: a 200 checksum reply whose content itself is damaged keeps its cause (65-hex run,
+                // two different digests, a digest inside a file name, empty or another bad line) in the token
+                // "sha-asset:<cause>" so the failure detail can show why the asset was refused.
+                final ShaAsset a = parseSha256Asset(new String(read(in, MAX_SHA), StandardCharsets.UTF_8));
+                if (!a.ok()) {
+                    r.why = a.cause.isEmpty() ? "checksum" : SHA_ASSET + ":" + a.cause;
                     return r;
                 }
-                r.digest = d;
+                r.digest = a.digest;
                 return r;
             }
         } catch (Exception e) {
@@ -629,6 +632,54 @@ final class UpdateFeed {
         try {
             if (fs.isSymlink(f) || fs.isRegularNoFollow(f)) fs.delete(f);
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): byte size of a waiting update APK read without following
+     * links — 0 for a missing entry, a symbolic link, a directory or a special file. Used by the pending-file
+     * summary and the SHA cache key so a planted link is never hashed or reported.
+     */
+    static long regularFileSizeNoFollow(File f) {
+        try {
+            if (f == null) return 0L;
+            final java.nio.file.attribute.BasicFileAttributes a = java.nio.file.Files.readAttributes(f.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return a.isRegularFile() ? Math.max(0L, a.size()) : 0L;
+        } catch (IOException | RuntimeException e) {
+            return 0L;
+        }
+    }
+
+    /** v0.5.7: last-modified time (ms) of a regular file without following links, 0 otherwise. Cache key part. */
+    static long regularFileMtimeNoFollow(File f) {
+        try {
+            if (f == null) return 0L;
+            final java.nio.file.attribute.BasicFileAttributes a = java.nio.file.Files.readAttributes(f.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return a.isRegularFile() ? Math.max(0L, a.lastModifiedTime().toMillis()) : 0L;
+        } catch (IOException | RuntimeException e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): [파일 지우기] — deletes a regular file or the symbolic link
+     * itself and returns true when nothing remains at the path. A symbolic link is removed as the link only (its
+     * target is never followed), a real directory or special file is left untouched (false), and a missing entry
+     * counts as gone (true).
+     */
+    static boolean deletePendingFile(File f) {
+        if (f == null) return false;
+        try {
+            final java.nio.file.Path p = f.toPath();
+            if (java.nio.file.Files.isSymbolicLink(p)
+                    || java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                java.nio.file.Files.deleteIfExists(p);
+            }
+            return !java.nio.file.Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | RuntimeException e) {
+            return false;
         }
     }
 
@@ -1184,9 +1235,11 @@ final class UpdateFeed {
         }
     };
 
-    /** v0.4.6: lower-case hex SHA-256 of a file (streamed), or "" when it cannot be read. Pure Java. */
+    /** v0.4.6: lower-case hex SHA-256 of a file (streamed), or "" when it cannot be read. Pure Java.
+     *  v0.5.7 audit: only a regular file read without following links is hashed (a planted symbolic link is never
+     *  followed, so it cannot make the app read an arbitrary target file). */
     static String sha256File(File f) {
-        if (f == null || !f.isFile()) return "";
+        if (f == null || isSymlinkNoFollow(f) || !isRegularNoFollow(f)) return "";
         try (InputStream in = new java.io.FileInputStream(f)) {
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             final byte[] b = new byte[65536];
@@ -1473,42 +1526,100 @@ final class UpdateFeed {
      * crafted file could pick a different digest than the one the file is about.
      */
     static String parseSha256(String text) {
-        if (text == null || text.isEmpty()) return "";
+        return parseSha256Asset(text).digest;
+    }
+
+    /** v0.5.7: failure token of a published .sha256 asset whose own content is damaged. */
+    static final String SHA_ASSET = "sha-asset";
+    /** v0.5.7: the cause codes of a damaged .sha256 asset — 65+ hex run, digest in a file name, two different
+     *  digests, an empty file, or any other bad line (format). */
+    static final String ASSET_LEN65 = "len65", ASSET_NAME = "name", ASSET_TWO = "two", ASSET_EMPTY = "empty",
+            ASSET_FORMAT = "format";
+
+    /** v0.5.7: what {@link #parseSha256Asset(String)} found: the strict lower-case 64-hex digest and an empty
+     *  cause when the asset is valid, else an empty digest and one of the cause codes above. */
+    static final class ShaAsset {
+        final String digest, cause;
+
+        ShaAsset(String digest, String cause) {
+            this.digest = digest == null ? "" : digest;
+            this.cause = cause == null ? "" : cause;
+        }
+
+        boolean ok() {
+            return cause.isEmpty() && !digest.isEmpty();
+        }
+    }
+
+    /**
+     * v0.5.7: the same strict line parser as v0.4.9 ({@link #parseSha256}) and the reason a damaged asset was
+     * refused: every non-empty line must start with a 64-hex digest followed by the end of the line or one of
+     * space, tab, '*'. The cause is chosen in a fixed order — a 65+-hex run (len65), a digest inside a file name or
+     * elsewhere in a line (name), two different valid digests on separate lines (two), an empty/blank file
+     * (empty), otherwise another bad line (format). A valid file ignores plain lines without any digest, as before.
+     */
+    static ShaAsset parseSha256Asset(String text) {
+        if (text == null || text.isEmpty()) return new ShaAsset("", ASSET_EMPTY);
         final String body = text.replace("\uFEFF", "");
         final String normalized = body.replace("\r\n", "\n").replace('\r', '\n').replace('\u2028', '\n').replace('\u2029', '\n');
         String found = null;
-        boolean bad = false;
+        boolean any = false, bad = false, len65 = false, name = false, two = false, format = false;
         for (String raw : normalized.split("\n", -1)) {
             final String line = raw.trim();
             if (line.isEmpty()) continue;
+            any = true;
             final boolean startsHex64 = line.length() >= 64 && Vrr.isSha256Hex(line.substring(0, 64));
             final boolean validLine = startsHex64 && (line.length() == 64 || line.charAt(64) == ' '
                     || line.charAt(64) == '\t' || line.charAt(64) == '*');
             if (!validLine) {
-                if (startsHex64 || hasSha256HexRun(line)) bad = true;
+                if (startsHex64) {
+                    bad = true;
+                    if (isHexDigit(line.charAt(64))) len65 = true;
+                    else format = true;
+                } else if (hasSha256HexRun(line)) {
+                    bad = true;
+                    if (hasHexRun(line, 65)) len65 = true;
+                    else name = true;
+                }
                 continue;
             }
             final String rest = line.length() > 64 ? line.substring(65) : "";
             if (hasSha256HexRun(rest)) {
                 bad = true;
+                if (hasHexRun(rest, 65)) len65 = true;
+                else name = true;
                 continue;
             }
             final String hex = line.substring(0, 64).toLowerCase(java.util.Locale.ROOT);
-            if (found != null && !found.equals(hex)) return "";
-            found = hex;
+            if (found != null && !found.equals(hex)) {
+                two = true;
+                bad = true;
+            } else if (found == null) {
+                found = hex;
+            }
         }
-        return bad ? "" : (found == null ? "" : found);
+        if (!any) return new ShaAsset("", ASSET_EMPTY);
+        if (!bad && found != null) return new ShaAsset(found, "");
+        final String cause = len65 ? ASSET_LEN65 : name ? ASSET_NAME : two ? ASSET_TWO : format ? ASSET_FORMAT : ASSET_FORMAT;
+        return new ShaAsset("", cause);
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     /** True when a run of 64 consecutive hex characters appears anywhere in `s`. */
     private static boolean hasSha256HexRun(String s) {
-        if (s == null || s.length() < 64) return false;
+        return hasHexRun(s, 64);
+    }
+
+    /** v0.5.7: true when a run of at least `min` consecutive hex characters appears anywhere in `s`. */
+    private static boolean hasHexRun(String s, int min) {
+        if (s == null || s.length() < min) return false;
         int run = 0;
         for (int i = 0; i < s.length(); ++i) {
-            final char c = s.charAt(i);
-            final boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-            run = hex ? run + 1 : 0;
-            if (run >= 64) return true;
+            run = isHexDigit(s.charAt(i)) ? run + 1 : 0;
+            if (run >= min) return true;
         }
         return false;
     }

@@ -1,5 +1,36 @@
 # 변경 내역
 
+## 0.5.7 (2026-12-29)
+
+`v0.5.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 57). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 크기를 아는 받기 진행에도 십진 수신/전체 크기 병기 (`Update`, `MainActivity`, `Lang`)
+
+- **`s_update_downloading_sized` (6개 언어):** `Content-Length`를 아는 다운로드도 퍼센트와 함께 받은 크기/전체 크기를 십진 `KB`/`MB`/`GB`/`TB`로 보여 줍니다 — `받는 중 45% · 621 KB / 1.1 MB`(ko), `Receiving 45% · 621 KB / 1.1 MB`(en). 값은 v0.5.6의 `UpdateFeed.progressSize`를 그대로 써서 `MiB`/`KiB`가 나오지 않습니다.
+- **`MainActivity.progressText`:** `snap.total > 0`이면 새 문구를, 크기를 모르면(chunked) 기존 `1.2 MB 받는 중 (시도 N)`(`s_update_downloading_bytes`)을, 100% 완료는 `받는 중 100%`를 씁니다. 업데이트 카드 진행 줄·확인 버튼 설명·홈 줄이 같은 헬퍼를 쓰고, TalkBack contentDescription도 같은 문구를 10% 버킷마다 읽습니다.
+- **한 줄 예산 검증:** 6개 언어에 대해 최악 크기 `99% · 207.6 MB / 209.7 MB`가 360dp·1.15×에서 한 줄(≤328dp), 600dp·1.3×에서 한 줄(≤552dp) 안에 들어오도록 긴 언어(en `Receiving`, ja `受信中`, th `กำลังโหลด`)를 줄였습니다.
+
+### ② `.sha256` 자산 자체 손상 세분화 (`UpdateFeed`, `UpdateHistory`, `Lang`)
+
+- **`UpdateFeed.parseSha256Asset` + `ShaAsset`:** v0.4.9의 엄격 파서를 그대로 두고 실패 원인을 돌려줍니다 — `len65`(65자 이상 hex), `name`(파일명·다른 위치의 해시), `two`(서로 다른 해시 2개), `empty`(빈 파일), `format`(그 밖의 형식 오류). `parseSha256`은 이 결과의 digest만 돌려줍니다.
+- **`sha-asset:<원인>` 토큰:** 200 응답이지만 체크섬 내용이 손상된 경우 `fetchShaResult.why`가 `sha-asset:len65` 등이 되고, `Update.install`이 그 토큰을 실패 사유로 기록합니다.
+- **별도 라벨·원인 요약:** `UpdateHistory.reasonKind`의 새 종류 `REASON_SHA_ASSET = 24`, 짧은 라벨 `s_upd_short_sha_asset`(체크섬 파일 손상 — `체크섬 불일치`·`API 다이제스트 불일치`와 다름), 사유 문장 `s_dl_reason_sha_asset`, 상세 다이얼로그 원인 줄 `s_dl_detail_sha_asset`(`체크섬 파일 손상 · 원인: 65자 해시`, `shaAssetSummaryLine`·`shaAssetCause`), 다음 행동 `s_dl_next_sha_asset`, `[다시 받기]` 대상(`downloadRetryable`)입니다.
+
+### ③ 교차 패치 (`PayCal v0.6.1` · `PadCTS v1.3.17`): 대기 APK `[파일 지우기]`
+
+- **대기 APK 카드:** 업데이트 영역에 대기 파일 요약(`UpdateHistory.pendingSummary`: `받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.07 MB · SHA-256 ecbb201c4fd3…`, 십진 크기·앞 12자)과 **[파일 지우기]** 버튼(`s_dl_delete_btn`·`s_dl_delete_a11y`)을 더했습니다. 새 버전이 설치된 뒤에는 숨겨집니다.
+- **성공 기록 상세:** 대기 APK가 있는 동안 성공 기록 줄이 48dp 탭 행(`downloadDetailOpenable`·`downloadRowA11y(r, true)`)이 되고, 탭하면 `받기 성공 상세`(시각·소요·시도·성공·파일·안내·대기 요약)와 `[복사]` · `[닫기]` · `[파일 지우기]` 세로 3버튼(`Ui.dialogAction`)을 보여 줍니다. 길게 누르면 같은 본문을 복사합니다. 실패 상세에도 대기 파일이 있으면 같은 요약 블록이 붙습니다.
+- **안전한 삭제(`Update.deletePendingApk`·`UpdateFeed.deletePendingFile`):** 다운로드 중이면 거부(토스트 `s_dl_delete_busy_toast`)하고, 심볼릭 링크는 링크만 지우며 대상은 따라가지 않고, 실제 디렉터리·특수 파일은 건드리지 않습니다. 삭제 뒤 pending 대화 상태(`updateNotesOpen`·`updateShaOpen`)를 지우고 오래된 `SmoothOS-*` APK·`.part`·`.dl`·`.prev`를 정리합니다(`UpdateFeed.cleanup`). 성공/실패 토스트 `s_dl_deleted_toast`·`s_dl_delete_failed_toast`.
+- **아이콘·터치:** `ic_info_outline.xml` 원형 ⓘ/`ic_close.xml` ×, 아코디언 헤더 행 전체 48dp 터치 유지, 실제 GitHub 302 `Location`(서명 쿼리 ~951자) 통과 라이브 검증.
+
+### ④ 심층 감사
+
+- **심볼릭 링크 NOFOLLOW (`Update.pendingApkSha`·`apkSigner`·`UpdateFeed.sha256File`):** 대기 APK의 SHA-256·서명 확인과 체크섬용 파일 해시가 링크를 따라가 임의의 대상 파일을 읽거나 해시할 수 있던 경로를 막았습니다(`isSymlinkNoFollow`·`isRegularNoFollow` 검사).
+- **1초마다 다시 해시하던 비용:** 대기 APK SHA-256을 경로·크기·수정 시각 키로 캐시(`pendingShaKey`/`pendingShaValue`)해, 매초 갱신되는 업데이트 카드에서 1MB APK를 초당 한 번씩 읽지 않게 했습니다.
+- **삭제·설치 시작 경합:** `deletePendingApk`의 busy 확인과 파일 정리(`cleanup`)를 `Update.install`이 busy를 세우는 것과 같은 `synchronized (Update.class)` 안으로 묶어, 방금 시작한 다운로드의 `.part`를 정리가 지우는 경합을 막았습니다.
+
 ## 0.5.6 (2026-12-29)
 
 `v0.5.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 56). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
