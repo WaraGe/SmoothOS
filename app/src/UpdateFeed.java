@@ -390,6 +390,71 @@ final class UpdateFeed {
 
     // ------------------------------------------------------------------ v0.4.5: APK download, retries, .part cleanup
 
+    /**
+     * v0.5.2 (PadCTS v1.3.12 · PadRemote v0.1.29 · PadFont v1.3.9 cross-patch): the whole budget of one APK download —
+     * up to 3 tries and the pauses between them — 3 minutes. Before, only each request had its own timeout, so a slow
+     * drip or a chain of retries could keep a download alive for many minutes.
+     */
+    static final int DOWNLOAD_TOTAL_MS = 180_000;
+
+    /** v0.5.2: the monotonic deadline of a download that started at `startNanos` (clamped so the addition never wraps). */
+    static long downloadDeadline(long startNanos) {
+        final long add = DOWNLOAD_TOTAL_MS * 1_000_000L;
+        return startNanos > Long.MAX_VALUE - add ? Long.MAX_VALUE : startNanos + add;
+    }
+
+    /** v0.5.2: true when `f` itself is a symbolic link (the link is never followed). */
+    static boolean isSymlinkNoFollow(File f) {
+        try {
+            return f != null && java.nio.file.Files.isSymbolicLink(f.toPath());
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** v0.5.2: true when `f` is a regular file without following links. */
+    static boolean isRegularNoFollow(File f) {
+        try {
+            return f != null && java.nio.file.Files.isRegularFile(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** v0.5.2: true when an entry exists at `f` (the link itself counts, its target is never followed). */
+    static boolean entryExists(File f) {
+        try {
+            return f != null && java.nio.file.Files.exists(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * v0.5.2 audit (PadCTS v1.3.12 parity): deletes only a regular, non-symlink file or the symbolic link itself —
+     * never follows a planted link and never touches a directory or special file.
+     */
+    static void deleteQuiet(File f) {
+        if (f == null) return;
+        try {
+            final java.nio.file.Path p = f.toPath();
+            if (java.nio.file.Files.isSymbolicLink(p)
+                    || java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                java.nio.file.Files.deleteIfExists(p);
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    /** v0.5.2: the same rule over the Fs seam (deletes a link itself or a regular file, skips directories/specials). */
+    static void deleteEntry(Fs fs, File f) {
+        if (fs == null || f == null) return;
+        try {
+            if (fs.isSymlink(f) || fs.isRegularNoFollow(f)) fs.delete(f);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     /** v0.4.5: what one APK download (one or several tries) produced for Update.install. */
     static final class Download {
         boolean ok;
@@ -453,22 +518,49 @@ final class UpdateFeed {
      */
     static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
             Redirects.Open open, Redirects.Rule rule, String refused, Progress progress) {
-        return downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused, progress, DISK_SPACE);
+        return downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused, progress, DISK_SPACE,
+                Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK);
     }
 
     static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
             Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Space space) {
+        return downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused, progress, space,
+                Redirects.NO_DEADLINE, Redirects.SYSTEM_CLOCK);
+    }
+
+    /**
+     * v0.5.2 (PadCTS v1.3.12 · PadRemote v0.1.29 cross-patch): the same try inside one download deadline (monotonic
+     * nanoTime; {@link Redirects#NO_DEADLINE} = none). Every hop/read timeout is capped by the time left and a spent
+     * budget stops before another connection with "timeout" instead of waiting out another full socket timeout. The
+     * `.dl` temp file is opened exclusively (CREATE_NEW) after removing any planted link or stale regular file
+     * without following it, so a symlink at that path can never redirect the write; failure cleanup follows the same
+     * regular-file/link-only rule (a directory or special file is never touched).
+     */
+    static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
+            Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Space space,
+            long deadlineNanos, Redirects.Clock clock) {
         final Download d = new Download();
         d.attempts = 1;
         if (part == null || maxBytes <= 0L) {
             d.why = "url";
             return d;
         }
+        final Redirects.Clock c = clock == null ? Redirects.SYSTEM_CLOCK : clock;
+        if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+            d.why = "timeout";
+            return d;
+        }
         final File tmp = new File(part.getPath() + ".dl");
         HttpURLConnection h = null;
         boolean moved = false;
         try {
-            h = Redirects.follow(url, wait, maxHops, open, rule, refused);
+            // v0.5.2 audit: a planted .dl link must not be followed — remove whatever sits there (the link itself or
+            // a stale regular file) without following it; refuse an undeletable entry (directory/special).
+            if (entryExists(tmp)) {
+                deleteQuiet(tmp);
+                if (entryExists(tmp)) throw new IOException("files");
+            }
+            h = Redirects.follow(url, wait, maxHops, open, rule, refused, deadlineNanos, c);
             final int code = h.getResponseCode();
             if (code != 200) {
                 d.why = "HTTP " + code;
@@ -486,13 +578,26 @@ final class UpdateFeed {
                     return d;
                 }
             }
+            final int readWait = Redirects.hopTimeout(wait, deadlineNanos, c);
+            if (readWait <= 0) {
+                d.why = "timeout";  // v0.5.2: the budget is spent before the body is read
+                return d;
+            }
+            h.setReadTimeout(readWait);
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             long n = 0;
             int last = -1;
-            try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+            try (InputStream in = h.getInputStream();
+                 OutputStream out = java.nio.file.Files.newOutputStream(tmp.toPath(),
+                         java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)) {
+                if (isSymlinkNoFollow(tmp) || !isRegularNoFollow(tmp)) throw new IOException("files");
                 final byte[] b = new byte[65536];
                 int k;
                 while ((k = in.read(b)) > 0) {
+                    if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                        d.why = "timeout";
+                        return d;
+                    }
                     if (n + (long) k > maxBytes) {
                         d.why = "too large";
                         return d;
@@ -526,6 +631,7 @@ final class UpdateFeed {
                     return d;
                 }
             }
+            // v0.5.2: a symlink at `part` is replaced as the link itself by rename(2) — its target is never written.
             java.nio.file.Files.move(tmp.toPath(), part.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             moved = true;
             d.ok = true;
@@ -536,11 +642,15 @@ final class UpdateFeed {
                 return d;
             }
             final String m = e.getMessage();
+            if ("files".equals(m)) {  // v0.5.2: a planted directory/special at the temp path keeps the short token
+                d.why = "files";
+                return d;
+            }
             d.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
             return d;
         } finally {
             if (h != null) h.disconnect();
-            if (!moved && tmp.exists()) tmp.delete();
+            if (!moved) deleteQuiet(tmp);
         }
     }
 
@@ -560,37 +670,71 @@ final class UpdateFeed {
     static Download downloadWithRetries(String url, File part, long maxBytes, String wantSha, int tries, int wait,
             int maxHops, Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Retry retry,
             Sleeper sleeper, Space space) {
+        // v0.5.2: one 3-minute budget for the whole retry loop (every production path gets it through prepareApk too)
+        return downloadWithRetries(url, part, maxBytes, wantSha, tries, wait, maxHops, open, rule, refused, progress,
+                retry, sleeper, space, downloadDeadline(System.nanoTime()), Redirects.SYSTEM_CLOCK);
+    }
+
+    /**
+     * v0.5.2 (PadCTS v1.3.12 · PadRemote v0.1.29 cross-patch): the same retries inside one deadline. Before, each try
+     * had its own socket timeouts only, so three tries plus a slow drip could run for minutes. Now a spent budget
+     * opens no further connection, a pause that would run past the deadline is not taken (the result becomes
+     * "timeout"), and cleanup of a failed download deletes only a regular file or the link itself.
+     */
+    static Download downloadWithRetries(String url, File part, long maxBytes, String wantSha, int tries, int wait,
+            int maxHops, Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Retry retry,
+            Sleeper sleeper, Space space, long deadlineNanos, Redirects.Clock clock) {
         final Download out = new Download();
         final int n = Math.max(1, tries);
-        for (int t = 1; t <= n; ++t) {
-            final int attempt = t;
-            final Download one = downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused,
-                    progress == null ? null : (percent, ignored) -> progress.at(percent, attempt), space);
-            out.attempts = t;
-            if (one.ok) {
-                out.ok = true;
-                out.bytes = one.bytes;
-                out.why = "";
-                return out;
-            }
-            out.why = one.why;
-            out.bytes = 0;
-            if (isSpace(one.why)) break;  // v0.4.7: free space does not grow by waiting
-            if (t < n) {
-                final long pause = 800L * t;
-                if (retry != null) retry.waiting(t, one.why, pause);
-                try {
-                    if (sleeper != null) sleeper.sleep(pause);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    out.why = "interrupted";
+        final Redirects.Clock c = clock == null ? Redirects.SYSTEM_CLOCK : clock;
+        try {
+            for (int t = 1; t <= n; ++t) {
+                if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
+                    out.why = "timeout";  // v0.5.2: no new connection once the download budget is spent
                     break;
                 }
+                final int attempt = t;
+                final Download one = downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused,
+                        progress == null ? null : (percent, ignored) -> progress.at(percent, attempt), space,
+                        deadlineNanos, c);
+                out.attempts = t;
+                if (one.ok) {
+                    out.ok = true;
+                    out.bytes = one.bytes;
+                    out.why = "";
+                    return out;
+                }
+                out.why = one.why;
+                out.bytes = 0;
+                if (isSpace(one.why)) break;  // v0.4.7: free space does not grow by waiting
+                if (t < n) {
+                    final long pause = 800L * t;
+                    if (deadlineNanos != Redirects.NO_DEADLINE
+                            && UpdateCheck.remainingMs(deadlineNanos, c.nanoTime()) <= pause) {
+                        out.why = "timeout";  // v0.5.2: the pause alone would spend the rest of the budget
+                        break;
+                    }
+                    if (retry != null) retry.waiting(t, one.why, pause);
+                    try {
+                        if (sleeper != null) sleeper.sleep(pause);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        out.why = "interrupted";
+                        break;
+                    }
+                }
             }
+        } catch (Error e) {
+            // v0.5.2 audit: an unchecked Error (OOM …) must not leave the temp files behind either.
+            if (part != null) {
+                deleteQuiet(part);
+                deleteQuiet(new File(part.getPath() + ".dl"));
+            }
+            throw e;
         }
-        if (part != null) {
-            part.delete();
-            new File(part.getPath() + ".dl").delete();
+        if (!out.ok && part != null) {
+            deleteQuiet(part);
+            deleteQuiet(new File(part.getPath() + ".dl"));
         }
         out.ok = false;
         return out;
@@ -620,6 +764,16 @@ final class UpdateFeed {
         String[] list(File dir);
 
         String canonical(File f) throws IOException;
+
+        /** v0.5.2: true when `f` itself is a symbolic link (never followed). */
+        default boolean isSymlink(File f) {
+            return UpdateFeed.isSymlinkNoFollow(f);
+        }
+
+        /** v0.5.2: true when `f` is a regular file without following links. */
+        default boolean isRegularNoFollow(File f) {
+            return UpdateFeed.isRegularNoFollow(f);
+        }
     }
 
     /** The real cache directory on the device. */
@@ -688,8 +842,12 @@ final class UpdateFeed {
     /**
      * v0.4.6 (moved out of Update.cleanup so the real code runs on the JVM over Fs): removes stale .part/.dl temp
      * files and leftovers of other versions inside `dir`, keeping the exact names given in `keep` (this version's
-     * APK, .prev, .part and .dl). A symlink that resolves outside `dir` is never followed. Returns how many files
-     * were deleted.
+     * APK, .prev, .part and .dl).
+     * v0.5.2 audit (PadCTS v1.3.12 parity): only this app's own names (SmoothOS-*) are touched — before, every
+     * "*.part" / "*.dl" / "*.prev" in the shared cache directory was deleted, even a file another part of the app
+     * owned. A directory or special file is skipped; a symbolic link is removed as the link itself (its target is
+     * never deleted or followed), while a regular file is deleted only when its canonical path is inside `dir`.
+     * Returns how many files were deleted.
      */
     static int cleanup(File dir, Fs fs, String... keep) {
         if (dir == null || fs == null) return 0;
@@ -707,10 +865,15 @@ final class UpdateFeed {
             boolean kept = false;
             if (keep != null) for (String k : keep) if (name.equals(k)) { kept = true; break; }
             if (kept) continue;
-            if (!(name.endsWith(".part") || name.endsWith(".dl") || name.endsWith(".prev")
-                    || (name.startsWith("SmoothOS-") && name.endsWith(".apk")))) continue;
+            if (!name.startsWith("SmoothOS-")) continue;  // v0.5.2: unrelated *.part/*.dl files are preserved
+            if (!(name.endsWith(".part") || name.endsWith(".dl") || name.endsWith(".prev") || name.endsWith(".apk"))) continue;
             final File f = new File(dir, name);
             try {
+                if (fs.isSymlink(f)) {
+                    if (fs.delete(f)) ++removed;  // deleting the link itself never touches its target
+                    continue;
+                }
+                if (!fs.isRegularNoFollow(f)) continue;  // directories and special files are never touched
                 if (fs.canonical(f).startsWith(base) && fs.delete(f)) ++removed;
             } catch (IOException | RuntimeException ignored) {
             }
@@ -806,6 +969,15 @@ final class UpdateFeed {
     static Prep prepareApk(File dir, String version, boolean shaListed, String wantSha, String url,
             long maxBytes, int tries, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
             Fs fs, Progress progress, Retry retry, Sleeper sleeper, Space space) {
+        // v0.5.2: one 3-minute download budget for the whole preparation (the production path gets it here)
+        return prepareApk(dir, version, shaListed, wantSha, url, maxBytes, tries, wait, maxHops, open, rule, refused,
+                fs, progress, retry, sleeper, space, downloadDeadline(System.nanoTime()), Redirects.SYSTEM_CLOCK);
+    }
+
+    /** v0.5.2: the same with the download deadline and time source handed in (the JVM test drives a fake clock). */
+    static Prep prepareApk(File dir, String version, boolean shaListed, String wantSha, String url,
+            long maxBytes, int tries, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
+            Fs fs, Progress progress, Retry retry, Sleeper sleeper, Space space, long deadlineNanos, Redirects.Clock clock) {
         final Prep p = new Prep();
         if (dir == null || fs == null) {
             p.why = "files";
@@ -831,21 +1003,26 @@ final class UpdateFeed {
         final File dl = new File(part.getPath() + ".dl");
         try {
             fs.mkdirs(dir);
+            // v0.5.2 audit: a symlinked cache directory would put the APK somewhere else — refuse it.
+            if (fs.isSymlink(dir)) {
+                p.why = "files";
+                return p;
+            }
             cleanup(dir, fs, apk.getName(), prev.getName(), part.getName(), dl.getName());
             if (fs.isFile(apk)) {
                 if (sha.isEmpty() && !shaListed && fs.length(apk) > 0L) {
                     // no checksum is published at all: a complete earlier download is reused as before (v0.4.7: an
                     // empty cache file is never a complete download and falls through to the discard below)
-                    fs.delete(part);
-                    fs.delete(dl);
+                    deleteEntry(fs, part);
+                    deleteEntry(fs, dl);
                     p.reused = true;
                     p.bytes = fs.length(apk);
                     p.ok = true;
                     return p;
                 }
                 if (!sha.isEmpty() && sha.equals(fs.sha256(apk))) {
-                    fs.delete(part);
-                    fs.delete(dl);
+                    deleteEntry(fs, part);
+                    deleteEntry(fs, dl);
                     p.reused = true;
                     p.bytes = fs.length(apk);
                     p.ok = true;
@@ -860,8 +1037,17 @@ final class UpdateFeed {
                 }
                 p.discarded = true;
             }
+            // v0.5.2 audit: a planted symlink or a directory at the .part path must not be used — remove a link
+            // itself or a stale regular file without following either, and refuse an entry that cannot be removed.
+            if (entryExists(part) || fs.isSymlink(part)) {
+                deleteEntry(fs, part);
+                if (entryExists(part) || fs.isSymlink(part)) {
+                    p.why = "files";
+                    return p;
+                }
+            }
             final Download got = downloadWithRetries(url, part, maxBytes, sha, tries, wait, maxHops, open, rule, refused,
-                    progress, retry, sleeper, space);
+                    progress, retry, sleeper, space, deadlineNanos, clock);
             p.attempts = got.attempts;  // v0.5.0: real try count for the download result line (success or last failure)
             if (!got.ok) {
                 p.why = got.why == null ? "" : got.why;
@@ -869,8 +1055,8 @@ final class UpdateFeed {
             }
             final String moved = commitDownloaded(fs, part, apk, prev);
             if (!moved.isEmpty()) {
-                fs.delete(part);
-                fs.delete(dl);
+                deleteEntry(fs, part);
+                deleteEntry(fs, dl);
                 p.why = moved;
                 return p;
             }
@@ -878,8 +1064,8 @@ final class UpdateFeed {
             p.ok = true;
             return p;
         } catch (RuntimeException e) {
-            fs.delete(part);
-            fs.delete(dl);
+            deleteEntry(fs, part);
+            deleteEntry(fs, dl);
             p.why = reasonOf(e);
             return p;
         }

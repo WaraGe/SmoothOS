@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400, DL_FILTER = 410;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -155,6 +155,11 @@ public class MainActivity extends Activity {
     private RadioGroup smoothUpdFilter;
     private int updFilterSel = 0;
     private boolean updFilterReady;
+    // v0.5.2: the same filter chips and a [받기 이력 비우기] button for the recent download history
+    private RadioGroup smoothDlFilter;
+    private int dlFilterSel = 0;
+    private boolean dlFilterReady;
+    private Button smoothDlHistClear;
     private Button smoothUpdDiagCopy, smoothUpdDiagShare;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
@@ -209,6 +214,7 @@ public class MainActivity extends Activity {
         loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
         loadTextDrafts();  // v0.4.2: pending package-name / app-search drafts come back too
         updFilterSel = Update.historyFilter();  // v0.5.1: the chosen update-history filter survives a process restart
+        dlFilterSel = Update.downloadFilter();  // v0.5.2: the chosen download-history filter survives a process restart
         build();
         wake(getIntent());
     }
@@ -1317,6 +1323,24 @@ public class MainActivity extends Activity {
         Ui.gap(smoothUpdHistClear, 4);
         smoothUpdHistClear.setVisibility(View.GONE);
         smoothUpdHistClear.setOnClickListener(v -> confirmClearUpdateHistory());
+        // v0.5.2: the download history gets the same 전체/성공/실패 filter chips and its own [받기 이력 비우기] button.
+        smoothDlFilter = Ui.choice(this, f7, DL_FILTER, 13f,
+                UpdateHistory.filterLabel(UpdateHistory.FILTER_ALL, 0), UpdateHistory.filterLabel(UpdateHistory.FILTER_OK, 0),
+                UpdateHistory.filterLabel(UpdateHistory.FILTER_FAIL, 0));
+        smoothDlFilter.setOnCheckedChangeListener((g, id) -> {
+            if (id < DL_FILTER || id > DL_FILTER + 2) return;
+            final int chosen = id - DL_FILTER;
+            if (chosen == dlFilterSel) return;
+            dlFilterSel = chosen;
+            if (dlFilterReady) {
+                Update.saveDownloadFilter(dlFilterSel);
+                refreshSmooth();
+            }
+        });
+        smoothDlHistClear = Ui.button(this, f7, Lang.f("s_dl_hist_clear", 0), false);
+        Ui.gap(smoothDlHistClear, 4);
+        smoothDlHistClear.setVisibility(View.GONE);
+        smoothDlHistClear.setOnClickListener(v -> confirmClearDownloadHistory());
         // v0.5.0: the update-card diagnostic buttons — [진단 복사] / [진단 공유] on the masked unified diagnostic report
         // (check records up to 5 + summary + next action + download result + install result, ACTION_SEND, no new permission).
         final LinearLayout updDiagRow = Ui.actions(this, f7);
@@ -1357,6 +1381,8 @@ public class MainActivity extends Activity {
         // v0.5.0: restore the chosen filter chip without a refresh during the build, then arm the listener.
         if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         updFilterReady = true;
+        if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);  // v0.5.2
+        dlFilterReady = true;
     }
 
     /** v0.0.7: compact 48 dp ? button that opens the opaque glossary dialog for one term. */
@@ -1911,6 +1937,23 @@ public class MainActivity extends Activity {
         }, Lang.s("s_cancel"));
     }
 
+    /** v0.5.2: clears only the recent download history and its saved filter, after an opaque confirmation with the count. */
+    private void confirmClearDownloadHistory() {
+        final int n = Update.downloadHistory().size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_dl_hist_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_dl_hist_clear_q"), Lang.f("s_dl_hist_clear_msg", n), Lang.s("s_hist_clear_btn"), () -> {
+            final int removed = Update.clearDownloadHistory(getApplicationContext());
+            dlFilterSel = UpdateHistory.FILTER_ALL;
+            Update.saveDownloadFilter(dlFilterSel);
+            if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+            Toast.makeText(this, Lang.f("s_dl_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
+    }
+
     /** v0.0.9: clears only the saved Doctor snapshots, after an opaque confirmation that states the count. */
     private void confirmClearHistory() {
         final int n = ColorOs.historyEntries(this).size();
@@ -2060,9 +2103,12 @@ public class MainActivity extends Activity {
         return Vrr.stateReport(reportInputs());
     }
 
-    /** v0.1.1: sends the masked 120Hz status report to another app (ACTION_SEND text/plain; no new permission). */
+    /** v0.5.1: sends the masked 120Hz status report to another app (ACTION_SEND text/plain; no new permission).
+     *  v0.5.2: the same versioned subject/header policy and no-share-app notice as the update diagnostics share. */
     private void shareReport() {
-        shareText(Lang.s("s_report_share_subject"), Vrr.mask(statusReport()), Lang.s("s_report_share"));
+        final String rep = Vrr.mask(statusReport());
+        shareText(UpdateHistory.reportShareSubject(Update.VERSION),
+                UpdateHistory.reportShareBody(Update.VERSION, rep), Lang.s("s_report_share"));
     }
 
     /**
@@ -2109,7 +2155,7 @@ public class MainActivity extends Activity {
     private void shareUpdateDiagnostics() {
         final String report = updateDiagnostics();
         shareText(UpdateHistory.diagShareSubject(Update.VERSION),
-                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory()),
+                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory(), Update.downloadHistory()),
                 Lang.s("s_upd_diag_share"));
     }
 
@@ -2123,6 +2169,20 @@ public class MainActivity extends Activity {
             final String label = UpdateHistory.filterLabel(i, counts[i]);
             Ui.say(chip, label);
             final String cd = UpdateHistory.filterDescription(i, label, updFilterSel == i);
+            if (!cd.contentEquals(String.valueOf(chip.getContentDescription()))) chip.setContentDescription(cd);
+        }
+    }
+
+    /** v0.5.2: refreshes the three download-filter chip labels/counts and their TalkBack state (only when changed). */
+    private void updateDlFilterChips(int[] counts) {
+        if (smoothDlFilter == null || smoothDlFilter.getChildCount() < 3 || counts == null || counts.length < 3) return;
+        for (int i = 0; i < 3; ++i) {
+            final android.view.View v = smoothDlFilter.getChildAt(i);
+            if (!(v instanceof TextView)) continue;
+            final TextView chip = (TextView) v;
+            final String label = UpdateHistory.filterLabel(i, counts[i]);
+            Ui.say(chip, label);
+            final String cd = Lang.s("s_dl_filter_a11y") + ", " + UpdateHistory.filterDescription(i, label, dlFilterSel == i);
             if (!cd.contentEquals(String.valueOf(chip.getContentDescription()))) chip.setContentDescription(cd);
         }
     }
@@ -2666,7 +2726,14 @@ public class MainActivity extends Activity {
         final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
         // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
-        final String updDownload = Update.downloadHistoryBlock();
+        // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
+        final java.util.List<UpdateHistory.DownloadRecord> dlRecords = Update.downloadHistory();
+        if (dlRecords.isEmpty() && dlFilterSel != UpdateHistory.FILTER_ALL) {
+            dlFilterSel = UpdateHistory.FILTER_ALL;
+            Update.saveDownloadFilter(dlFilterSel);
+            if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+        }
+        final String updDownload = UpdateHistory.downloadHistoryBlock(dlRecords, dlFilterSel);
         if (!updDownload.isEmpty()) up += "\n" + updDownload;
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
@@ -2683,6 +2750,17 @@ public class MainActivity extends Activity {
         // v0.5.0: the filter chips follow the stored counts (whole history, not the filtered view) and hide with no history.
         updateUpdFilterChips(UpdateHistory.filterCounts(updRecords));
         if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty());
+        // v0.5.2: the download-history chips and clear button behave the same way.
+        if (smoothDlHistClear != null) {
+            final boolean hasDl = !dlRecords.isEmpty();
+            Ui.show(smoothDlHistClear, hasDl);
+            final boolean dlClearable = hasDl && !Update.checking && !Update.busy;
+            smoothDlHistClear.setEnabled(dlClearable);
+            smoothDlHistClear.setAlpha(dlClearable ? 1f : .45f);
+            if (hasDl) Ui.say(smoothDlHistClear, Lang.f("s_dl_hist_clear", dlRecords.size()));
+        }
+        updateDlFilterChips(UpdateHistory.downloadCounts(dlRecords));
+        if (smoothDlFilter != null) Ui.show(smoothDlFilter, !dlRecords.isEmpty());
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that
@@ -3602,7 +3680,7 @@ public class MainActivity extends Activity {
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
         final String appHistory = UpdateHistory.historyCard(Update.checkHistory(), updFilterSel);  // v0.5.0: same filter chip as the update card
-        final String appDownload = Update.downloadHistoryBlock();  // v0.5.1: recent download history on the app card
+        final String appDownload = UpdateHistory.downloadHistoryBlock(Update.downloadHistory(), dlFilterSel);  // v0.5.2: same filter chip as the update card
         final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
                 : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + UpdateHistory.reasonText(Update.why) : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
@@ -3678,7 +3756,7 @@ public class MainActivity extends Activity {
         final boolean waiting = Update.waiting();
         final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
-        final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend
+        final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend (home card has no filter chips)
         Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);

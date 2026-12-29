@@ -655,3 +655,15 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v051`(23,671검사 — 23,308 → +363), `UpdateFeedTest` 389검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,420참조 · 151클래스), 448문장.
 - **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(release/engine-3 `6f69420`, release/engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`·v1.1.6·GPL-3.0, LTPO-X-COS `e4eaa58`·v1.0.5, OShin `252c35a`·v17.1.3955, ColorX `35bc25f`·v1.1, Macyear `162e84d`, dsk66625 `b76df70`, Kangmori v1.3.2, OneOS `9c8fb94`·v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5.
 - **v0.5.1 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.2 (2026-12-29): 받기 이력 필터·비우기·공유 정책 통일·다운로드 3분 예산·심층 감사
+
+- **받기 이력 필터·비우기 (`UpdateHistory`·`Update`·`MainActivity`):** `KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter"`, `downloadCounts`·`downloadFiltered`·`downloadEffectiveFilter`·`downloadFilterEmpty`·`downloadFilterStateLine`·`downloadHistoryBlock(records, filter)`, `Update.downloadFilter`·`saveDownloadFilter`·`clearDownloadHistory`, `MainActivity` `smoothDlFilter`·`DL_FILTER`·`smoothDlHistClear`·`confirmClearDownloadHistory`·`updateDlFilterChips`. 필터는 불릿만 거르고 403/429 추이 줄은 전체 기록 기준.
+- **공유 정책 통일 (`UpdateHistory`·`MainActivity`):** `downloadShareLine`(최신 결과·추이, 6개 언어 `s_upd_diag_dl_header`·`s_dl_rate_none`), `diagShareBody(version, report, filter, records, downloads)` 두 번째 머리말 줄, `reportShareSubject`·`reportShareBody`(120Hz 보고서 공유 제목/머리말, `s_report_share_subject_v`·`s_report_share_header_v`), 공유 앱 없음 안내는 `s_share_none_copied` 하나로 통일.
+- **교차 패치 (`PadCTS v1.3.12`·`PadRemote v0.1.29`·`PadFont v1.3.9`):** `UpdateFeed.DOWNLOAD_TOTAL_MS = 180_000`·`downloadDeadline`·`UpdateCheck.expired`(나노초 정확·뺄셈 넘침 가드)·`remainingNanos`, `downloadApk`/`downloadWithRetries`/`prepareApk` 마감 전달·홉/읽기 제한 축소·예산 소진 시 `timeout`, `.dl` `CREATE_NEW` 배타 생성, `Fs.isSymlink`/`isRegularNoFollow`·`deleteQuiet`·`deleteEntry`, `cleanup`은 `SmoothOS-*` 파일만(무관한 `*.part`/`*.dl` 보존, 링크는 링크만 삭제), 심링크 캐시 디렉터리 거부, `UpdateHistory.maskTokens`(멱등, `sanitizeError`가 클립 전에 적용)·`timeoutBudgetLabel`(시간 초과 (16초 예산)).
+- **심층 감사:** `recordDownload`↔`clearDownloadHistory` read-modify-write를 `Update.class` 동기화로 직렬화, 360dp·1.15× 버튼 폭 예산(6개 언어 ≤ 328dp), 공유 머리말 200자 클립, 필터 블록 줄 수·빈 상태 문구 회귀 검사.
+- **회귀:** `VrrTest v052`(24,054검사 — 23,671 → +383), `UpdateFeedTest` 433검사(389 → +44), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,526참조 · 151클래스), 448문장, 44 plans equal.
+- **해외 동향(2026-12-29 21:45 재확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개 유지로 변동 없음. 나머지 저장소는 v0.5.1이 같은 날 21:23 KST에 재확인한 결과(변동 없음)와 동일합니다.
+- **v0.5.2 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

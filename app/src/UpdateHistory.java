@@ -35,6 +35,8 @@ final class UpdateHistory {
     static final String KEY_HISTORY_FILTER = "update_history_filter";
     /** v0.5.1: recent download-result history (up to MAX_DOWNLOAD_RECORDS, newest first). */
     static final String KEY_DOWNLOAD_HISTORY = "download_history";
+    /** v0.5.2: persisted filter choice of the download history ("1" success, "2" failure; absent = all). */
+    static final String KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter";
     static final int MAX_DOWNLOAD_RECORDS = 3;
     /**
      * v0.5.1: stored download history longer than this is damaged and not read. The worst valid value is three
@@ -109,14 +111,17 @@ final class UpdateHistory {
 
     /**
      * One safe line of failure reason: escape sequences, controls and FORMAT characters go through
-     * Vrr.sanitizeReleaseNotes, newlines/tabs and space runs fold to a single space, and the result is clipped to
-     * MAX_ERROR_CHARS characters. Never null.
+     * Vrr.sanitizeReleaseNotes, newlines/tabs and space runs fold to a single space, tokens and signatures are
+     * masked by {@link #maskTokens(String)} and the result is clipped to MAX_ERROR_CHARS characters. Never null.
      */
     static String sanitizeError(String raw) {
         if (raw == null) return "";
         // cap the input first (a hostile exception message may be huge), then strip escapes/controls/FORMAT chars
         final String bounded = raw.length() > 4096 ? raw.substring(0, 4096) : raw;
-        final String clean = Vrr.sanitizeReleaseNotes(bounded, 0).replace('\n', ' ').trim();
+        // v0.5.2 cross-patch (PadCTS v1.3.12 · PadRemote v0.1.29 · PadFont v1.3.9): tokens and signatures are
+        // masked before the card line or report can show them, and before the field clip so a token in the middle
+        // is masked as a whole instead of being cut in half and left half-readable.
+        final String clean = maskTokens(Vrr.sanitizeReleaseNotes(bounded, 0).replace('\n', ' ').trim());
         final StringBuilder b = new StringBuilder(Math.min(clean.length(), MAX_ERROR_CHARS + 8));
         boolean space = false;
         for (int i = 0; i < clean.length(); ++i) {
@@ -136,6 +141,19 @@ final class UpdateHistory {
             s = s.substring(0, end).trim() + "\u2026";
         }
         return s;
+    }
+
+    /**
+     * v0.5.2 cross-patch (PadCTS v1.3.12 · PadRemote v0.1.29 · PadFont v1.3.9): masks tokens and signatures in a
+     * failure reason so the card, the history bullet and the diagnostics report never show a credential — GitHub
+     * tokens (ghp_/gho_/…/github_pat_), Authorization / X-Api-Key header values, a bare Bearer token, URL user:pass
+     * credentials and secret-looking query/form parameter values (token, access_token, sig, signature, key, password…).
+     * Delegates to {@link Vrr#mask(String)}, which already covers those rules and runs them to a fixed point, so
+     * masking is idempotent: maskTokens(maskTokens(x)).equals(maskTokens(x)). Never null.
+     */
+    static String maskTokens(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        return Vrr.mask(raw);
     }
 
     /** Reads the stored history (newest first, at most MAX_RECORDS). A damaged or tampered value is an empty list. */
@@ -339,7 +357,7 @@ final class UpdateHistory {
             case REASON_SERVER: return Lang.f("s_upd_reason_server", httpCode(clean));
             case REASON_HTTP: return Lang.f("s_upd_reason_http", httpCode(clean));
             case REASON_OFFLINE: return Lang.s("s_upd_reason_offline");
-            case REASON_TIMEOUT: return Lang.s("s_upd_reason_timeout");
+            case REASON_TIMEOUT: return timeoutBudgetLabel();
             case REASON_TLS: return Lang.s("s_upd_reason_tls");
             case REASON_RELEASE: return Lang.s("s_upd_reason_release");
             case REASON_URL: return Lang.s("s_upd_reason_url");
@@ -357,6 +375,14 @@ final class UpdateHistory {
             case REASON_DIGEST: return Lang.s("s_dl_reason_digest");
             default: return clean;
         }
+    }
+
+    /**
+     * v0.5.2 cross-patch: the localized timeout reason with the whole-check time budget — "시간 초과 (16초 예산)".
+     * Read from {@link UpdateCheck#TOTAL_MS} so the label can never disagree with the real budget.
+     */
+    static String timeoutBudgetLabel() {
+        return Lang.f("s_upd_reason_timeout_budget", UpdateCheck.TOTAL_MS / 1000);
     }
 
     /**
@@ -642,6 +668,14 @@ final class UpdateHistory {
      * summary, one line) above the masked report. "" when the report itself is empty (no empty share).
      */
     static String diagShareBody(String version, String report, int filter, List<Record> records) {
+        return diagShareBody(version, report, filter, records, null);
+    }
+
+    /**
+     * v0.5.2: the same share body with one more header line for the recent download history (newest result and
+     * 403/429 trend, {@link #downloadShareLine}) when there is any download record.
+     */
+    static String diagShareBody(String version, String report, int filter, List<Record> records, List<DownloadRecord> downloads) {
         final String rep = report == null ? "" : report.trim();
         if (rep.isEmpty()) return "";
         final String v = safeVersion(version);
@@ -653,7 +687,23 @@ final class UpdateHistory {
             final String sum = summaryLine(all);
             if (!sum.isEmpty()) header.append(" \u00b7 ").append(clipLine(sum));
         }
+        final String dl = downloadShareLine(downloads);
+        if (!dl.isEmpty()) header.append('\n').append(clipLine(dl));
         return header + "\n\n" + rep;
+    }
+
+    /** v0.5.2: the share subject of the 120Hz status report — the same versioned subject policy as the diagnostics. */
+    static String reportShareSubject(String version) {
+        final String v = safeVersion(version);
+        return Lang.f("s_report_share_subject_v", v.isEmpty() ? "?" : v);
+    }
+
+    /** v0.5.2: the share body of the 120Hz status report — one versioned header line above the masked report; "" when empty. */
+    static String reportShareBody(String version, String report) {
+        final String rep = report == null ? "" : report.trim();
+        if (rep.isEmpty()) return "";
+        final String v = safeVersion(version);
+        return Lang.f("s_report_share_header_v", v.isEmpty() ? "?" : v) + "\n\n" + rep;
     }
 
     /** v0.5.1: a clean, short version string for the share subject and header (never raw stored text). */
@@ -836,20 +886,88 @@ final class UpdateHistory {
      * three records are a title + bullet lines + the 403/429 rate-limit trend when present. "" when none.
      */
     static String downloadHistoryBlock(List<DownloadRecord> records) {
+        return downloadHistoryBlock(records, FILTER_ALL);
+    }
+
+    /**
+     * v0.5.2: the download-history card block for one filter chip — the same UX as the check history. Only the
+     * matching bullets are shown (or the filter's empty-state note); the 403/429 trend line always looks at the
+     * whole history, so a filter never hides a worsening rate limit. One record with 전체 keeps the v0.5.0 single
+     * result line. "" when there is no valid record at all.
+     */
+    static String downloadHistoryBlock(List<DownloadRecord> records, int filter) {
         final List<DownloadRecord> all = keptDownloads(records);
         if (all.isEmpty()) return "";
-        if (all.size() == 1) {
-            final DownloadRecord r = all.get(0);
+        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final List<DownloadRecord> show = downloadFiltered(all, f);
+        if (show.isEmpty()) return downloadFilterEmpty(f);
+        if (all.size() == 1 && f == FILTER_ALL) {
+            final DownloadRecord r = show.get(0);
             return downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
         }
-        final StringBuilder b = new StringBuilder(Lang.f("s_dl_history_title", all.size()));
-        for (DownloadRecord r : all) {
+        final StringBuilder b = new StringBuilder(Lang.f("s_dl_history_title", show.size()));
+        for (DownloadRecord r : show) {
             b.append('\n').append('\u2022').append(' ')
                     .append(downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts));
         }
         final String trend = rateLimitTrend(all);
         if (!trend.isEmpty()) b.append('\n').append(trend);
         return b.toString();
+    }
+
+    /** v0.5.2: counts over the shown download history — { all, success, failure } (never more than MAX_DOWNLOAD_RECORDS). */
+    static int[] downloadCounts(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        int ok = 0;
+        for (DownloadRecord r : all) if (r.ok) ++ok;
+        return new int[]{all.size(), ok, all.size() - ok};
+    }
+
+    /** v0.5.2: the valid download records that match one filter chip (FILTER_ALL / FILTER_OK / FILTER_FAIL), order kept. */
+    static List<DownloadRecord> downloadFiltered(List<DownloadRecord> records, int filter) {
+        final List<DownloadRecord> out = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
+        for (DownloadRecord r : keptDownloads(records)) {
+            if (filter == FILTER_OK && !r.ok) continue;
+            if (filter == FILTER_FAIL && r.ok) continue;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** v0.5.2: the filter really in effect for the download history — with no valid record at all it is always 전체. */
+    static int downloadEffectiveFilter(List<DownloadRecord> records, int filter) {
+        if (keptDownloads(records).isEmpty()) return FILTER_ALL;
+        return filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+    }
+
+    /** v0.5.2: the empty-state sentence of one download filter chip; "" for FILTER_ALL. */
+    static String downloadFilterEmpty(int filter) {
+        if (filter == FILTER_OK) return Lang.s("s_dl_filter_none_ok");
+        if (filter == FILTER_FAIL) return Lang.s("s_dl_filter_none_fail");
+        return "";
+    }
+
+    /** v0.5.2: the report line of the chosen download filter chip with its count; "" when no download history. */
+    static String downloadFilterStateLine(int filter, List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int[] counts = downloadCounts(all);
+        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2] : counts[0];
+        return Lang.f("s_dl_filter_state", filterLabel(f, count));
+    }
+
+    /**
+     * v0.5.2: the share header line of the recent download history — the newest result and the 403/429 trend ("한도
+     * 응답 없음" when no limit hit). "" when there is no download record.
+     */
+    static String downloadShareLine(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        final DownloadRecord n = all.get(0);
+        final String latest = Lang.s(n.ok ? "s_download_ok" : "s_download_failed") + " \u00b7 " + Vrr.time(n.atMs);
+        final String trend = rateLimitTrend(all);
+        return Lang.f("s_upd_diag_dl_header", latest, trend.isEmpty() ? Lang.s("s_dl_rate_none") : trend);
     }
 
     /**

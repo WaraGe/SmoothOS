@@ -1,5 +1,50 @@
 # 변경 내역
 
+## 0.5.2 (2026-12-29)
+
+`v0.5.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 52). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 받기 이력 필터·비우기 (`UpdateHistory`, `Update`, `MainActivity`, `Lang`)
+
+- **전체/성공/실패 필터 칩:** 받기 이력 3건에도 확인 기록과 같은 필터 칩(`smoothDlFilter`·`DL_FILTER`)을 두고, 선택은 `download_history_filter`에 저장해 재시작 후에도 유지합니다(`UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER`, `downloadCounts`, `downloadFiltered`, `downloadEffectiveFilter`, `downloadHistoryBlock(records, filter)`, `Update.downloadFilter`·`saveDownloadFilter`). 기록이 0건이거나 비우면 `전체`로 돌아가고 저장된 선택도 지웁니다.
+- **필터는 불릿만 거르고 추이 줄은 전체 기준:** 필터를 바꿔도 `한도 응답 추이` 줄은 전체 기록으로 계산합니다(확인 기록의 요약 줄과 같은 정책). 필터별 빈 상태 안내는 `성공한 받기 기록이 없습니다.` / `실패한 받기 기록이 없습니다.`(6개 언어 `s_dl_filter_none_ok`·`s_dl_filter_none_fail`).
+- **[받기 이력 비우기] 확인 창:** 저장된 받기 이력(배열과 v0.4.9/v0.5.0 단일 결과 키)과 저장된 필터 선택을 건수 확인 창 뒤에 지웁니다(`Update.clearDownloadHistory`, `MainActivity.confirmClearDownloadHistory`, 6개 언어 `s_dl_hist_clear*`·`s_dl_hist_none`). 확인 기록의 `[기록 비우기]`는 이력 자체를 지우지 않는 진단 상태 유지 정책 그대로입니다.
+- **TalkBack:** 받기 이력 칩 설명은 `받기 이력 필터`(6개 언어 `s_dl_filter_a11y`) + 라벨 + 선택 상태(`filterDescription`)로 읽힙니다.
+
+### ② 공유 템플릿 정리 (`UpdateHistory`, `MainActivity`, `Lang`)
+
+- **[진단 공유] 머리말에 받기 이력 요약 한 줄:** `diagShareBody(version, report, filter, records, downloads)`가 조회 기록 줄 아래에 `받기 이력: 최근 받기 완료 · 12-29 21:10:00 · 한도 응답 추이: 403 → 429 → 정상 · 해소`(한도 응답이 없으면 `한도 응답 없음`, 6개 언어 `s_upd_diag_dl_header`·`s_dl_rate_none`) 한 줄을 더합니다(`downloadShareLine`). 받기 이력이 없으면 예전 한 줄 머리말 그대로입니다.
+- **120Hz 상태 보고서 공유 통일:** `shareReport()`도 진단 공유와 같은 정책으로 버전이 들어간 제목(`reportShareSubject` → `SmoothOS v0.5.2 120Hz 상태 보고서`, 6개 언어 `s_report_share_subject_v`)과 머리말 한 줄(`reportShareBody` → 같은 제목 + 빈 줄 + 마스킹된 보고서, `s_report_share_header_v`)을 붙이고, 공유 앱이 없으면 같은 `공유 앱이 없어 복사했습니다`(`s_share_none_copied`) 안내로 복사합니다. 보고서가 비면 공유 시트를 열지 않습니다.
+
+### ③ 교차 패치 (`PadCTS v1.3.12` · `PadRemote v0.1.29` · `PadFont v1.3.9`)
+
+- **다운로드 전체 3분 예산:** `UpdateFeed.DOWNLOAD_TOTAL_MS = 180_000`, `downloadDeadline(startNanos)`(덧셈 넘침 `Long.MAX_VALUE` 포화), `UpdateCheck.expired(deadlineNanos, nowNanos)` 나노초 정확 판정 + `remainingNanos` 뺄셈 넘침 가드. `downloadApk`/`downloadWithRetries`/`prepareApk`가 한 마감 시각을 넘겨받아 홉·읽기 제한 시간을 남은 예산으로 줄이고(`Redirects.hopTimeout`), 예산이 다하면 새 연결 없이 `timeout`, 재시도 쉼이 예산을 넘으면 다음 시도 없이 `timeout`입니다. 신뢰성: 이전 `remainingMs` 판정은 밀리초 절단 때문에 마감 1 ns 전에도 만료로 봤습니다.
+- **심링크 안전 `.part`/`.dl` 정리:** `UpdateFeed.Fs.isSymlink`·`isRegularNoFollow` 기본 메서드, `deleteQuiet`·`deleteEntry`(일반 파일 또는 링크 자체만 삭제, 디렉터리·특수 파일 불간섭), `.dl`은 `CREATE_NEW` 배타 생성 후 링크/일반 파일 확인, `prepareApk`는 심링크된 캐시 디렉터리·`.part` 자리의 디렉터리를 `files`로 거부합니다. `cleanup`은 이 앱 이름(`SmoothOS-*`)만 지워 **무관한 `*.part`/`*.dl` 파일을 보존**하고 링크는 링크만 삭제합니다. `Update.install` 실패 정리도 `deleteQuiet`로 통일했습니다.
+- **토큰 마스킹·(16초 예산) 라벨:** `UpdateHistory.maskTokens`(GitHub 토큰, Authorization/Bearer, URL user:pass, 비밀 쿼리 파라미터; `Vrr.mask` 고정점 규칙에 위임해 멱등)를 `sanitizeError`가 카드·불릿·보고서에 닿기 전에 적용합니다. 시간 초과 사유는 `시간 초과 (16초 예산)`(`timeoutBudgetLabel`, `UpdateCheck.TOTAL_MS / 1000`, 6개 언어 `s_upd_reason_timeout_budget`)으로 표시합니다.
+- **실제 GitHub 302 `Location` 통과 라이브 검증 유지** (아래 검증 참고).
+
+### ④ 심층 감사
+
+- `recordDownload`(히스토리 배열 read-modify-write)와 `clearDownloadHistory`를 `Update.class` 동기화로 묶어 받기 완료와 [받기 이력 비우기]가 겹칠 때 지운 기록이 되살아나지 않게 했습니다(v0.5.1 확인 기록 경합 수정과 같은 규칙).
+- 실패 사유가 필드 120자 클립 전에 마스킹되도록 `sanitizeError` 순서를 잡아, 경계에 걸린 토큰이 반쪽만 보이지 않게 했습니다.
+- 360dp·1.15× 예산: 새 버튼·라벨 폭(6개 언어 `s_dl_hist_clear`·`s_dl_filter_a11y` ≤ 328dp), 공유 머리말 줄 200자 클립, 다운로드 필터 블록 줄 수(제목+불릿+추이)와 빈 상태 문구를 고정했습니다.
+- 해외 ColorOS 17/OPD2515 동향은 v0.5.1 확인 이후 변동 없습니다(상류 qoqoqi `2eb63c9`·PR #68/#66/#55 열림, tryptz v1.1.6, LTPO-X-COS v1.0.5, OShin v17.1.3955, ColorX v1.1, OneOS v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5; OPD2515 중국 최신 `17.0.2.300(CN01)` 유지 권장).
+- 참고 스킬 5종(ponytail·security-audit·impeccable·taste-skill·ECC): 공용 `UpdateFeed`·`UpdateHistory` 한 곳 수정, 라이프사이클·경합·심링크 경로 점검, 새 장식 없음, 값 옆에 상태·추이, 경계마다 회귀 검사 추가.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **24,054검사**(v0.5.1 23,671 → +383, 신규 `v052` 포함), `UpdateFeedTest` **433검사**(389 → +44), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok, 6개 언어 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 52 / versionName 0.5.2, 권한 9개 그대로.
+- 라이브 프로브·자산·SHA-256은 릴리스 후 이 문서와 CHANGELOG에 기록합니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.5.2` · versionCode `52` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.5.2.apk` + `SmoothOS-0.5.2.apk.sha256`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+
 ## 0.5.1 (2026-12-29)
 
 `v0.5.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 51). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

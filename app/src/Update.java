@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.1";
+    static final String VERSION = "0.5.2";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -389,13 +389,15 @@ public class Update extends JobService {
             final long ms = elapsedMs >= 0L && elapsedMs <= UpdateHistory.MAX_DURATION_MS ? elapsedMs : -1L;
             final int tries = attempts >= 0 && attempts <= UpdateHistory.MAX_ATTEMPTS ? attempts : 0;
             final android.content.SharedPreferences p = prefs(c);
-            final String prev = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
-            p.edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
-                    .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
-                    .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries)
-                    .putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,
-                            UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries))
-                    .apply();
+            synchronized (Update.class) {  // v0.5.2 audit: no read-modify-write of the download history crosses clearDownloadHistory
+                final String prev = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
+                p.edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
+                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
+                        .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries)
+                        .putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,
+                                UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries))
+                        .apply();
+            }
         } catch (RuntimeException ignored) {
             // a preference failure must never turn a finished download into a crash
         }
@@ -449,6 +451,55 @@ public class Update extends JobService {
     /** v0.5.1: the recent download history block for the unified diagnostic report ("" when none). */
     static String downloadHistoryReportBlock() {
         return UpdateHistory.downloadHistoryReportBlock(downloadHistory());
+    }
+
+    /**
+     * v0.5.2: the persisted download-history filter chip (All / Success / Failed) — always All when there is no valid
+     * download history (an empty or cleared history resets the choice). Never throws.
+     */
+    static int downloadFilter() {
+        if (Link.prefs == null) return UpdateHistory.FILTER_ALL;
+        try {
+            final int f = UpdateHistory.filterFromStored(Link.prefs.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, ""));
+            return UpdateHistory.downloadEffectiveFilter(downloadHistory(), f);
+        } catch (RuntimeException e) {
+            return UpdateHistory.FILTER_ALL;
+        }
+    }
+
+    /** v0.5.2: stores the chosen download filter chip; All removes the key so the default leaves no setting behind. */
+    static void saveDownloadFilter(int filter) {
+        if (Link.prefs == null) return;
+        try {
+            final String v = UpdateHistory.filterStored(filter);
+            if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER).apply();
+            else Link.prefs.edit().putString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, v).apply();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * v0.5.2: forgets the recent download history (the array and the v0.4.9/v0.5.0 single-result keys) and the saved
+     * download filter choice, after the count-confirmed dialog. [기록 비우기] for the check history keeps it (diagnostics
+     * state); this is its own button. Serialised with recordDownload on Update.class. Returns the number removed.
+     */
+    static int clearDownloadHistory(Context c) {
+        if (c == null) return 0;
+        try {
+            final android.content.SharedPreferences p = prefs(c);
+            synchronized (Update.class) {
+                final int n = downloadHistory().size();
+                p.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY)
+                        .remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
+                        .remove(UpdateHistory.KEY_DOWNLOAD_MSG).remove(UpdateHistory.KEY_DOWNLOAD_MS)
+                        .remove(UpdateHistory.KEY_DOWNLOAD_TRY)
+                        .remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER)
+                        .apply();
+                return n;
+            }
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     /**
@@ -652,10 +703,11 @@ public class Update extends JobService {
                 problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence, not a raw ko/en reason
                 recordDownload(app, false, why, elapsedMs(startedNanos), Math.max(0, attempt));
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
+                // v0.5.2 audit: only a regular file or the link itself is removed (never a directory/special).
                 try {
                     final File part = new File(dir, UpdateFeed.partName(v));
-                    part.delete();
-                    new File(part.getPath() + ".dl").delete();
+                    UpdateFeed.deleteQuiet(part);
+                    UpdateFeed.deleteQuiet(new File(part.getPath() + ".dl"));
                 } catch (RuntimeException ignored) {
                 }
                 busy = false;

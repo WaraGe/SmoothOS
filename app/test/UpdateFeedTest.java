@@ -970,8 +970,11 @@ public class UpdateFeedTest {
                 cfs.write(PART46 + ".dl", "keep-dl");
                 cfs.write("SmoothOS-0.4.5.apk", "old-apk");
                 cfs.write("SmoothOS-0.4.5.apk.prev", "old-prev");
-                cfs.write("stale.part", "old-part");
-                cfs.write("stale.dl", "old-dl");
+                // v0.5.2: only this app's own temp files are cleaned — an unrelated *.part / *.dl stays
+                cfs.write("SmoothOS-0.4.5.apk.part", "old-part");
+                cfs.write("SmoothOS-0.4.5.apk.part.dl", "old-dl");
+                cfs.write("stale.part", "unrelated-part");
+                cfs.write("stale.dl", "unrelated-dl");
                 cfs.write("notes.txt", "unrelated");
                 cfs.write("other.apk", "unrelated-apk-name");
                 // a symlink-like entry resolving outside the cache directory (must never be followed/deleted)
@@ -980,12 +983,20 @@ public class UpdateFeedTest {
                 java.nio.file.Files.write(outside, "outside-data".getBytes(StandardCharsets.UTF_8));
                 cfs.write("SmoothOS-evil.apk", "link-placeholder");
                 cfs.outside.put("SmoothOS-evil.apk", outside.toFile().getCanonicalPath());
+                // v0.5.2: a real symbolic link at a SmoothOS-* temp name is removed as the link itself (its target is
+                // never touched), and a directory with an own name is skipped (never deleted as a file)
+                java.nio.file.Files.createSymbolicLink(cfs.file("SmoothOS-link.apk.part").toPath(), outside);
+                java.nio.file.Files.createDirectory(cfs.file("SmoothOS-dir.apk").toPath());
                 final int removed = UpdateFeed.cleanup(clRoot.toFile(), cfs, APK46, PREV46, PART46, PART46 + ".dl");
-                is(removed, 4, "cleanup removes the four old leftovers (other version APK/.prev, stale .part/.dl) and skips the outside-pointing entry");
+                is(removed, 5, "v0.5.2 cleanup removes the four old leftovers plus the planted symlink (as the link) and skips the directory and outside-pointing entry");
                 yes(cfs.has(APK46) && cfs.has(PREV46) && cfs.has(PART46) && cfs.has(PART46 + ".dl"), "cleanup keeps the exact keep names");
-                yes(!cfs.has("SmoothOS-0.4.5.apk") && !cfs.has("SmoothOS-0.4.5.apk.prev") && !cfs.has("stale.part") && !cfs.has("stale.dl"), "other versions and temp files are removed");
+                yes(!cfs.has("SmoothOS-0.4.5.apk") && !cfs.has("SmoothOS-0.4.5.apk.prev") && !cfs.has("SmoothOS-0.4.5.apk.part") && !cfs.has("SmoothOS-0.4.5.apk.part.dl"), "other versions and own temp files are removed");
+                yes(cfs.has("stale.part") && cfs.has("stale.dl"), "v0.5.2 audit: unrelated *.part / *.dl files are preserved");
                 yes(cfs.has("notes.txt") && cfs.has("other.apk"), "unrelated files are kept");
-                yes(cfs.has("SmoothOS-evil.apk"), "a link resolving outside the cache directory is not followed");
+                yes(cfs.has("SmoothOS-evil.apk"), "a regular file resolving outside the cache directory is not followed");
+                yes(!java.nio.file.Files.exists(cfs.file("SmoothOS-link.apk.part").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && java.nio.file.Files.isRegularFile(outside), "the planted symlink is removed as the link itself, target untouched");
+                yes(java.nio.file.Files.exists(cfs.file("SmoothOS-dir.apk").toPath()) && cfs.file("SmoothOS-dir.apk").isDirectory(), "v0.5.2 audit: a directory with an own name is never deleted");
                 yes(java.nio.file.Files.exists(outside), "the outside file is untouched");
                 is(UpdateFeed.cleanup(null, cfs, APK46), 0, "cleanup with a null dir removes nothing");
                 is(UpdateFeed.cleanup(clRoot.toFile(), null, APK46), 0, "cleanup with a null filesystem removes nothing");
@@ -1235,6 +1246,120 @@ public class UpdateFeedTest {
             java.nio.file.Files.deleteIfExists(part.toPath());
             java.nio.file.Files.deleteIfExists(dl.toPath());
             java.nio.file.Files.deleteIfExists(tmpDir);
+
+            // 17) v0.5.2: 3-minute download budget, nanosecond-exact expired, symlink-safe .part/.dl handling
+            is(UpdateFeed.DOWNLOAD_TOTAL_MS, 180_000, "v0.5.2 DOWNLOAD_TOTAL_MS is 3 minutes");
+            is(UpdateFeed.downloadDeadline(1_000L), 180_000_000_000L + 1_000L, "downloadDeadline adds 3 minutes in nanos");
+            is(UpdateFeed.downloadDeadline(Long.MAX_VALUE - 5L), Long.MAX_VALUE, "downloadDeadline is clamped instead of wrapping");
+            is(UpdateFeed.downloadDeadline(Long.MIN_VALUE), Long.MIN_VALUE + 180_000_000_000L, "no negative wrap for a negative start");
+            yes(!UpdateCheck.expired(Redirects.NO_DEADLINE, Long.MAX_VALUE), "NO_DEADLINE never expires");
+            yes(!UpdateCheck.expired(Long.MAX_VALUE, Long.MAX_VALUE), "Long.MAX_VALUE deadline never expires");
+            yes(!UpdateCheck.expired(1_000_000_000L, 999_999_999L), "v0.5.2: 1 ns before the deadline is NOT expired (was expired with ms truncation)");
+            yes(UpdateCheck.expired(1_000_000_000L, 1_000_000_000L), "exactly at the deadline is expired");
+            yes(UpdateCheck.expired(1_000_000_000L, 1_000_000_001L), "1 ns after the deadline is expired");
+            yes(UpdateCheck.expired(-5L, 0L), "a deadline before zero expires at 0");
+            yes(!UpdateCheck.expired(Long.MAX_VALUE - 10L, Long.MIN_VALUE + 10L), "opposite-side subtraction overflow does not report expired");
+            yes(UpdateCheck.expired(Long.MIN_VALUE + 10L, Long.MAX_VALUE - 10L), "opposite-side subtraction overflow reports expired");
+            is(UpdateCheck.remainingNanos(1_000L, 0L), 1_000L, "remainingNanos keeps nanosecond precision");
+            is(UpdateCheck.remainingNanos(1_000L, 1_000L), 0L, "remainingNanos is 0 at the deadline");
+            is(UpdateCheck.remainingNanos(1_000L, 2_000L), 0L, "remainingNanos never goes negative");
+            is(UpdateCheck.remainingNanos(1L, Long.MIN_VALUE), Long.MAX_VALUE, "remainingNanos overflow saturates instead of wrapping negative");
+            is(UpdateCheck.remainingNanos(Long.MAX_VALUE - 1L, Long.MIN_VALUE + 1L), Long.MAX_VALUE, "remainingNanos overflow saturates instead of going negative");
+
+            final java.nio.file.Path bRoot = java.nio.file.Files.createTempDirectory("smoothos-budget-");
+            try {
+                final FakeFs bfs = new FakeFs(bRoot);
+                s.on("/safe/apk/good.apk", 200, null, apkText);
+
+                // an already spent budget makes no connection and reports timeout
+                s.seen.clear();
+                UpdateFeed.Download dB0 = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", bfs.file("SmoothOS-9.9.9.apk.part"),
+                        1024, apkHex, 3000, 5, UpdateFeedTest::open, rule, "refused", null, UpdateFeed.DISK_SPACE, -1L, () -> 0L);
+                no(dB0.ok, "an expired download budget fails");
+                is(dB0.why, "timeout", "an expired download budget reports timeout");
+                is(s.seen.size(), 0, "no request is made with a spent download budget");
+                no(bfs.has("SmoothOS-9.9.9.apk.part") || bfs.has("SmoothOS-9.9.9.apk.part.dl"), "no file is left by an expired budget");
+
+                // downloadWithRetries: first 500, then the remaining budget (100 ms) is less than the 800 ms pause ->
+                // stops as timeout without a second request and without a retry callback
+                final java.io.File bPart = bfs.file("SmoothOS-9.9.9.apk.part");
+                s.onSeq("/safe/apk/always500.apk", FakeServer.reply(500, "x"));
+                final long[] bNow = {1_000_000_000L};
+                final List<String> bRetry = new ArrayList<>();
+                final List<String> bPauses = new ArrayList<>();
+                UpdateFeed.Download dB1 = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500.apk", bPart, 1024, null, 3,
+                        3000, 5, UpdateFeedTest::open, rule, "refused", null, (att, w, p) -> bRetry.add(att + ":" + w),
+                        ms -> bPauses.add(String.valueOf(ms)), UpdateFeed.DISK_SPACE, 1_000_000_000L + 100_000_000L, () -> bNow[0]);
+                no(dB1.ok, "a download whose pause would pass the budget fails");
+                is(dB1.why, "timeout", "v0.5.2: a pause that would spend the rest of the budget reports timeout");
+                is(dB1.attempts, 1, "only one try ran before the budget stopped the retries");
+                is(bRetry.size() + bPauses.size(), 0, "no retry callback or pause is taken past the budget");
+                no(bfs.has("SmoothOS-9.9.9.apk.part") || bfs.has("SmoothOS-9.9.9.apk.part.dl"), "no .part/.dl survives a budget timeout");
+
+                // a generous fake deadline succeeds on try 1
+                bNow[0] = 1_000_000_000L;
+                UpdateFeed.Download dB2 = UpdateFeed.downloadWithRetries(base + "/safe/apk/good.apk", bPart, 1024, apkHex, 3,
+                        3000, 5, UpdateFeedTest::open, rule, "refused", null, null, null, UpdateFeed.DISK_SPACE,
+                        1_000_000_000L + 180_000_000_000L, () -> bNow[0]);
+                yes(dB2.ok && dB2.attempts == 1, "a download inside the 3-minute budget succeeds: " + dB2.why);
+                yes(bfs.has("SmoothOS-9.9.9.apk.part") && !bfs.has("SmoothOS-9.9.9.apk.part.dl"), "the successful try leaves only the part file");
+
+                // a planted symlink at the .part path and at the .dl path must not be followed: the outside target is
+                // never written/truncated, the link is replaced by the real file
+                final java.nio.file.Path outFile = java.nio.file.Files.createTempFile("smoothos-out-target-", ".txt");
+                java.nio.file.Files.write(outFile, "OUTSIDE".getBytes(StandardCharsets.UTF_8));
+                final java.io.File linkPart = bfs.file("SmoothOS-link.apk.part");
+                java.nio.file.Files.createSymbolicLink(linkPart.toPath(), outFile);
+                final java.io.File linkDl = new java.io.File(linkPart.getPath() + ".dl");
+                java.nio.file.Files.createSymbolicLink(linkDl.toPath(), outFile);
+                UpdateFeed.Download dB3 = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", linkPart, 1024, apkHex, 3000, 5,
+                        UpdateFeedTest::open, rule, "refused", null);
+                yes(dB3.ok, "a download with planted .part/.dl symlinks succeeds: " + dB3.why);
+                is(new String(java.nio.file.Files.readAllBytes(outFile), StandardCharsets.UTF_8), "OUTSIDE",
+                        "v0.5.2 audit: the symlink targets are never written or truncated");
+                yes(java.nio.file.Files.isRegularFile(linkPart.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && !java.nio.file.Files.isSymbolicLink(linkPart.toPath())
+                        && new String(java.nio.file.Files.readAllBytes(linkPart.toPath()), StandardCharsets.UTF_8).equals(apkText),
+                        "the .part slot ends as a regular file holding the APK");
+                no(bfs.has("SmoothOS-link.apk.part.dl") || java.nio.file.Files.exists(linkDl.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS),
+                        "the planted .dl link is gone");
+
+                // a directory at the .dl path is refused as "files" and left untouched
+                final java.io.File dirDl = new java.io.File(bfs.file("SmoothOS-dirlink.apk.part").getPath() + ".dl");
+                java.nio.file.Files.createDirectory(dirDl.toPath());
+                UpdateFeed.Download dB4 = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", bfs.file("SmoothOS-dirlink.apk.part"),
+                        1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null);
+                is(dB4.why, "files", "v0.5.2 audit: a directory at the .dl path is refused instead of being deleted");
+                yes(java.nio.file.Files.isDirectory(dirDl.toPath()), "the directory at the .dl path is untouched");
+
+                // prepareApk refuses a symlinked cache directory (the APK would land somewhere else)
+                final java.nio.file.Path realDir = java.nio.file.Files.createTempDirectory("smoothos-real-updates-");
+                final java.io.File linkDir = bfs.file("updates-link");
+                java.nio.file.Files.createSymbolicLink(linkDir.toPath(), realDir);
+                s.on("/safe/prep/SmoothOS-0.4.6.apk", 200, null, apk46Text);
+                s.seen.clear();
+                UpdateFeed.Prep pLinkDir = UpdateFeed.prepareApk(linkDir, VER46, true, apk46Hex, base + "/safe/prep/SmoothOS-0.4.6.apk",
+                        1024, 1, 3000, 5, UpdateFeedTest::open, rule, "r", bfs, null, null, null, UpdateFeed.DISK_SPACE,
+                        1_000_000_000L + 180_000_000_000L, () -> 1_000_000_000L);
+                no(pLinkDir.ok, "a symlinked cache directory is refused");
+                is(pLinkDir.why, "files", "the symlinked cache directory reason");
+                is(s.seen.size(), 0, "no request is made into a symlinked cache directory");
+                yes(java.nio.file.Files.isDirectory(realDir) && realDir.toFile().list().length == 0, "nothing was written into the symlink target");
+
+                // prepareApk passes the budget down: a spent deadline fails before any request with timeout
+                s.seen.clear();
+                UpdateFeed.Prep pSpent = UpdateFeed.prepareApk(bfs.dir, VER46, true, apk46Hex, base + "/safe/prep/SmoothOS-0.4.6.apk",
+                        1024, 3, 3000, 5, UpdateFeedTest::open, rule, "r", bfs, null, null, null, UpdateFeed.DISK_SPACE,
+                        -1L, () -> 0L);
+                no(pSpent.ok, "prepareApk fails with a spent download budget");
+                is(pSpent.why, "timeout", "prepareApk carries the budget timeout reason");
+                is(s.seen.size(), 0, "prepareApk opens no connection once the 3-minute budget is spent");
+
+                deleteTree(realDir);
+                java.nio.file.Files.deleteIfExists(outFile);
+            } finally {
+                deleteTree(bRoot);
+            }
         }
         System.out.println("update feed ok (" + checks + " checks)");
     }

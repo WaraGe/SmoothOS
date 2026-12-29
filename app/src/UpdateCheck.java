@@ -36,9 +36,31 @@ final class UpdateCheck {
 
     /** v0.4.8: the milliseconds left until `deadlineNanos` at `nowNanos` (0 when spent; never negative). */
     static long remainingMs(long deadlineNanos, long nowNanos) {
+        return remainingNanos(deadlineNanos, nowNanos) / 1_000_000L;
+    }
+
+    /**
+     * v0.5.2 (PadCTS v1.3.12 · PadRemote v0.1.29 · PadFont v1.3.9 cross-patch): the nanoseconds left until
+     * `deadlineNanos` at `nowNanos` (0 when spent; never negative), safe against subtraction overflow: a deadline and
+     * a clock on opposite sides of the long range are compared directly instead of trusting the wrapped difference.
+     */
+    static long remainingNanos(long deadlineNanos, long nowNanos) {
+        if (deadlineNanos == Long.MAX_VALUE) return Long.MAX_VALUE;
         final long left = deadlineNanos - nowNanos;
-        if (left <= 0L) return 0L;
-        return left / 1_000_000L;
+        if (((deadlineNanos ^ nowNanos) & (deadlineNanos ^ left)) < 0) {
+            return deadlineNanos > nowNanos ? Long.MAX_VALUE : 0L;
+        }
+        return left <= 0L ? 0L : left;
+    }
+
+    /**
+     * v0.5.2: whether `deadlineNanos` has truly passed at `nowNanos`, judged to the nanosecond (the old check went
+     * through the millisecond-truncated remainingMs, so 1 ns before the deadline already counted as expired).
+     * {@link Redirects#NO_DEADLINE} (= Long.MAX_VALUE) is never expired; the subtraction is overflow-guarded.
+     */
+    static boolean expired(long deadlineNanos, long nowNanos) {
+        if (deadlineNanos == Long.MAX_VALUE) return false;
+        return remainingNanos(deadlineNanos, nowNanos) == 0L;
     }
 
     /** v0.4.8: whether a retry attempt is worth starting after the pause — only while the budget outlives the pause. */
