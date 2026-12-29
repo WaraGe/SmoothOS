@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.2";
+    static final String VERSION = "0.5.3";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -47,9 +47,30 @@ public class Update extends JobService {
     static volatile boolean busy, checking;
     static volatile String problem = "", why = "", checked = "";
     static volatile int progress = -1, attempt = 0; // progress -1 idle, else 0..100
+    /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
+    static volatile Thread downloadWorker;
+    /** v0.5.3: set by cancelDownload() before the worker starts so a cancel pressed early is never lost. */
+    static volatile boolean cancelRequested;
 
     static boolean waiting() {
         return android.os.SystemClock.elapsedRealtime() < waitingUntil;
+    }
+
+    /**
+     * v0.5.3 (PadCTS v1.3.12 · PadGuard v0.3.5 cross-patch): [다운로드 취소] — remembers the request and interrupts the
+     * download worker. The retry pause (Thread.sleep) wakes at once, the body/redirect loops see Thread.isInterrupted()
+     * and stop with "interrupted" (never retried), and the card shows the neutral cancellation notice. A press before
+     * the worker starts is remembered in cancelRequested and the worker interrupts itself on its first line. Returns
+     * true when a download was in flight.
+     */
+    static boolean cancelDownload() {
+        synchronized (Update.class) {
+            if (!busy) return false;
+            cancelRequested = true;
+            final Thread w = downloadWorker;
+            if (w != null) w.interrupt();
+            return true;
+        }
     }
 
     static void cancelOld(Context c) {
@@ -385,14 +406,15 @@ public class Update extends JobService {
         try {
             final long now = System.currentTimeMillis();
             if (now <= 0L || now > UpdateHistory.MAX_AT_MS) return;
-            final String msg = ok ? "" : UpdateHistory.sanitizeError(why);
+            // v0.5.3: `msg` is the raw reason; UpdateHistory derives both the 120-char card error and the 400-char detail
+            final String msg = ok ? "" : why;
             final long ms = elapsedMs >= 0L && elapsedMs <= UpdateHistory.MAX_DURATION_MS ? elapsedMs : -1L;
             final int tries = attempts >= 0 && attempts <= UpdateHistory.MAX_ATTEMPTS ? attempts : 0;
             final android.content.SharedPreferences p = prefs(c);
             synchronized (Update.class) {  // v0.5.2 audit: no read-modify-write of the download history crosses clearDownloadHistory
                 final String prev = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
                 p.edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
-                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
+                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, UpdateHistory.sanitizeError(msg)).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
                         .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, tries)
                         .putString(UpdateHistory.KEY_DOWNLOAD_HISTORY,
                                 UpdateHistory.appendDownload(prev, ok, now, msg, ms, tries))
@@ -627,6 +649,7 @@ public class Update extends JobService {
             waitingUntil = 0;
             progress = 0;
             attempt = 0;
+            cancelRequested = false;  // v0.5.3: a fresh download starts uncancelled
         }
         problem = "";
         final Context app = c.getApplicationContext();
@@ -639,7 +662,10 @@ public class Update extends JobService {
             final long startedNanos = System.nanoTime();  // v0.5.0: elapsed time of this attempt for the download result line
             final File dir = new File(app.getCacheDir(), "updates");
             final File apk = new File(dir, UpdateFeed.apkName(v));
+            UpdateFeed.Prep prep = null;  // v0.5.3: the real try count for the download record even when an exception ends the worker
             try {
+                // v0.5.3: a cancel pressed before the worker started is remembered and stops it on its first line.
+                if (cancelRequested) Thread.currentThread().interrupt();
                 // v0.0.6 audit: check the stored addresses again before fetching (they came from an allowlisted release,
                 // but the download path must not trust a stored value blindly).
                 final String url = downloadUrl(prefs(app).getString("latestApkUrl", ""));
@@ -670,17 +696,31 @@ public class Update extends JobService {
                 // v0.4.6: directory setup, cleanup, cache reuse / corrupt-cache discard, the retry loop, size cap,
                 // checksum, .dl/.part cleanup and the .prev backup / restore all live in pure-Java
                 // UpdateFeed.prepareApk (pinned by UpdateFeedTest on a fake filesystem and a local fake server).
-                final UpdateFeed.Prep prep = UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK, 3, 15000,
+                prep = UpdateFeed.prepareApk(dir, v, needSha, expectSha, url, MAX_APK, 3, 15000,
                         Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url", UpdateFeed.DISK_FS,
                         (p, a) -> {
-                            attempt = a;
-                            progress = p;
+                            if (!cancelRequested) {  // v0.5.3: a late progress after [다운로드 취소] never overwrites the card
+                                attempt = a;
+                                progress = p;
+                            }
                         },
-                        (a, why, pause) -> {
-                            attempt = a + 1;  // v0.5.0: the next try is under way (a failed try number + 1)
-                            problem = UpdateHistory.reasonText(why);  // v0.4.9: six-language reason during a retry
+                        new UpdateFeed.Retry() {
+                            @Override public void waiting(int a, String why, long pause) {
+                                if (!cancelRequested) {
+                                    attempt = a + 1;  // v0.5.0: the next try is under way (a failed try number + 1)
+                                    problem = UpdateHistory.reasonText(why);  // v0.4.9: six-language reason during a retry
+                                }
+                            }
+
+                            @Override public void retrying(int retry, int total, String why, long pause) {
+                                if (!cancelRequested) {  // v0.5.3: the retry notice (retry 1/2) instead of the raw reason
+                                    attempt = retry + 1;
+                                    progress = 0;
+                                    problem = Lang.f("s_dl_retry_notice", retry, total);
+                                }
+                            }
                         },
-                        android.os.SystemClock::sleep);
+                        Thread::sleep);  // v0.5.3: an interruptible pause — [다운로드 취소] wakes it at once
                 attempt = prep.attempts;  // v0.5.0: 0 for a reused cache, 1..tries for a real download (incl. the last try)
                 if (!prep.ok) {
                     // v0.4.7 audit: a full cache volume is said honestly instead of a raw ENOSPC message, and the
@@ -699,9 +739,14 @@ public class Update extends JobService {
                     UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)));
                 }
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
-                final String why = UpdateHistory.sanitizeError(e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage());
-                problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence, not a raw ko/en reason
-                recordDownload(app, false, why, elapsedMs(startedNanos), Math.max(0, attempt));
+                final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
+                // v0.5.3: a user cancel is a neutral notice (not a failure), and the recorded try count is the real one
+                // from the download loop — a retry cancelled during its pause must not be counted as tried.
+                final boolean canceled = cancelRequested || "interrupted".equals(why);
+                if (canceled) problem = Lang.s("s_dl_canceled");
+                else problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence
+                recordDownload(app, false, canceled ? "interrupted" : why, elapsedMs(startedNanos),
+                        prep != null ? prep.attempts : Math.max(0, attempt));
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 // v0.5.2 audit: only a regular file or the link itself is removed (never a directory/special).
                 try {
@@ -712,8 +757,17 @@ public class Update extends JobService {
                 }
                 busy = false;
                 progress = -1;
+            } finally {
+                Thread.interrupted();  // v0.5.3: clear the flag [다운로드 취소] set, so it never leaks into the next download
+                synchronized (Update.class) {
+                    if (downloadWorker == Thread.currentThread()) downloadWorker = null;
+                    cancelRequested = false;
+                }
             }
         }, "smoothos-download");
+        synchronized (Update.class) {
+            if (busy) downloadWorker = worker;  // v0.5.3: cancelDownload() can reach it even before start()
+        }
         try {
             worker.start();
         } catch (RuntimeException | Error e) {  // v0.1.2 audit: busy must never stay true (dead update button)
@@ -721,6 +775,10 @@ public class Update extends JobService {
             recordDownload(app, false, "download", -1L, 0);
             busy = false;
             progress = -1;
+            synchronized (Update.class) {
+                downloadWorker = null;
+                cancelRequested = false;
+            }
         }
     }
 

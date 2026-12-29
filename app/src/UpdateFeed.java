@@ -421,6 +421,57 @@ final class UpdateFeed {
         }
     }
 
+    /** v0.5.3 (PadCTS v1.3.12 · PadGuard v0.3.5 parity): failure token of a downloaded file whose APK structure is wrong. */
+    static final String INTEGRITY = "integrity";
+
+    /**
+     * v0.5.3: lightweight APK structure check on the finished .part — a regular file opened without following links, at
+     * least an end-of-central-directory record (22 bytes), the PK\u0003\u0004 local-file magic and non-empty
+     * AndroidManifest.xml and classes.dex entries. The whole check reads one NOFOLLOW stream, so a file swapped for a
+     * link between the check and the open cannot pass.
+     */
+    static boolean isIntactApk(File file) {
+        if (file == null || isSymlinkNoFollow(file) || !isRegularNoFollow(file)) return false;
+        try {
+            final java.nio.file.Path path = file.toPath();
+            if (java.nio.file.Files.size(path) < 22L) return false;
+            try (InputStream raw = java.nio.file.Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                 java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw)) {
+                in.mark(4);
+                final byte[] magic = new byte[4];
+                int read = 0;
+                while (read < 4) {
+                    final int k = in.read(magic, read, 4 - read);
+                    if (k < 0) return false;
+                    read += k;
+                }
+                in.reset();
+                if (magic[0] != 'P' || magic[1] != 'K' || magic[2] != 3 || magic[3] != 4) return false;
+                boolean manifest = false, dex = false;
+                try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(in)) {
+                    java.util.zip.ZipEntry e;
+                    while ((!manifest || !dex) && (e = zip.getNextEntry()) != null) {
+                        final String name = e.getName();
+                        final boolean isManifest = "AndroidManifest.xml".equals(name);
+                        final boolean isDex = "classes.dex".equals(name);
+                        if (!isManifest && !isDex) continue;
+                        if (isManifest) {
+                            if (manifest) continue;
+                        } else if (dex) {
+                            continue;
+                        }
+                        if (zip.read() < 0) continue;  // an empty entry does not count
+                        if (isManifest) manifest = true;
+                        else dex = true;
+                    }
+                }
+                return manifest && dex;
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     /** v0.5.2: true when an entry exists at `f` (the link itself counts, its target is never followed). */
     static boolean entryExists(File f) {
         try {
@@ -471,6 +522,15 @@ final class UpdateFeed {
     /** v0.4.5: called after a failed try right before the pause (try number, reason, pause in ms). */
     interface Retry {
         void waiting(int attempt, String why, long pauseMs);
+
+        /**
+         * v0.5.3 (PadCTS v1.3.12 · PadGuard v0.3.5 cross-patch): the same moment with the retry number (1..total) and
+         * the total retries (tries - 1), so the card can say "다시 시도 1/2 — 다시 내려받는 중…". The default keeps
+         * every older 3-argument callback working unchanged.
+         */
+        default void retrying(int retry, int total, String why, long pauseMs) {
+            waiting(retry, why, pauseMs);
+        }
     }
 
     /** v0.4.5: the pause between download tries (Update passes SystemClock::sleep; tests record the pauses). */
@@ -550,6 +610,10 @@ final class UpdateFeed {
             d.why = "timeout";
             return d;
         }
+        if (Thread.currentThread().isInterrupted()) {  // v0.5.3: a cancel before the try never opens a connection
+            d.why = "interrupted";
+            return d;
+        }
         final File tmp = new File(part.getPath() + ".dl");
         HttpURLConnection h = null;
         boolean moved = false;
@@ -564,6 +628,10 @@ final class UpdateFeed {
             final int code = h.getResponseCode();
             if (code != 200) {
                 d.why = "HTTP " + code;
+                return d;
+            }
+            if (Thread.currentThread().isInterrupted()) {  // v0.5.3: cancel pressed while waiting for the response
+                d.why = "interrupted";
                 return d;
             }
             final long declared = h.getContentLengthLong();
@@ -594,6 +662,10 @@ final class UpdateFeed {
                 final byte[] b = new byte[65536];
                 int k;
                 while ((k = in.read(b)) > 0) {
+                    if (Thread.currentThread().isInterrupted()) {  // v0.5.3: [다운로드 취소] stops the body read
+                        d.why = "interrupted";
+                        return d;
+                    }
                     if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
                         d.why = "timeout";
                         return d;
@@ -631,6 +703,12 @@ final class UpdateFeed {
                     return d;
                 }
             }
+            // v0.5.3 (PadCTS v1.3.12 · PadGuard v0.3.5 parity): only a file with the ZIP magic and non-empty
+            // AndroidManifest.xml + classes.dex is committed; a truncated or non-APK body never replaces the APK slot.
+            if (!isIntactApk(tmp)) {
+                d.why = INTEGRITY;
+                return d;
+            }
             // v0.5.2: a symlink at `part` is replaced as the link itself by rename(2) — its target is never written.
             java.nio.file.Files.move(tmp.toPath(), part.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             moved = true;
@@ -644,6 +722,10 @@ final class UpdateFeed {
             final String m = e.getMessage();
             if ("files".equals(m)) {  // v0.5.2: a planted directory/special at the temp path keeps the short token
                 d.why = "files";
+                return d;
+            }
+            if ("interrupted".equals(m)) {  // v0.5.3: the redirect/read loop's own interrupt keeps the short token
+                d.why = "interrupted";
                 return d;
             }
             d.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
@@ -689,6 +771,11 @@ final class UpdateFeed {
         final Redirects.Clock c = clock == null ? Redirects.SYSTEM_CLOCK : clock;
         try {
             for (int t = 1; t <= n; ++t) {
+                if (Thread.currentThread().isInterrupted()) {  // v0.5.3: a cancel stops before any further try
+                    out.why = "interrupted";
+                    out.attempts = t - 1;
+                    break;
+                }
                 if (UpdateCheck.expired(deadlineNanos, c.nanoTime())) {
                     out.why = "timeout";  // v0.5.2: no new connection once the download budget is spent
                     break;
@@ -707,6 +794,7 @@ final class UpdateFeed {
                 out.why = one.why;
                 out.bytes = 0;
                 if (isSpace(one.why)) break;  // v0.4.7: free space does not grow by waiting
+                if ("interrupted".equals(one.why)) break;  // v0.5.3: a user cancel is never retried
                 if (t < n) {
                     final long pause = 800L * t;
                     if (deadlineNanos != Redirects.NO_DEADLINE
@@ -714,11 +802,15 @@ final class UpdateFeed {
                         out.why = "timeout";  // v0.5.2: the pause alone would spend the rest of the budget
                         break;
                     }
-                    if (retry != null) retry.waiting(t, one.why, pause);
+                    if (retry != null) retry.retrying(t, n - 1, one.why, pause);  // v0.5.3: the retry number and total for the retry notice
                     try {
                         if (sleeper != null) sleeper.sleep(pause);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                        out.why = "interrupted";
+                        break;
+                    }
+                    if (Thread.currentThread().isInterrupted()) {  // v0.5.3: interrupted during the pause
                         out.why = "interrupted";
                         break;
                     }
@@ -1010,7 +1102,9 @@ final class UpdateFeed {
             }
             cleanup(dir, fs, apk.getName(), prev.getName(), part.getName(), dl.getName());
             if (fs.isFile(apk)) {
-                if (sha.isEmpty() && !shaListed && fs.length(apk) > 0L) {
+                // v0.5.3: a cached APK is reused only when it still has the APK structure (isIntactApk) — a truncated
+                // or non-APK cache without a published checksum used to be handed to the installer as it was.
+                if (sha.isEmpty() && !shaListed && fs.length(apk) > 0L && isIntactApk(apk)) {
                     // no checksum is published at all: a complete earlier download is reused as before (v0.4.7: an
                     // empty cache file is never a complete download and falls through to the discard below)
                     deleteEntry(fs, part);
@@ -1020,7 +1114,7 @@ final class UpdateFeed {
                     p.ok = true;
                     return p;
                 }
-                if (!sha.isEmpty() && sha.equals(fs.sha256(apk))) {
+                if (!sha.isEmpty() && sha.equals(fs.sha256(apk)) && isIntactApk(apk)) {
                     deleteEntry(fs, part);
                     deleteEntry(fs, dl);
                     p.reused = true;

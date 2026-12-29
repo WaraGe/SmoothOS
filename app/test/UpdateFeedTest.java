@@ -367,6 +367,22 @@ public class UpdateFeedTest {
     private static final String PREV46 = UpdateFeed.prevName(VER46);
     private static final String PART46 = UpdateFeed.partName(VER46);
 
+    /**
+     * v0.5.3: a 253-byte minimal APK (stored ZIP: PK\3\4 magic, non-empty AndroidManifest.xml and classes.dex) whose
+     * every byte is < 0x80, so it round-trips through UTF-8 as a String like the older text fixtures did.
+     */
+    private static final String ASCII_APK = hexText(
+            "504b030414000000000000002100385f430e0a0000000a00000013000000416e64726f69644d616e69666573742e786d6c"
+            + "4d414e49464553542122504b0304140000000000000021007d121a6e09000000090000000b000000636c61737365732e646578"
+            + "44455844415441212c504b0102140014000000000000002100385f430e0a0000000a000000130000000000000000000000000000000000416e64726f69644d616e69666573742e786d6c504b01021400140000000000000021007d121a6e09000000090000000b000000000000000000000000003b000000636c61737365732e646578504b050600000000020002007a0000006d0000000000");
+
+    /** v0.5.3: two hex digits per char (all bytes < 0x80) back into a String. */
+    private static String hexText(String hex) {
+        final StringBuilder b = new StringBuilder(hex.length() / 2);
+        for (int i = 0; i + 1 < hex.length(); i += 2) b.append((char) Integer.parseInt(hex.substring(i, i + 2), 16));
+        return b.toString();
+    }
+
     public static void main(String[] a) throws Exception {
         try (FakeServer s = new FakeServer()) {
             final String base = "http://127.0.0.1:" + s.port();
@@ -691,7 +707,7 @@ public class UpdateFeedTest {
             final java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("smoothos-apk-");
             final java.io.File part = tmpDir.resolve("SmoothOS-9.9.9.apk.part").toFile();
             final java.io.File dl = new java.io.File(part.getPath() + ".dl");
-            final String apkText = "PK-fake-apk-bytes-0123456789";
+            final String apkText = ASCII_APK;
             final byte[] apkBytes = apkText.getBytes(StandardCharsets.UTF_8);
             final String apkHex = UpdateFeed.sha256Hex(apkBytes);
             final List<String> progressSeen = new ArrayList<>();
@@ -777,13 +793,15 @@ public class UpdateFeedTest {
             is(got.why, "interrupted");
             is(got.attempts, 1);
             no(part.exists() || dl.exists(), "an interrupted download leaves no file");
+            yes(Thread.currentThread().isInterrupted(), "v0.5.3: the interrupted try keeps the flag set for the worker's finally to clear");
+            Thread.interrupted();  // the fixture runs on the test thread; clear what the interrupted try set
 
             // invalid arguments
             is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 0, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "maxBytes 0 is refused");
             is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", null, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "a null part file is refused");
 
             // 13) v0.4.6: UpdateFeed.prepareApk / cleanup / commitDownloaded over FakeFs + the local fake server
-            final String apk46Text = "PK-smoothos-0.4.6-apk-bytes";
+            final String apk46Text = ASCII_APK;
             final String apk46Hex = UpdateFeed.sha256Hex(apk46Text.getBytes(StandardCharsets.UTF_8));
             s.on("/safe/prep/SmoothOS-0.4.6.apk", 200, null, apk46Text);
             final String prepUrl = base + "/safe/prep/SmoothOS-0.4.6.apk";
@@ -816,13 +834,13 @@ public class UpdateFeedTest {
                 no(rig.fs.has(PART46) || rig.fs.has(PART46 + ".dl"), "stale .part/.dl leftovers are removed on reuse");
                 is(rig.fs.read(APK46), apk46Text, "the reused cache stays intact");
 
-                // no checksum published at all: an existing APK is reused as before (0 requests)
-                rig.fs.write(APK46, "earlier-unverified-download");
+                // no checksum published at all: an existing complete APK is reused as before (0 requests)
+                rig.fs.write(APK46, apk46Text);
                 s.seen.clear();
                 prep = UpdateFeed.prepareApk(rig.dir(), VER46, false, "", prepUrl, 1024, 3, 3000, 5,
                         UpdateFeedTest::open, rule, "refused", rig.fs, null, null, null);
-                yes(prep.ok && prep.reused && s.seen.size() == 0, "without a published checksum an existing APK is reused");
-                is(rig.fs.read(APK46), "earlier-unverified-download", "the unverified cache is not rewritten");
+                yes(prep.ok && prep.reused && s.seen.size() == 0, "without a published checksum an existing complete APK is reused");
+                is(rig.fs.read(APK46), apk46Text, "the unverified cache is not rewritten");
             }
 
             // corrupt cache: discarded (not moved over .prev), good .prev kept, fresh download takes the slot
@@ -1360,7 +1378,144 @@ public class UpdateFeedTest {
             } finally {
                 deleteTree(bRoot);
             }
+            // 18) v0.5.3: APK structure check (isIntactApk), retry 1/2 notice, cancel (interrupt) and the non-APK cache discard
+            final java.nio.file.Path iDir = java.nio.file.Files.createTempDirectory("smoothos-intact-");
+            try {
+                final java.nio.file.Path good = iDir.resolve("good.apk");
+                java.nio.file.Files.write(good, ASCII_APK.getBytes(StandardCharsets.UTF_8));
+                yes(UpdateFeed.isIntactApk(good.toFile()), "v0.5.3: the minimal ZIP with AndroidManifest.xml + classes.dex passes isIntactApk");
+                no(UpdateFeed.isIntactApk(null), "isIntactApk(null) is false");
+                no(UpdateFeed.isIntactApk(iDir.toFile()), "a directory is not an APK");
+                final java.nio.file.Path tiny = iDir.resolve("tiny.apk");
+                java.nio.file.Files.write(tiny, "PK".getBytes(StandardCharsets.UTF_8));
+                no(UpdateFeed.isIntactApk(tiny.toFile()), "a file shorter than the EOCD is refused");
+                final java.nio.file.Path plain = iDir.resolve("plain.apk");
+                java.nio.file.Files.write(plain, "PK-not-really-a-zip-".repeat(4).getBytes(StandardCharsets.UTF_8));
+                no(UpdateFeed.isIntactApk(plain.toFile()), "the PK magic alone without ZIP entries is refused");
+                final java.nio.file.Path noDex = iDir.resolve("nodex.apk");
+                java.nio.file.Files.write(noDex, zipOf(new String[]{"AndroidManifest.xml", "MANIFEST"}));
+                no(UpdateFeed.isIntactApk(noDex.toFile()), "a ZIP without classes.dex is refused");
+                final java.nio.file.Path emptyDex = iDir.resolve("emptydex.apk");
+                java.nio.file.Files.write(emptyDex, zipOf(new String[]{"AndroidManifest.xml", "MANIFEST", "classes.dex", ""}));
+                no(UpdateFeed.isIntactApk(emptyDex.toFile()), "an empty classes.dex is refused");
+                final java.nio.file.Path emptyManifest = iDir.resolve("emptymanifest.apk");
+                java.nio.file.Files.write(emptyManifest, zipOf(new String[]{"AndroidManifest.xml", "", "classes.dex", "DEX"}));
+                no(UpdateFeed.isIntactApk(emptyManifest.toFile()), "an empty AndroidManifest.xml is refused");
+                final java.nio.file.Path link = iDir.resolve("link.apk");
+                java.nio.file.Files.createSymbolicLink(link, good);
+                no(UpdateFeed.isIntactApk(link.toFile()), "a symbolic link to an intact APK is refused (NOFOLLOW)");
+
+                // the downloaded body must pass the structure check even when its checksum matches
+                final String notApk = "PK-not-an-apk-0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+                final String notApkHex = UpdateFeed.sha256Hex(notApk.getBytes(StandardCharsets.UTF_8));
+                s.on("/safe/apk/notapk.apk", 200, null, notApk);
+                final Rig irig = new Rig();
+                try {
+                    final java.io.File ipart = irig.fs.file("SmoothOS-9.9.7.apk.part");
+                    UpdateFeed.Download bad = UpdateFeed.downloadApk(base + "/safe/apk/notapk.apk", ipart, 1024, notApkHex, 3000, 5,
+                            UpdateFeedTest::open, rule, "refused", null);
+                    no(bad.ok, "v0.5.3: a body that is not an APK is refused even with a matching checksum");
+                    is(bad.why, "integrity", "the structure failure reports the integrity token");
+                    no(irig.fs.has("SmoothOS-9.9.7.apk.part") || irig.fs.has("SmoothOS-9.9.7.apk.part.dl"), "no part/.dl survives an integrity refusal");
+                    s.on("/safe/apk/pkonly.apk", 200, null, "PK\u0003\u0004" + "y".repeat(40));
+                    is(UpdateFeed.downloadApk(base + "/safe/apk/pkonly.apk", ipart, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why,
+                            "integrity", "the PK magic alone is refused as integrity");
+
+                    // retry notice: retrying(1, 2) then retrying(2, 2) with the pause; waiting() is not called
+                    final List<String> notices = new ArrayList<>();
+                    s.onSeq("/safe/apk/retrynotice.apk", FakeServer.reply(500, "a"), FakeServer.reply(500, "b"), FakeServer.reply(200, ASCII_APK));
+                    UpdateFeed.Download rn = UpdateFeed.downloadWithRetries(base + "/safe/apk/retrynotice.apk", ipart, 1024,
+                            UpdateFeed.sha256Hex(ASCII_APK.getBytes(StandardCharsets.UTF_8)), 3, 3000, 5, UpdateFeedTest::open, rule, "refused", null,
+                            new UpdateFeed.Retry() {
+                                @Override public void waiting(int attempt, String why, long pauseMs) { notices.add("waiting:" + attempt); }
+                                @Override public void retrying(int retry, int total, String why, long pauseMs) { notices.add(retry + "/" + total + ":" + why + ":" + pauseMs); }
+                            }, ms -> { });
+                    yes(rn.ok && rn.attempts == 3, "v0.5.3: the retry-notice download succeeds on try 3: " + rn.why);
+                    is(String.join(",", notices), "1/2:HTTP 500:800,2/2:HTTP 500:1600", "retrying reports \"다시 시도 1/2\" and \"2/2\" with the growing pause");
+
+                    // a thread already interrupted never downloads (cancel pressed before the worker starts)
+                    Thread.currentThread().interrupt();
+                    s.seen.clear();
+                    UpdateFeed.Download pre = UpdateFeed.downloadWithRetries(base + "/safe/apk/good.apk", ipart, 1024, null, 3, 3000, 5,
+                            UpdateFeedTest::open, rule, "refused", null, null, null);
+                    Thread.interrupted();
+                    no(pre.ok, "v0.5.3: an already-interrupted thread downloads nothing");
+                    is(pre.why, "interrupted", "the early cancel reports interrupted");
+                    is(pre.attempts, 0, "the early cancel runs zero tries");
+                    is(s.seen.size(), 0, "no request is made when already interrupted");
+                    Thread.currentThread().interrupt();
+                    s.seen.clear();
+                    UpdateFeed.Download pre2 = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", ipart, 1024, null, 3000, 5,
+                            UpdateFeedTest::open, rule, "refused", null);
+                    Thread.interrupted();
+                    is(pre2.why, "interrupted", "downloadApk also stops before the connection when interrupted");
+                    is(s.seen.size(), 0, "downloadApk makes no request when already interrupted");
+
+                    // a cancel during the retry pause wakes the sleep at once, never retries and leaves no temp file
+                    final List<String> icRetry = new ArrayList<>();
+                    s.onSeq("/safe/apk/always500c.apk", FakeServer.reply(500, "x"));
+                    UpdateFeed.Download ic1 = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500c.apk", ipart, 1024, null, 3, 3000, 5,
+                            UpdateFeedTest::open, rule, "refused", null,
+                            new UpdateFeed.Retry() {
+                                @Override public void waiting(int attempt, String why, long pauseMs) { }
+                                @Override public void retrying(int retry, int total, String why, long pauseMs) { icRetry.add(retry + "/" + total); }
+                            }, ms -> { throw new InterruptedException("cancel"); });
+                    no(ic1.ok, "v0.5.3: a cancel during the retry pause stops the download");
+                    is(ic1.why, "interrupted", "the cancelled download reports interrupted");
+                    is(ic1.attempts, 1, "only the failed try ran before the cancel");
+                    is(String.join(",", icRetry), "1/2", "the pause of retry 1/2 was entered and no second retry followed");
+                    yes(Thread.currentThread().isInterrupted(), "the interrupt flag stays set for the worker's finally to clear");
+                    Thread.interrupted();
+                    no(irig.fs.has("SmoothOS-9.9.7.apk.part") || irig.fs.has("SmoothOS-9.9.7.apk.part.dl"), "a cancelled download leaves no temp file");
+
+                    // an interrupt set inside the sleeper (no InterruptedException) is caught right after the pause too
+                    UpdateFeed.Download ic2 = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500c.apk", ipart, 1024, null, 3, 3000, 5,
+                            UpdateFeedTest::open, rule, "refused", null, null, ms -> Thread.currentThread().interrupt());
+                    Thread.interrupted();
+                    no(ic2.ok, "v0.5.3: an interrupt set during the pause stops before the next try");
+                    is(ic2.why, "interrupted", "the post-pause interrupt reports interrupted");
+                    is(ic2.attempts, 1, "the post-pause interrupt does not run a second try");
+                    no(irig.fs.has("SmoothOS-9.9.7.apk.part"), "no part file after the post-pause cancel");
+
+                    // prepareApk with a non-APK cache and no published checksum: discarded and downloaded again
+                    try (Rig rig2 = new Rig()) {
+                        rig2.fs.write(APK46, "earlier-unverified-download");
+                        s.seen.clear();
+                        UpdateFeed.Prep pBad = UpdateFeed.prepareApk(rig2.dir(), VER46, false, "", prepUrl, 1024, 3, 3000, 5,
+                                UpdateFeedTest::open, rule, "refused", rig2.fs, null, null, null);
+                        yes(pBad.ok && pBad.discarded && !pBad.reused, "v0.5.3: a non-APK cache without a published checksum is discarded and downloaded again: " + pBad.why);
+                        is(rig2.fs.read(APK46), apk46Text, "the fresh APK fills the slot after the non-APK cache was discarded");
+                        is(s.seen.size(), 1, "one request after discarding the non-APK cache");
+                    }
+
+                    // reason classification of the new integrity token
+                    Lang.set("ko");
+                    is(UpdateHistory.reasonKind("integrity"), UpdateHistory.REASON_INTEGRITY, "integrity is its own reason kind");
+                    is(UpdateHistory.reasonText("integrity"), Lang.s("s_dl_reason_integrity"), "integrity has a six-language sentence");
+                    is(UpdateHistory.downloadNextAction("integrity"), Lang.s("s_dl_next_verify"), "integrity suggests trying the download again");
+                    is(UpdateHistory.reasonText("interrupted"), Lang.s("s_dl_canceled"), "interrupted is a neutral cancellation notice");
+                    is(UpdateHistory.downloadNextAction("interrupted"), "", "a cancelled download has no next action");
+                    is(UpdateHistory.downloadNextAction("space"), Lang.s("s_dl_next_space"), "a full volume suggests freeing storage");
+                } finally {
+                    irig.close();
+                }
+            } finally {
+                deleteTree(iDir);
+            }
         }
         System.out.println("update feed ok (" + checks + " checks)");
+    }
+
+    /** v0.5.3: a small in-memory ZIP of name/value pairs (for isIntactApk fixtures), written to bytes. */
+    private static byte[] zipOf(String... nameValue) throws IOException {
+        final java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(bos)) {
+            for (int i = 0; i + 1 < nameValue.length; i += 2) {
+                z.putNextEntry(new java.util.zip.ZipEntry(nameValue[i]));
+                if (!nameValue[i + 1].isEmpty()) z.write(nameValue[i + 1].getBytes(StandardCharsets.UTF_8));
+                z.closeEntry();
+            }
+        }
+        return bos.toByteArray();
     }
 }

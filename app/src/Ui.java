@@ -28,6 +28,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -253,6 +254,32 @@ final class Ui {
     }
 
     /**
+     * v0.5.3 (PadGuard v0.3.5 · PadCTS v1.3.11 parity): one full-width tappable detail row — at least 48 dp high,
+     * clickable and focusable with the monochrome press ripple, no decorative icon, up to 4 lines ending in an ellipsis.
+     * The whole row carries the TalkBack description; the inner label is skipped so it is read once.
+     */
+    static LinearLayout detailRow(Context a, LinearLayout into, String value, String contentDesc, Runnable action) {
+        final LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(a, 48));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(press(a, 0, 0, Glass.PILL_RADIUS));
+        row.setContentDescription(contentDesc);
+        final TextView label = text(a, value, 14, DIM);
+        label.setSingleLine(false);
+        label.setMaxLines(4);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(label, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setOnClickListener(v -> action.run());
+        into.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        gap(row, 4);
+        return row;
+    }
+
+    /**
      * v0.4.1: the one inline message line for text fields — the same look, placement and polite live region as the
      * numeric fields' error line (13 sp bold WARN, hidden until there is a message). Added at the end of `into`;
      * call {@link #inlineError(TextView, String)} with the message to show or "" to hide it.
@@ -401,6 +428,20 @@ final class Ui {
         b.setBackground(press(b.getContext(), primary ? ACCENT : 0, primary ? ACCENT : GLASS, Glass.PILL_RADIUS));
     }
 
+    /**
+     * v0.5.3: the clean outlined circular ⓘ info icon that replaces the bare "?" text of help toggles — or the × close
+     * icon while its help dialog is open. A pure monochrome vector (no gradient, no blur) tinted in the theme's
+     * secondary text colour, and in the main text colour while selected (open). Null only when the resource is missing.
+     */
+    static Drawable infoIcon(Context c, boolean close) {
+        if (c == null) return null;
+        final Drawable src = c.getDrawable(close ? R.drawable.ic_close : R.drawable.ic_info_outline);
+        if (src == null) return null;
+        final Drawable d = src.mutate();
+        d.setTintList(new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}}, new int[]{TEXT, DIM}));
+        return d;
+    }
+
     /** A switch with its explanation as one thing to press and to read out. */
     static Switch toggle(Context a, LinearLayout into, String name, String about, boolean on) {
         final Switch w = new Switch(a);
@@ -539,16 +580,21 @@ final class Ui {
     private static final java.util.List<Fold> folds = new java.util.ArrayList<>();
     private static String foldClass;
 
-    /** One accordion of the current build: its stable key and the views the all-open / all-closed control acts on. */
+    /** One accordion of the current build: its stable key and the views the all-open / all-closed control acts on.
+     *  v0.5.3: the header is a whole-row clickable LinearLayout (title text + chevron) instead of one text button. */
     private static final class Fold {
         final String key, title;
-        final Button head;
+        final LinearLayout head;
+        final TextView titleView;
+        final ImageView arrow;
         final LinearLayout body;
 
-        Fold(String key, String title, Button head, LinearLayout body) {
+        Fold(String key, String title, LinearLayout head, TextView titleView, ImageView arrow, LinearLayout body) {
             this.key = key;
             this.title = title;
             this.head = head;
+            this.titleView = titleView;
+            this.arrow = arrow;
             this.body = body;
         }
     }
@@ -572,7 +618,7 @@ final class Ui {
     /** Opens or closes one accordion and keeps its key in the remembered open set. */
     private static void foldSet(Fold f, boolean open) {
         if (open) foldsOpen.add(f.key); else foldsOpen.remove(f.key);
-        foldShow(f.head, f.body, f.title, open);
+        foldShow(f, open);
     }
 
     /** Whether `v` sits inside `root` (an accordion body under the page that asked for the control). */
@@ -628,11 +674,27 @@ final class Ui {
         return b;
     }
 
-    /** Opens or closes an accordion row and keeps its title/state description (TalkBack) in step. */
-    private static void foldShow(Button head, LinearLayout body, String title, boolean open) {
-        body.setVisibility(open ? View.VISIBLE : View.GONE);
-        head.setText(two(title, Lang.s(open ? "s_fold_less" : "s_fold_more")));
-        head.setStateDescription(open ? Lang.s("s_fold_open") : Lang.s("s_fold_closed"));
+    /** Opens or closes an accordion row and keeps its title/state description (TalkBack), selected state and chevron in step. */
+    private static void foldShow(Fold f, boolean open) {
+        f.body.setVisibility(open ? View.VISIBLE : View.GONE);
+        f.titleView.setText(two(f.title, Lang.s(open ? "s_fold_less" : "s_fold_more")));
+        f.head.setSelected(open);
+        f.head.setStateDescription(open ? Lang.s("s_fold_open") : Lang.s("s_fold_closed"));
+        f.arrow.setRotation(open ? 90f : 0f);  // v0.5.3: > closed, ▾ open
+    }
+
+    /**
+     * v0.5.3: the outlined chevron of an accordion header, tinted by the row's selected state (open → main text colour,
+     * closed → secondary). The ImageView that holds it is never clickable or focusable, so it cannot take a tap away
+     * from the header row.
+     */
+    static Drawable chevron(Context c) {
+        if (c == null) return null;
+        final Drawable src = c.getDrawable(R.drawable.ic_chevron_right);
+        if (src == null) return null;
+        final Drawable d = src.mutate();
+        d.setTintList(new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}}, new int[]{TEXT, DIM}));
+        return d;
     }
 
     /**
@@ -650,23 +712,30 @@ final class Ui {
      */
     static LinearLayout fold(Context a, LinearLayout into, String key, String title) {
         divider(a, into, Glass.GAP_OUT);
-        final Button head = new Button(a);
-        head.setAllCaps(false);
-        size(head, 16, 1.2f);
-        head.setTypeface(Typeface.DEFAULT_BOLD);
-        head.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        head.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        head.setPadding(dp(a, 0), dp(a, 8), dp(a, 0), dp(a, 8));
-        head.setMinHeight(dp(a, Glass.ROW_MIN_DP));
-        head.setMinimumHeight(dp(a, Glass.ROW_MIN_DP));
-        head.setMinWidth(0);
-        head.setMinimumWidth(0);
-        head.setSingleLine(false);
-        head.setStateListAnimator(null);
-        head.setElevation(0);
-        head.setTextColor(TEXT);
+        // v0.5.3 (UI bug fix): the whole header row — title, empty space and the chevron, down to its bottom edge — is
+        // one clickable, focusable row at least 48 dp tall. The chevron ImageView never takes clicks (not clickable,
+        // not focusable, skipped by TalkBack), so a tap anywhere on the row, including on or just below the arrow,
+        // opens and closes the section. Only a separate help button (its own sibling) keeps its own click.
+        final LinearLayout head = line(a);
+        head.setMinimumHeight(dp(a, Math.max(48, Glass.ROW_MIN_DP)));
+        head.setClickable(true);
+        head.setFocusable(true);
         head.setBackground(press(a, 0, 0, Glass.PILL_RADIUS));
-        head.setText(two(title, Lang.s("s_fold_more")));
+        head.setPadding(dp(a, 0), dp(a, 8), dp(a, 8), dp(a, 8));
+        final TextView headText = text(a, "", 16, TEXT);
+        headText.setTypeface(Typeface.DEFAULT_BOLD);
+        headText.setLineSpacing(0, 1.12f);
+        headText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(headText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final ImageView arrow = new ImageView(a);
+        arrow.setImageDrawable(chevron(a));
+        arrow.setClickable(false);
+        arrow.setFocusable(false);
+        arrow.setDuplicateParentStateEnabled(true);  // the tint follows the row's selected (open) state
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        final LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(a, 24), dp(a, 24));
+        al.leftMargin = dp(a, 8);
+        head.addView(arrow, al);
         head.setContentDescription(title);
         head.setStateDescription(Lang.s("s_fold_closed"));
         into.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -680,10 +749,10 @@ final class Ui {
         final int ordinal = foldCounts.containsKey(base) ? foldCounts.get(base) : 0;
         foldCounts.put(base, ordinal + 1);
         final String foldKey = Vrr.foldKey(cls, base, ordinal);
-        final Fold f = new Fold(foldKey, title, head, body);
+        final Fold f = new Fold(foldKey, title, head, headText, arrow, body);
         folds.add(f);
         final boolean startOpen = foldsOpen.contains(foldKey);
-        foldShow(head, body, title, startOpen);
+        foldShow(f, startOpen);
         head.setOnClickListener(v -> foldSet(f, body.getVisibility() != View.VISIBLE));
         final LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bl.topMargin = dp(a, Glass.GAP_IN);

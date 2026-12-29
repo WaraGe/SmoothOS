@@ -160,6 +160,10 @@ public class MainActivity extends Activity {
     private int dlFilterSel = 0;
     private boolean dlFilterReady;
     private Button smoothDlHistClear;
+    // v0.5.3: update-card download history rows (failed rows tap open the detail dialog) and [다운로드 취소]
+    private LinearLayout smoothDlRows;
+    private Button smoothDlCancel, updateCancel;
+    private String dlRowsKey = "";
     private Button smoothUpdDiagCopy, smoothUpdDiagShare;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
@@ -455,6 +459,14 @@ public class MainActivity extends Activity {
             }
             update.setEnabled(false);
             main.postDelayed(this::refresh, 100);
+        });
+        // v0.5.3: [다운로드 취소] beside the Home update button while an update is downloading (hidden otherwise)
+        updateCancel = Ui.button(this, both, Lang.s("s_dl_cancel_btn"), false);
+        Ui.sep(updateCancel, 10);
+        updateCancel.setVisibility(View.GONE);
+        updateCancel.setOnClickListener(v -> {
+            Update.cancelDownload();
+            refresh();
         });
         final Button page = Ui.button(this, both, t("달라진 점 보기", "See what changed"), false);
         Ui.sep(page, 10);
@@ -1302,6 +1314,13 @@ public class MainActivity extends Activity {
             Update.check(this, onActivity(MainActivity::refresh));
             refresh();
         });
+        // v0.5.3: [다운로드 취소] while a download (or its retry pause) runs — interrupts the worker; hidden otherwise
+        smoothDlCancel = Ui.button(this, f7, Lang.s("s_dl_cancel_btn"), false);
+        smoothDlCancel.setVisibility(View.GONE);
+        smoothDlCancel.setOnClickListener(v -> {
+            Update.cancelDownload();
+            refresh();
+        });
         smoothUpd = Ui.note(this, f7, "", 6);
         // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
         // the selected state). Hidden while there is no history.
@@ -1341,6 +1360,10 @@ public class MainActivity extends Activity {
         Ui.gap(smoothDlHistClear, 4);
         smoothDlHistClear.setVisibility(View.GONE);
         smoothDlHistClear.setOnClickListener(v -> confirmClearDownloadHistory());
+        // v0.5.3: the update card's download history as rows (success captions, failed rows tap open the detail dialog)
+        smoothDlRows = Ui.column(this);
+        f7.addView(smoothDlRows, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        smoothDlRows.setVisibility(View.GONE);
         // v0.5.0: the update-card diagnostic buttons — [진단 복사] / [진단 공유] on the masked unified diagnostic report
         // (check records up to 5 + summary + next action + download result + install result, ACTION_SEND, no new permission).
         final LinearLayout updDiagRow = Ui.actions(this, f7);
@@ -1385,10 +1408,12 @@ public class MainActivity extends Activity {
         dlFilterReady = true;
     }
 
-    /** v0.0.7: compact 48 dp ? button that opens the opaque glossary dialog for one term. */
+    /** v0.0.7: compact 48 dp ? button that opens the opaque glossary dialog for one term.
+     *  v0.5.3: the bare "?" text is replaced by the outlined circular ⓘ info icon (swapped to × while the dialog is open). */
     private Button helpButton(String id) {
         final Button b = new Button(this);
-        b.setText("?");
+        b.setText("");
+        b.setGravity(Gravity.CENTER);
         b.setAllCaps(false);
         Ui.size(b, 15, 1.2f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1400,9 +1425,31 @@ public class MainActivity extends Activity {
         b.setStateListAnimator(null);
         b.setElevation(0);
         Ui.look(b, false);
+        styleHelpToggle(b, false, false);
         b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
-        b.setOnClickListener(v -> Ui.dialogHelp(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));  // v0.3.9: live region
+        b.setOnClickListener(v -> openTermHelp(b, id, false));
         return b;
+    }
+
+    /**
+     * v0.5.3: puts the outlined ⓘ info icon (or the × close icon while its dialog is open) on a help toggle — beside the
+     * term name (end = true, addTerm) or alone in a 48 dp square button (end = false, helpButton). The icon is tinted in
+     * the theme's secondary colour, and the toggle is marked selected while open.
+     */
+    private void styleHelpToggle(Button b, boolean end, boolean open) {
+        if (b == null) return;
+        b.setSelected(open);
+        final android.graphics.drawable.Drawable icon = Ui.infoIcon(this, open);
+        if (icon == null) return;
+        if (end) b.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, icon, null);
+        else b.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null);
+    }
+
+    /** v0.5.3: opens the glossary help dialog for one term and swaps its toggle to the close × until the dialog closes. */
+    private void openTermHelp(Button b, String id, boolean end) {
+        final android.app.Dialog d = Ui.dialogHelp(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null);  // v0.3.9: live region
+        styleHelpToggle(b, end, true);
+        if (d != null) d.setOnDismissListener(x -> styleHelpToggle(b, end, false));
     }
 
     /** A text line with compact ? buttons beside it; the text takes the remaining width and wraps on 360 dp. */
@@ -1430,11 +1477,14 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** A compact self-labelled glossary button (term name + ?), wrapped rather than clipped. */    private void addTerm(LinearLayout into, String id) {
+    /** A compact self-labelled glossary button (term name + outlined ⓘ icon, v0.5.3), wrapped rather than clipped. */
+    private void addTerm(LinearLayout into, String id) {
         final Button b = new Button(this);
-        b.setText(Glossary.name(id) + "  ?");
+        b.setText(Glossary.name(id));
         b.setAllCaps(false);
         Ui.size(b, 14, 1.2f);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setCompoundDrawablePadding(Ui.dp(this, 8));
         b.setMinHeight(Ui.dp(this, 48));
         b.setMinimumHeight(Ui.dp(this, 48));
         b.setMinWidth(0);
@@ -1444,8 +1494,9 @@ public class MainActivity extends Activity {
         b.setStateListAnimator(null);
         b.setElevation(0);
         Ui.look(b, false);
+        styleHelpToggle(b, true, false);
         b.setContentDescription(Glossary.name(id) + " — " + Lang.s("s_glossary_help"));
-        b.setOnClickListener(v -> Ui.dialogHelp(this, Glossary.name(id), Glossary.body(id), Lang.s("s_close"), null, null));  // v0.3.9: live region
+        b.setOnClickListener(v -> openTermHelp(b, id, true));
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         l.topMargin = Ui.dp(this, 8);
         into.addView(b, l);
@@ -2188,6 +2239,77 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.5.3: draws the update card's recent download history as rows under the filter chips — a title, successful
+     * lines as captions, failed lines as 48 dp tappable rows that open the failure detail dialog, then the rate-limit
+     * trend and the success-rate/average line. Rebuilt only when the records, the filter or the language change (the
+     * once-a-second refresh must not reset TalkBack focus).
+     */
+    private void renderDownloadRows(java.util.List<UpdateHistory.DownloadRecord> records) {
+        if (smoothDlRows == null) return;
+        final String key = dlRowsSignature(records, dlFilterSel);
+        if (key.equals(dlRowsKey)) return;
+        dlRowsKey = key;
+        smoothDlRows.removeAllViews();
+        if (records == null || records.isEmpty()) {
+            Ui.show(smoothDlRows, false);
+            return;
+        }
+        Ui.show(smoothDlRows, true);
+        final String title = UpdateHistory.downloadRowsTitle(records, dlFilterSel);
+        if (!title.isEmpty()) {
+            final TextView t = Ui.text(this, title, 14, Ui.TEXT);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            smoothDlRows.addView(t);
+            Ui.gap(t, 4);
+        }
+        for (final UpdateHistory.DownloadRecord r : UpdateHistory.downloadShown(records, dlFilterSel)) {
+            final String line = UpdateHistory.downloadRowText(r);
+            if (line.isEmpty()) continue;
+            if (r.ok) {
+                final TextView t = Ui.text(this, line, 14, Ui.DIM);
+                smoothDlRows.addView(t);
+                Ui.gap(t, 4);
+            } else {
+                Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r), () -> showDownloadDetail(r));
+            }
+        }
+        final String trend = UpdateHistory.rateLimitTrend(records);
+        if (!trend.isEmpty()) {
+            final TextView t = Ui.text(this, trend, 14, Ui.DIM);
+            smoothDlRows.addView(t);
+            Ui.gap(t, 4);
+        }
+        final String stats = UpdateHistory.downloadStatsLine(records);
+        if (!stats.isEmpty()) {
+            final TextView t = Ui.text(this, stats, 14, Ui.DIM);
+            smoothDlRows.addView(t);
+            Ui.gap(t, 4);
+        }
+    }
+
+    /** v0.5.3: what the download rows currently show (filter + each record's fields) so unchanged refreshes skip a rebuild. */
+    private static String dlRowsSignature(java.util.List<UpdateHistory.DownloadRecord> records, int filter) {
+        final StringBuilder b = new StringBuilder().append(filter).append('/').append(Lang.resolved());
+        if (records != null) {
+            for (UpdateHistory.DownloadRecord r : records) {
+                if (r == null) continue;
+                b.append('|').append(r.ok).append(',').append(r.atMs).append(',').append(r.error).append(',')
+                        .append(r.detail).append(',').append(r.elapsedMs).append(',').append(r.attempts);
+            }
+        }
+        return b.toString();
+    }
+
+    /** v0.5.3: the token-masked failure detail dialog of one download row — time, result, full reason (400 chars) and next step — with [복사]/[닫기]. */
+    private void showDownloadDetail(UpdateHistory.DownloadRecord rec) {
+        if (rec == null || rec.ok) return;
+        final String msg = UpdateHistory.downloadDetailMessage(rec);
+        if (msg.isEmpty()) return;
+        Ui.dialog(this, UpdateHistory.downloadDetailTitle(rec), msg, Lang.s("s_dl_detail_copy"),
+                () -> copy(Lang.s("s_dl_detail_copied"), msg), Lang.s("s_close"));
+    }
+
+    /**
      * v0.1.1: one-tap Doctor row detail: current verdict, what was really read, the Glossary explanation and
      * caution, and the copy-only command for this row ([이 명령 복사] copies exactly the text shown).
      */
@@ -2700,8 +2822,19 @@ public class MainActivity extends Activity {
         smoothUpdateCheck.setEnabled(!Update.checking && !Update.busy);
         Ui.say(smoothUpdateCheck, Update.busy ? Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt))
                 : Update.checking ? Lang.s("s_reading") : Lang.s("s_update_check"));
+        // v0.5.3: [다운로드 취소] shows only while a download (or its retry pause) runs; the label says it is canceling
+        if (smoothDlCancel != null) {
+            Ui.show(smoothDlCancel, Update.busy);
+            if (Update.busy) {
+                final boolean canceling = Update.cancelRequested;
+                Ui.say(smoothDlCancel, canceling ? Lang.s("s_dl_canceling") : Lang.s("s_dl_cancel_btn"));
+                smoothDlCancel.setEnabled(!canceling);
+                smoothDlCancel.setAlpha(canceling ? .45f : 1f);
+            }
+        }
         String up;
-        if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt)) + (Update.problem.isEmpty() ? "" : " — " + Update.problem);
+        if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt))
+                + (Update.problem.isEmpty() ? "" : "\n" + Update.problem);  // v0.5.3: the retry notice sits on its own line
         else if (Update.checking) up = Lang.s("s_reading");
         else if (!Update.problem.isEmpty()) up = Update.problem;
         else if (Update.checked.equals("newer")) {
@@ -2717,24 +2850,24 @@ public class MainActivity extends Activity {
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
-        // v0.5.1: with no history (or after [기록 비우기]) the filter always falls back to 전체 and the stored choice goes.
+        // v0.5.1: with no history (or after [기록 비우기]) the filter always falls back to 전체.
+        // v0.5.3 audit: an empty render resets only the on-screen chip — the persisted filter preference is kept, so a
+        // restored choice comes back with the next record instead of being overwritten with 전체 by a transient render.
         if (updRecords.isEmpty() && updFilterSel != UpdateHistory.FILTER_ALL) {
             updFilterSel = UpdateHistory.FILTER_ALL;
-            Update.saveHistoryFilter(updFilterSel);
             if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         }
         final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
         // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
+        // v0.5.3: the update card draws the history as rows under the chips — failed rows open the detail dialog.
         final java.util.List<UpdateHistory.DownloadRecord> dlRecords = Update.downloadHistory();
         if (dlRecords.isEmpty() && dlFilterSel != UpdateHistory.FILTER_ALL) {
             dlFilterSel = UpdateHistory.FILTER_ALL;
-            Update.saveDownloadFilter(dlFilterSel);
             if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
         }
-        final String updDownload = UpdateHistory.downloadHistoryBlock(dlRecords, dlFilterSel);
-        if (!updDownload.isEmpty()) up += "\n" + updDownload;
+        renderDownloadRows(dlRecords);
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
         if (!updInstall.isEmpty()) up += "\n" + updInstall;
@@ -3757,9 +3890,19 @@ public class MainActivity extends Activity {
         final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
         final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend (home card has no filter chips)
-        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
+        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);
+        // v0.5.3: [다운로드 취소] beside the Home update button only while the download (or its retry pause) runs
+        if (updateCancel != null) {
+            Ui.show(updateCancel, Update.busy);
+            if (Update.busy) {
+                final boolean canceling = Update.cancelRequested;
+                Ui.say(updateCancel, canceling ? Lang.s("s_dl_canceling") : Lang.s("s_dl_cancel_btn"));
+                updateCancel.setEnabled(!canceling);
+                updateCancel.setAlpha(canceling ? .45f : 1f);
+            }
+        }
     }
 
     /** The chosen games' own icons say more than a number. */

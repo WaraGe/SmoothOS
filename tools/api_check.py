@@ -262,7 +262,9 @@ def compile_and_check(platform, api):
     for d in (app_cls, eng_cls, stub / "dev/warage/smoothos"):
         d.mkdir(parents=True, exist_ok=True)
     (stub / "dev/warage/smoothos/R.java").write_text(
-        "package dev.warage.smoothos;\npublic final class R { public static final class drawable { public static final int smoothos_icon = 0x7f010001; } }\n",
+        "package dev.warage.smoothos;\npublic final class R { public static final class drawable {"
+        " public static final int smoothos_icon = 0x7f010001; public static final int ic_info_outline = 0x7f010002;"
+        " public static final int ic_close = 0x7f010003; public static final int ic_chevron_right = 0x7f010004; } }\n",
         "utf-8")
     live = ROOT / "live"
     common = [javac, "-encoding", "UTF-8", "--release", "11", "-nowarn", "-cp", str(jar)]

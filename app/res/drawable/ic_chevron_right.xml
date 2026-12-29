@@ -1,0 +1,15 @@
+<!-- v0.5.3: the outlined chevron (>) of an accordion header; rotated 90° when the section is open (points down).
+     24 dp viewport, 1.8 dp round-capped strokes, transparent fill, plain monochrome strokes. Tinted at runtime by Ui.chevron. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M9,6 L15,12 L9,18"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF888888"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

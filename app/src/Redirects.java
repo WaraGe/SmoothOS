@@ -71,6 +71,7 @@ final class Redirects {
         String at = url;
         final Clock c = clock == null ? SYSTEM_CLOCK : clock;
         for (int hop = 0; hop < maxHops; ++hop) {
+            if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted");  // v0.5.3: a cancelled download stops before the next hop
             if (at == null || rule == null || !rule.allowed(at)) throw new IOException(refused == null ? "refused" : refused);
             final int hopWait = hopTimeout(wait, deadlineNanos, c);
             if (hopWait <= 0) throw new IOException("timeout");  // v0.4.8: the whole-chain budget is spent — no more connections

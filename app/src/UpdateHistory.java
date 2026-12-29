@@ -22,6 +22,8 @@ final class UpdateHistory {
     static final int MAX_RECORDS = 5;
     /** Longest failure reason on one line (surrogate-safe clip with an ellipsis). */
     static final int MAX_ERROR_CHARS = 120;
+    /** v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): longest failure detail kept for the detail dialog (400, surrogate safe). */
+    static final int MAX_DETAIL_CHARS = 400;
     /**
      * Stored history text longer than this is treated as damaged and not read.
      * v0.5.0 audit: with five records the worst valid value is 5 x (41 JSON chars + 120 chars escaped to 6 chars each
@@ -39,10 +41,12 @@ final class UpdateHistory {
     static final String KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter";
     static final int MAX_DOWNLOAD_RECORDS = 3;
     /**
-     * v0.5.1: stored download history longer than this is damaged and not read. The worst valid value is three
-     * records of a 120-char emoji reason escaped six times plus fields = about 2,400 chars, well inside this cap.
+     * v0.5.1: stored download history longer than this is damaged and not read.
+     * v0.5.3 audit: each of the three records now also carries a 400-char detail (escaped up to 6x by JSON quoting), so
+     * the old 4,096 cap could silently drop the whole history once details were saved — raised to 16,384 (worst case
+     * about 9,600) and pinned by a round-trip test.
      */
-    static final int MAX_DOWNLOAD_RAW_CHARS = 4096;
+    static final int MAX_DOWNLOAD_RAW_CHARS = 16384;
     /** v0.5.0: longest download duration shown on the card (1 hour); beyond or negative reads as unknown (""). */
     static final long MAX_DURATION_MS = 3_600_000L;
     /** v0.5.0: largest try count shown (above this is damaged data and omitted). */
@@ -113,8 +117,22 @@ final class UpdateHistory {
      * One safe line of failure reason: escape sequences, controls and FORMAT characters go through
      * Vrr.sanitizeReleaseNotes, newlines/tabs and space runs fold to a single space, tokens and signatures are
      * masked by {@link #maskTokens(String)} and the result is clipped to MAX_ERROR_CHARS characters. Never null.
+     * v0.5.3: the shared cleaning lives in {@link #sanitizeBase(String)} so the 400-char detail uses the same path.
      */
     static String sanitizeError(String raw) {
+        return clipClean(sanitizeBase(raw), MAX_ERROR_CHARS);
+    }
+
+    /**
+     * v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): the full failure reason for the detail dialog — the same
+     * cleaning and token masking as {@link #sanitizeError(String)}, clipped to MAX_DETAIL_CHARS (400, surrogate safe).
+     */
+    static String sanitizeDetail(String raw) {
+        return clipClean(sanitizeBase(raw), MAX_DETAIL_CHARS);
+    }
+
+    /** Cleaned and token-masked text before the field clip: bounded input, controls removed, whitespace folded. */
+    private static String sanitizeBase(String raw) {
         if (raw == null) return "";
         // cap the input first (a hostile exception message may be huge), then strip escapes/controls/FORMAT chars
         final String bounded = raw.length() > 4096 ? raw.substring(0, 4096) : raw;
@@ -122,7 +140,7 @@ final class UpdateHistory {
         // masked before the card line or report can show them, and before the field clip so a token in the middle
         // is masked as a whole instead of being cut in half and left half-readable.
         final String clean = maskTokens(Vrr.sanitizeReleaseNotes(bounded, 0).replace('\n', ' ').trim());
-        final StringBuilder b = new StringBuilder(Math.min(clean.length(), MAX_ERROR_CHARS + 8));
+        final StringBuilder b = new StringBuilder(Math.min(clean.length(), MAX_DETAIL_CHARS + 8));
         boolean space = false;
         for (int i = 0; i < clean.length(); ++i) {
             final char c = clean.charAt(i);
@@ -134,13 +152,18 @@ final class UpdateHistory {
                 space = false;
             }
         }
-        String s = b.toString().trim();
-        if (s.length() > MAX_ERROR_CHARS) {  // v0.4.5: cap at MAX_ERROR_CHARS including the ellipsis, surrogate-safe
-            int end = MAX_ERROR_CHARS - 1;
-            if (end > 0 && Character.isHighSurrogate(s.charAt(end - 1))) --end;
-            s = s.substring(0, end).trim() + "\u2026";
+        return b.toString().trim();
+    }
+
+    /** Surrogate-safe clip to `maxChars` with one trailing ellipsis; never null. */
+    private static String clipClean(String clean, int maxChars) {
+        if (clean == null) return "";
+        if (clean.length() > maxChars) {
+            int end = maxChars - 1;
+            if (end > 0 && Character.isHighSurrogate(clean.charAt(end - 1))) --end;
+            clean = clean.substring(0, end).trim() + "\u2026";
         }
-        return s;
+        return clean;
     }
 
     /**
@@ -232,7 +255,7 @@ final class UpdateHistory {
             REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10,
             REASON_CHECKSUM = 11, REASON_MISMATCH = 12, REASON_TOO_LARGE = 13, REASON_SPACE = 14, REASON_EMPTY = 15,
             REASON_INCOMPLETE = 16, REASON_FILES = 17, REASON_CACHE = 18, REASON_VERSION = 19, REASON_INTERRUPTED = 20,
-            REASON_NO_URL = 21, REASON_DIGEST = 22;
+            REASON_NO_URL = 21, REASON_DIGEST = 22, REASON_INTEGRITY = 23;
 
     /**
      * The first HTTP status code of a reason — "HTTP 403 (GitHub API)", "HTTP 500", "IOException: HTTP 404" or
@@ -331,6 +354,7 @@ final class UpdateHistory {
         if (clean.equals("checksum")) return REASON_CHECKSUM;
         if (clean.equals("sha256 mismatch")) return REASON_MISMATCH;
         if (clean.equals("digest-disagree")) return REASON_DIGEST;
+        if (clean.equals("integrity")) return REASON_INTEGRITY;  // v0.5.3: APK structure check failed
         if (clean.equals("too large") || clean.startsWith("too large:")) return REASON_TOO_LARGE;
         if (clean.equals("space") || clean.startsWith("space:")) return REASON_SPACE;
         if (clean.equals("empty")) return REASON_EMPTY;
@@ -370,9 +394,10 @@ final class UpdateHistory {
             case REASON_FILES: return Lang.s("s_dl_reason_files");
             case REASON_CACHE: return Lang.s("s_dl_reason_cache");
             case REASON_VERSION: return Lang.s("s_dl_reason_version");
-            case REASON_INTERRUPTED: return Lang.s("s_dl_reason_interrupted");
+            case REASON_INTERRUPTED: return Lang.s("s_dl_canceled");  // v0.5.3: a user cancel is a neutral notice, not an error
             case REASON_NO_URL: return Lang.s("s_dl_reason_no_url");
             case REASON_DIGEST: return Lang.s("s_dl_reason_digest");
+            case REASON_INTEGRITY: return Lang.s("s_dl_reason_integrity");
             default: return clean;
         }
     }
@@ -427,6 +452,7 @@ final class UpdateHistory {
             case REASON_CACHE: return Lang.s("s_upd_short_files");
             case REASON_VERSION: return Lang.s("s_upd_short_version");
             case REASON_INTERRUPTED: return Lang.s("s_upd_short_interrupted");
+            case REASON_INTEGRITY: return Lang.s("s_upd_short_integrity");  // v0.5.3
             default: return Lang.s("s_upd_short_other");
         }
     }
@@ -755,13 +781,21 @@ final class UpdateHistory {
         final boolean ok;
         final long atMs;
         final String error;
+        /** v0.5.3: the masked full failure reason for the detail dialog (up to MAX_DETAIL_CHARS; "" for a success). */
+        final String detail;
         final long elapsedMs;
         final int attempts;
 
         DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts) {
+            this(ok, atMs, error, elapsedMs, attempts, error);
+        }
+
+        DownloadRecord(boolean ok, long atMs, String error, long elapsedMs, int attempts, String detail) {
             this.ok = ok;
             this.atMs = atMs;
             this.error = error == null ? "" : error;
+            final String d = detail == null ? "" : detail;
+            this.detail = ok ? "" : (d.isEmpty() ? this.error : d);
             this.elapsedMs = elapsedMs;
             this.attempts = attempts;
         }
@@ -794,7 +828,7 @@ final class UpdateHistory {
                 if (out.size() >= MAX_DOWNLOAD_RECORDS) break;
                 if (n == null || n.kind != 'o') continue;
                 final Vrr.Node okN = n.obj.get("ok"), atN = n.obj.get("at"), errN = n.obj.get("error");
-                final Vrr.Node msN = n.obj.get("ms"), tryN = n.obj.get("try");
+                final Vrr.Node msN = n.obj.get("ms"), tryN = n.obj.get("try"), detailN = n.obj.get("detail");
                 if (okN == null || okN.kind != 'b' || atN == null || atN.kind != 'n' || atN.num == null) continue;
                 final long at;
                 try {
@@ -805,6 +839,9 @@ final class UpdateHistory {
                 if (at <= 0L || at > MAX_AT_MS) continue;
                 final boolean ok = okN.bool;
                 final String err = !ok && errN != null && errN.kind == 's' ? sanitizeError(errN.str) : "";
+                // v0.5.3: a record written before the detail existed falls back to its 120-char error.
+                String detail = !ok && detailN != null && detailN.kind == 's' ? sanitizeDetail(detailN.str) : "";
+                if (!ok && detail.isEmpty()) detail = err;
                 long ms = -1L;
                 if (msN != null && msN.kind == 'n' && msN.num != null) {
                     try {
@@ -819,7 +856,7 @@ final class UpdateHistory {
                     } catch (NumberFormatException ignored) {
                     }
                 }
-                out.add(new DownloadRecord(ok, at, err, ms, tries));
+                out.add(new DownloadRecord(ok, at, err, ms, tries, detail));
             }
         } catch (Vrr.Bad | RuntimeException e) {
             return new ArrayList<>();
@@ -836,7 +873,9 @@ final class UpdateHistory {
         final List<DownloadRecord> prev = parseDownloads(raw);
         final List<DownloadRecord> all = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
         if (atMs > 0L && atMs <= MAX_AT_MS) {
-            all.add(new DownloadRecord(ok, atMs, ok ? "" : sanitizeError(error), validElapsed(elapsedMs), validAttempts(attempts)));
+            // v0.5.3: the card error (120) and the detail dialog text (400) are both derived from the raw reason here.
+            all.add(new DownloadRecord(ok, atMs, ok ? "" : sanitizeError(error), validElapsed(elapsedMs), validAttempts(attempts),
+                    ok ? "" : sanitizeDetail(error)));
         }
         for (DownloadRecord r : prev) {
             if (all.size() >= MAX_DOWNLOAD_RECORDS) break;
@@ -849,7 +888,10 @@ final class UpdateHistory {
             if (i > 0) b.append(',');
             b.append("{\"ok\":").append(r.ok).append(",\"at\":").append(r.atMs).append(",\"error\":")
                     .append(Vrr.q(r.error)).append(",\"ms\":").append(r.elapsedMs).append(",\"try\":")
-                    .append(r.attempts).append('}');
+                    .append(r.attempts);
+            // v0.5.3: "detail" is written only when it differs from the 120-char error (old records read through error).
+            if (!r.ok && !r.detail.equals(r.error)) b.append(",\"detail\":").append(Vrr.q(r.detail));
+            b.append('}');
         }
         return b.append(']').toString();
     }
@@ -865,7 +907,7 @@ final class UpdateHistory {
         final List<DownloadRecord> out = new ArrayList<>(1);
         if (legacyAt > 0L && legacyAt <= MAX_AT_MS) {
             out.add(new DownloadRecord(legacyOk, legacyAt, legacyOk ? "" : sanitizeError(legacyMsg),
-                    validElapsed(legacyMs), validAttempts(legacyTries)));
+                    validElapsed(legacyMs), validAttempts(legacyTries), legacyOk ? "" : sanitizeDetail(legacyMsg)));
         }
         return out;
     }
@@ -903,7 +945,8 @@ final class UpdateHistory {
         if (show.isEmpty()) return downloadFilterEmpty(f);
         if (all.size() == 1 && f == FILTER_ALL) {
             final DownloadRecord r = show.get(0);
-            return downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+            final String stats = downloadStatsLine(all);  // v0.5.3: success rate and average elapsed
+            return downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts) + (stats.isEmpty() ? "" : "\n" + stats);
         }
         final StringBuilder b = new StringBuilder(Lang.f("s_dl_history_title", show.size()));
         for (DownloadRecord r : show) {
@@ -912,7 +955,126 @@ final class UpdateHistory {
         }
         final String trend = rateLimitTrend(all);
         if (!trend.isEmpty()) b.append('\n').append(trend);
+        final String stats = downloadStatsLine(all);  // v0.5.3: success rate / average elapsed over all records
+        if (!stats.isEmpty()) b.append('\n').append(stats);
         return b.toString();
+    }
+
+    /**
+     * v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): one line of recent download statistics over all records —
+     * "최근 받기 3건 중 성공 1건 (33%) · 평균 1.2초" (six languages). The average covers only records with a sane
+     * elapsed time and is omitted when there is none. "" when there is no valid record.
+     */
+    static String downloadStatsLine(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        int ok = 0, timed = 0;
+        long sum = 0L;
+        for (DownloadRecord r : all) {
+            if (r.ok) ++ok;
+            if (r.elapsedMs >= 0L && r.elapsedMs <= MAX_DURATION_MS) {
+                sum += r.elapsedMs;
+                ++timed;
+            }
+        }
+        final int total = all.size();
+        int pct = (int) Math.round(ok * 100.0 / total);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        String out = Lang.f("s_dl_success_rate", total, ok, pct);
+        if (timed > 0) {
+            final long avg = Math.min(MAX_DURATION_MS, Math.max(0L, sum / timed));
+            final String dur = durationText(avg);
+            if (!dur.isEmpty()) out += " \u00b7 " + Lang.f("s_dl_avg_elapsed", dur);
+        }
+        return out;
+    }
+
+    /**
+     * v0.5.3: the title line of the update card's download rows for one filter chip — "" for the single-record
+     * 전체 view (its row alone is enough), the filter's empty-state note when nothing matches, else the count title.
+     */
+    static String downloadRowsTitle(List<DownloadRecord> records, int filter) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final List<DownloadRecord> show = downloadFiltered(all, f);
+        if (show.isEmpty()) return downloadFilterEmpty(f);
+        if (all.size() == 1 && f == FILTER_ALL) return "";
+        return Lang.f("s_dl_history_title", show.size());
+    }
+
+    /** v0.5.3: the download records the update card's rows show for one filter chip (kept order, at most 3). */
+    static List<DownloadRecord> downloadShown(List<DownloadRecord> records, int filter) {
+        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        return downloadFiltered(keptDownloads(records), f);
+    }
+
+    /** v0.5.3: one download record's row text without the "받기 결과 · " prefix (the same shape as the history bullets). */
+    static String downloadRowText(DownloadRecord r) {
+        if (r == null || r.atMs <= 0L || r.atMs > MAX_AT_MS) return "";
+        return downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+    }
+
+    /** v0.5.3: TalkBack text of one download row — a failed row says that tapping opens its detail and next step. */
+    static String downloadRowA11y(DownloadRecord r) {
+        final String line = downloadRowText(r);
+        if (line.isEmpty() || r.ok) return line;
+        final String tail = downloadNextAction(r.error).isEmpty() ? Lang.s("s_dl_detail_open_a11y") : Lang.s("s_dl_detail_open_a11y_next");
+        return line + ". " + tail;
+    }
+
+    /** v0.5.3: the detail dialog title of a failed download — "받기 실패 상세 · HTTP 429" or plain when unclassified. */
+    static String downloadDetailTitle(DownloadRecord r) {
+        if (r == null || r.ok) return Lang.s("s_dl_detail_title");
+        final int kind = reasonKind(sanitizeError(r.error));
+        if (kind == REASON_OTHER) return Lang.s("s_dl_detail_title");
+        return Lang.f("s_dl_detail_title_kind", reasonLabel(r.error));
+    }
+
+    /**
+     * v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): the detail dialog body of one failed download — time, elapsed
+     * and tries, the result, the masked full reason (up to 400 chars from the stored detail, else the error) and a
+     * next step when there is one. "" for a success or an invalid record.
+     */
+    static String downloadDetailMessage(DownloadRecord r) {
+        if (r == null || r.ok || r.atMs <= 0L || r.atMs > MAX_AT_MS) return "";
+        final StringBuilder b = new StringBuilder();
+        b.append(Lang.s("s_dl_detail_time")).append(" \u00b7 ").append(Vrr.time(r.atMs));
+        final String dur = durationText(r.elapsedMs);
+        if (!dur.isEmpty()) b.append(" \u00b7 ").append(dur);
+        final String att = attemptText(r.attempts);
+        if (!att.isEmpty()) b.append(" \u00b7 ").append(att);
+        b.append('\n').append(Lang.s("s_dl_detail_result")).append(" \u00b7 ").append(Lang.s("s_download_failed"));
+        String reason = sanitizeDetail(r.detail);
+        if (reason.isEmpty()) reason = sanitizeDetail(r.error);
+        b.append("\n\n").append(Lang.s("s_dl_detail_reason")).append('\n')
+                .append(reason.isEmpty() ? Lang.s("s_dl_detail_no_reason") : reason);
+        final String next = downloadNextAction(r.error);
+        if (!next.isEmpty()) b.append("\n\n").append(Lang.s("s_dl_detail_next")).append('\n').append(next);
+        return b.toString();
+    }
+
+    /**
+     * v0.5.3: the concrete next step of one failed download (six languages), or "" when there is nothing the user can
+     * do differently (a cancel, HTTP 404, a refused address …). Offline/403/timeout reuse the update-check hints.
+     */
+    static String downloadNextAction(String rawError) {
+        final String clean = sanitizeError(rawError);
+        if (clean.isEmpty()) return "";
+        switch (reasonKind(clean)) {
+            case REASON_OFFLINE: return Lang.s("s_upd_next_offline");
+            case REASON_403: return Lang.s("s_upd_next_403");
+            case REASON_TIMEOUT: return Lang.s("s_upd_next_timeout");
+            case REASON_SPACE: return Lang.s("s_dl_next_space");
+            case REASON_CHECKSUM:
+            case REASON_MISMATCH:
+            case REASON_DIGEST:
+            case REASON_INTEGRITY:
+            case REASON_INCOMPLETE:
+            case REASON_EMPTY: return Lang.s("s_dl_next_verify");
+            default: return "";
+        }
     }
 
     /** v0.5.2: counts over the shown download history — { all, success, failure } (never more than MAX_DOWNLOAD_RECORDS). */
@@ -985,6 +1147,8 @@ final class UpdateHistory {
         }
         final String trend = rateLimitTrend(all);
         if (!trend.isEmpty()) b.append('\n').append(clipLine(trend));
+        final String stats = downloadStatsLine(all);  // v0.5.3: success rate and average elapsed
+        if (!stats.isEmpty()) b.append('\n').append(clipLine(stats));
         return b.toString();
     }
 

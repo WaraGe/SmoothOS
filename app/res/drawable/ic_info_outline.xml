@@ -1,0 +1,26 @@
+<!-- v0.5.3: the outlined circular info icon that replaces the bare "?" text of help toggles.
+     24 dp viewport, 1.6 dp stroke ring + rounded stem + dot, transparent fill (outline only), plain monochrome strokes.
+     Tinted at runtime by Ui.infoIcon (secondary text colour; selected → main text colour). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,3 A9,9 0 1,0 12,21 A9,9 0 1,0 12,3 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF888888"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12,10.4 L12,16.6"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF888888"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M12,6.2 A1.15,1.15 0 1,0 12,8.5 A1.15,1.15 0 1,0 12,6.2 Z"
+        android:fillColor="#FF888888"
+        android:strokeColor="#00000000" />
+</vector>

@@ -667,3 +667,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v052`(24,054검사 — 23,671 → +383), `UpdateFeedTest` 433검사(389 → +44), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 13,526참조 · 151클래스), 448문장, 44 plans equal.
 - **해외 동향(2026-12-29 21:45 재확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개 유지로 변동 없음. 나머지 저장소는 v0.5.1이 같은 날 21:23 KST에 재확인한 결과(변동 없음)와 동일합니다.
 - **v0.5.2 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.3 (2026-12-29): 받기 재시도 취소·실패 상세·APK 구조 검증·심층 감사
+
+- **받기 재시도 안내·[다운로드 취소] (`UpdateFeed`·`Update`·`MainActivity`):** `Retry.retrying(retry, total, why, pause)`(기본은 `waiting` 위임), `s_dl_retry_notice`, `Update.cancelDownload`(`downloadWorker`·`cancelRequested`, `interrupt()`, `Thread.sleep` 재시도 쉼, `Redirects.follow`·`downloadApk`·`downloadWithRetries`의 `isInterrupted` 확인, 워커 `finally`의 `Thread.interrupted()` 초기화), 취소는 `s_dl_canceled` 중립 안내.
+- **받기 성공률·평균 경과·실패 상세 (`UpdateHistory`·`MainActivity`·`Ui`):** `sanitizeDetail`(400자·`maskTokens` 재사용, `sanitizeBase` 공용), `DownloadRecord.detail`, `MAX_DETAIL_CHARS = 400`·`MAX_DOWNLOAD_RAW_CHARS = 16384`, `downloadStatsLine`, `downloadRowsTitle`·`downloadShown`·`downloadRowText`·`downloadRowA11y`·`downloadDetailTitle`·`downloadDetailMessage`·`downloadNextAction`, `Ui.detailRow`(48 dp·포커스·리플·4줄), `renderDownloadRows`·`showDownloadDetail`. `interrupted`는 `REASON_INTERRUPTED`로 중립 취소 문구.
+- **APK 구조 검증 (`UpdateFeed`):** `isIntactApk`(NOFOLLOW 정규 파일·22바이트 이상·`PK\3\4` 매직·비어 있지 않은 `AndroidManifest.xml`과 `classes.dex`), `integrity` 사유·`REASON_INTEGRITY`, 체크섬 없는 캐시 재사용에도 같은 검사.
+- **교차 패치 (`PadCTS v1.3.13`·`PadFont v1.3.10`·`PadGuard v0.3.5`):** `Vrr.mask`의 인증 헤더 규칙 `AUTH_HEADER {1,}`(짧은 `X-Api-Key`/`X-Auth-Token`, `authorization=token <값>` 누수 수정·멱등), 빈 기록 렌더 시 화면 칩만 초기화하고 저장된 필터 pref 보존(`MainActivity`), 실제 GitHub 302 `Location` 통과 라이브 검증.
+- **심층 감사:** 취소·예산 소진 시 시도 횟수 과다 기록을 `prep.attempts`로 수정, 워커 인터럽트 플래그 누출 수정(`finally` 초기화), `MAX_DOWNLOAD_RAW_CHARS` 상향(400자 상세 3건이 4,096 상한을 넘던 문제), 360dp·1.15× 줄바꿈 예산 고정(상세 제목/본문 12줄·다운로드 취소 라벨·성공률 줄·TalkBack·What's New 8줄).
+- **회귀:** `VrrTest v053`(24,609검사), `UpdateFeedTest` 474검사, `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31), 6개 언어 448문장 · `44 plans equal`.
+- **해외 동향(2026-12-29 22:10 재확인):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개·릴리스 `engine-ayn-5`/`engine-3`/`v0.25` 유지로 변동 없음. 나머지 저장소는 같은 날 v0.5.2가 21:45 KST에 확인한 결과(변동 없음)를 기준으로 합니다.
+- **v0.5.3 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
