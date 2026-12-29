@@ -3,6 +3,7 @@ package dev.warage.smoothos;
 import static dev.warage.smoothos.Lang.t;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -121,6 +122,8 @@ public class MainActivity extends Activity {
     private TextView smoothDocFirst, smoothDocEmpty, smoothDocLast, smoothDocGuard, smoothSubTopNote, smoothDocTapHint;
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
+    private TextView smoothAppDraftNote;  // v0.4.3: visible while a kept app-search/filter/sort condition is in effect
+    private Button smoothAppPkgClear;      // v0.4.3: [초안 지우기] beside the package-name box
     private EditText smoothAppSearch;
     private TextView smoothAppPkgBad;  // v0.4.1: inline error under the package-name box (same line as the numeric errors)
     private RadioGroup smoothDocFilter, smoothAppFilter, smoothAppSort;
@@ -164,6 +167,7 @@ public class MainActivity extends Activity {
     // restart — and stored in the app preferences (ids [a-z_]{1,16}, Vrr.encodeTextDrafts/decodeTextDrafts).
     private final java.util.LinkedHashMap<String, String> textDrafts = new java.util.LinkedHashMap<>();
     private static final String TEXT_DRAFT_PKG = "app_pkg", TEXT_DRAFT_QUERY = "app_query";
+    private static final String TEXT_DRAFT_FILTER = "app_filter", TEXT_DRAFT_SORT = "app_sort";  // v0.4.3: chip choices kept too
     private static final String PREF_TEXT_DRAFTS = "textDrafts";
     // v0.1.8: optional device serial (-s <serial>) for the copied adb commands, with its invalid-value notice.
     // v0.1.9: compact [지우기] button shown while the box or the saved serial has a value.
@@ -550,6 +554,10 @@ public class MainActivity extends Activity {
         smoothFilling = true;
         final String queryDraft = textDrafts.get(TEXT_DRAFT_QUERY);
         appQuery = queryDraft == null ? "" : queryDraft;  // v0.4.2: the app-search draft comes back on a rebuild
+        // v0.4.3: the filter and sort chip choices are kept in the same drafts, so a rebuild / restart no longer
+        // resets them to 전체 / 이름순 while the search text comes back.
+        appFilterSel = Vrr.draftChoice(textDrafts.get(TEXT_DRAFT_FILTER), 3);
+        appSortSel = Vrr.draftChoice(textDrafts.get(TEXT_DRAFT_SORT), 3);
         smoothAdbSerial = Vrr.cleanSerial(Link.prefs == null ? "" : Link.prefs.getString("adbSerial", ""));
         smoothCmds = new String[]{Vrr.withAdbSerial(Vrr.cmdText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.powershellText(), smoothAdbSerial), Vrr.withAdbSerial(Vrr.shellText(), smoothAdbSerial)};
         ColorOs.readDisplay(this);  // supported Display.Mode list for the chip rows (cheap, no process)
@@ -932,35 +940,47 @@ public class MainActivity extends Activity {
         // the search box, hidden while the list has results — the same pattern the numeric fields' errors use.
         smoothAppSearchNone = Ui.inlineError(this, f2b);
         Ui.gap(smoothAppSearchNone, 4);
+        // v0.4.3: visual mark that a kept search/filter/sort draft is in effect (shown while any of them is active).
+        smoothAppDraftNote = Ui.note(this, f2b, Lang.s("s_app_draft_note"), 4);
+        smoothAppDraftNote.setVisibility(View.GONE);
         // v0.1.2: compact pill filter chips below the search box (전체 / 지정됨 / 미지정 with counts).
-        appFilterSel = 0;  // the screen is rebuilt and the search box above is cleared, so start from 전체
+        // v0.4.3: the restored choice (from textDrafts) is used — no longer reset to 전체 on every rebuild.
         smoothAppFilter = Ui.choice(this, f2b, APP_FILTER, 13f,
                 Lang.f("s_app_filter_all", 0), Lang.f("s_app_filter_assigned", 0), Lang.f("s_app_filter_unassigned", 0));
         smoothAppFilter.setOnCheckedChangeListener((g, id) -> {
             if (id < APP_FILTER || id > APP_FILTER + 2) return;
             appFilterSel = id - APP_FILTER;
+            rememberAppChoices();
             applyAppFilter();
         });
         // v0.1.6: compact sort chips (이름순 / 주사율순 / 미설치 아래로) used together with the filter chips and search.
-        appSortSel = 0;
+        // v0.4.3: the sort choice is kept in the drafts as well.
         appOrderKey = "";
         smoothAppSort = Ui.choice(this, f2b, APP_SORT, 12f,
                 Lang.s("s_app_sort_name"), Lang.s("s_app_sort_rate"), Lang.s("s_app_sort_uninstalled"));
         smoothAppSort.setOnCheckedChangeListener((g, id) -> {
             if (id < APP_SORT || id > APP_SORT + 2) return;
             appSortSel = id - APP_SORT;
+            rememberAppChoices();
             orderAppList();
             applyAppFilter();
         });
         smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
         smoothAppSearchClear.setOnClickListener(v -> {
             appQuery = "";
-            appFilterSel = 0;
-            textDrafts.remove(TEXT_DRAFT_QUERY);  // v0.4.2: clearing the search drops its draft too
+            appFilterSel = Vrr.APP_FILTER_ALL;
+            appSortSel = Vrr.SORT_NAME;
+            textDrafts.remove(TEXT_DRAFT_QUERY);   // v0.4.2: clearing the search drops its draft too
+            textDrafts.remove(TEXT_DRAFT_FILTER);  // v0.4.3: and the filter/sort chip drafts
+            textDrafts.remove(TEXT_DRAFT_SORT);
             storeTextDrafts();
             if (smoothAppSearch != null) smoothAppSearch.setText("");
             if (smoothAppFilter != null) smoothAppFilter.check(APP_FILTER);
+            if (smoothAppSort != null) smoothAppSort.check(APP_SORT);
+            appOrderKey = "";
+            orderAppList();
             applyAppFilter();
+            updateAppDraftViews();
         });
         smoothAppSearchClear.setVisibility(View.GONE);
         smoothAppNone = Ui.note(this, f2b, Lang.s("s_app_none"), 8);
@@ -972,11 +992,40 @@ public class MainActivity extends Activity {
         if (smoothAppSort != null) smoothAppSort.check(APP_SORT + appSortSel);
         final TextView pkgLabel = Ui.bold(this, Lang.s("s_app_input"), 14, Ui.TEXT);
         f2b.addView(pkgLabel); Ui.gap(pkgLabel, 20);
+        // v0.4.3: the box and its compact [초안 지우기] button share one line (same pattern as the serial box), so a
+        // kept, not yet applied package draft is visible and can be dropped in one tap.
+        final LinearLayout pkgRow = Ui.line(this);
+        f2b.addView(pkgRow);
         smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
         smoothAppPkg.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         final String pkgDraft = textDrafts.get(TEXT_DRAFT_PKG);  // v0.4.2: a pending package draft comes back
         if (pkgDraft != null) smoothAppPkg.setText(pkgDraft);
-        f2b.addView(smoothAppPkg);
+        pkgRow.addView(smoothAppPkg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        smoothAppPkgClear = new Button(this);
+        smoothAppPkgClear.setText(Lang.s("s_app_pkg_clear"));
+        smoothAppPkgClear.setAllCaps(false);
+        Ui.size(smoothAppPkgClear, 15, 1.2f);
+        smoothAppPkgClear.setMinHeight(Ui.dp(this, 48));
+        smoothAppPkgClear.setMinimumHeight(Ui.dp(this, 48));
+        smoothAppPkgClear.setMinWidth(0);
+        smoothAppPkgClear.setMinimumWidth(0);
+        smoothAppPkgClear.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        smoothAppPkgClear.setSingleLine(false);
+        smoothAppPkgClear.setStateListAnimator(null);
+        smoothAppPkgClear.setElevation(0);
+        Ui.look(smoothAppPkgClear, false);
+        smoothAppPkgClear.setContentDescription(Lang.s("s_app_pkg_clear") + " — " + Lang.s("s_app_input"));
+        smoothAppPkgClear.setOnClickListener(v -> {
+            textDrafts.remove(TEXT_DRAFT_PKG);
+            if (smoothAppPkg != null) smoothAppPkg.setText("");
+            if (smoothAppPkgBad != null) Ui.inlineError(smoothAppPkgBad, "");
+            storeTextDrafts();
+            updateAppDraftViews();
+        });
+        smoothAppPkgClear.setVisibility(pkgDraft != null ? View.VISIBLE : View.GONE);
+        final LinearLayout.LayoutParams pkgClearLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pkgClearLp.leftMargin = Ui.dp(this, 8);
+        pkgRow.addView(smoothAppPkgClear, pkgClearLp);
         // v0.4.1: inline validation while typing — a non-empty package name that is not a valid package shows the same
         // error line as the numeric fields at once, and [적용] blocks (never a toast-only rejection).
         smoothAppPkgBad = Ui.inlineError(this, f2b);
@@ -987,6 +1036,7 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(android.text.Editable s) {
                 if (smoothFilling) return;
                 Ui.inlineError(smoothAppPkgBad, Vrr.packageProblem(s == null ? "" : s.toString()));
+                updateAppDraftViews();  // v0.4.3: the [초안 지우기] button follows whether the box holds a draft
             }
         });
         final TextView rateLabel = Ui.bold(this, Lang.s("s_app_rate"), 14, Ui.TEXT);
@@ -1507,7 +1557,7 @@ public class MainActivity extends Activity {
         if (smoothAppSearchNone != null) {
             Ui.inlineError(smoothAppSearchNone, none && !key.isEmpty() ? Lang.s(key) : "");
         }
-        if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, none);
+        updateAppDraftViews();  // v0.4.3: keep the note line, reset button and package draft button in step
     }
 
     /** v0.0.6: clears only the saved per-app presets, after an opaque confirmation with the count. */
@@ -1672,7 +1722,8 @@ public class MainActivity extends Activity {
     private void captureTextDrafts() {
         // v0.4.2 audit: before the screen is built (onCreate -> build) there is no box to read from — leave the
         // loaded drafts alone instead of overwriting an app-search draft with the still-empty appQuery.
-        if (smoothAppPkg == null && smoothAppSearch == null) return;
+        // v0.4.3: the filter/sort chip choices are captured here too (app_filter / app_sort).
+        if (smoothAppPkg == null && smoothAppSearch == null && smoothAppFilter == null && smoothAppSort == null) return;
         if (smoothAppPkg != null) {
             final String p = Vrr.textDraftClean(smoothAppPkg.getText().toString(), Vrr.TEXT_DRAFT_MAX);
             if (p.isEmpty()) textDrafts.remove(TEXT_DRAFT_PKG);
@@ -1683,7 +1734,39 @@ public class MainActivity extends Activity {
             if (qc.isEmpty()) textDrafts.remove(TEXT_DRAFT_QUERY);
             else textDrafts.put(TEXT_DRAFT_QUERY, qc);
         }
+        if (appFilterSel != Vrr.APP_FILTER_ALL) textDrafts.put(TEXT_DRAFT_FILTER, Integer.toString(appFilterSel));
+        else textDrafts.remove(TEXT_DRAFT_FILTER);
+        if (appSortSel != Vrr.SORT_NAME) textDrafts.put(TEXT_DRAFT_SORT, Integer.toString(appSortSel));
+        else textDrafts.remove(TEXT_DRAFT_SORT);
         storeTextDrafts();
+    }
+
+    /** v0.4.3: keeps the chosen app filter / sort chips in the same text drafts (app_filter, app_sort). */
+    private void rememberAppChoices() {
+        if (appFilterSel != Vrr.APP_FILTER_ALL) textDrafts.put(TEXT_DRAFT_FILTER, Integer.toString(appFilterSel));
+        else textDrafts.remove(TEXT_DRAFT_FILTER);
+        if (appSortSel != Vrr.SORT_NAME) textDrafts.put(TEXT_DRAFT_SORT, Integer.toString(appSortSel));
+        else textDrafts.remove(TEXT_DRAFT_SORT);
+        storeTextDrafts();
+    }
+
+    /**
+     * v0.4.3: shows the draft marks — the note line and the reset button while a search text, filter or sort chip
+     * differs from the default, and the package-name [초안 지우기] button while that box holds a draft.
+     */
+    private void updateAppDraftViews() {
+        final boolean query = !Vrr.foldSpaces(appQuery == null ? "" : appQuery).isEmpty();
+        final boolean active = query || appFilterSel != Vrr.APP_FILTER_ALL || appSortSel != Vrr.SORT_NAME;
+        if (smoothAppDraftNote != null) {
+            Ui.show(smoothAppDraftNote, active);
+            if (active) Ui.say(smoothAppDraftNote, Lang.s("s_app_draft_note"));
+        }
+        if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, active);
+        if (smoothAppPkgClear != null) {
+            final boolean draft = smoothAppPkg != null && smoothAppPkg.getText() != null
+                    && !Vrr.textDraftClean(smoothAppPkg.getText().toString(), Vrr.TEXT_DRAFT_MAX).isEmpty();
+            Ui.show(smoothAppPkgClear, draft);
+        }
     }
 
     private void storeTextDrafts() {
@@ -1704,6 +1787,7 @@ public class MainActivity extends Activity {
         textDrafts.remove(TEXT_DRAFT_PKG);
         if (smoothAppPkg != null) smoothAppPkg.setText("");
         storeTextDrafts();
+        updateAppDraftViews();
     }
 
     /** Draws the change badge and the recent history card from the saved snapshots (main thread, no process). */
@@ -2399,7 +2483,13 @@ public class MainActivity extends Activity {
         if (Update.busy) up = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt)) + (Update.problem.isEmpty() ? "" : " — " + Update.problem);
         else if (Update.checking) up = Lang.s("s_reading");
         else if (!Update.problem.isEmpty()) up = Update.problem;
-        else if (Update.checked.equals("newer")) up = Lang.f("s_update_new", Update.newest(this) == null ? Update.latest() : Update.newest(this));
+        else if (Update.checked.equals("newer")) {
+            up = Lang.f("s_update_new", Update.newest(this) == null ? Update.latest() : Update.newest(this));
+            final long apkSize = Update.latestApkSize(this);
+            if (apkSize > 0) up += " \u00b7 " + Vrr.formatBytes(apkSize);
+            final String signer = Update.installedSigner(this);
+            if (!signer.isEmpty()) up += " \u00b7 " + signer;
+        }
         else if (Update.checked.equals("same")) up = Lang.f("s_update_latest", Update.installed(this));
         else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + Update.why;
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
@@ -3033,15 +3123,51 @@ public class MainActivity extends Activity {
                 refresh();
                 return;
             }
-            final String notes = Link.prefs.getString("latestNotes", "");
-            Ui.dialog(this, Lang.s("s_update_q"),
-                    Lang.f("s_update_new", v) + (notes.isEmpty() ? "" : "\n\n" + (notes.length() > 1200 ? Vrr.clip(notes, 1200) : notes)),
-                    Lang.s("s_update_now"), () -> {
-                        Link.prefs.edit().putString("popupSeen", v).apply();
-                        Update.install(getApplicationContext());
-                        refresh();
-                    }, Lang.s("s_update_later"));
+            showUpdateDialog(v);  // v0.4.3: collapsed summary / expandable full notes, APK size and key fingerprints
         });
+    }
+
+    /**
+     * v0.4.3: the new-version dialog. Long release notes collapse to a one-line summary (UpdateFeed.notesSummary)
+     * and expand on request (UpdateFeed.notesFull; the open state stays in prefs); short notes never show a toggle.
+     * The APK size in decimal KB/MB (Vrr.formatBytes) and the short signing-key fingerprints of the installed app
+     * and of a downloaded APK (Vrr.shortFingerprint) sit under the notes.
+     */
+    private void showUpdateDialog(final String v) {
+        final String raw = Link.prefs.getString("latestNotes", "");
+        final boolean collapsible = UpdateFeed.notesCollapsible(raw);
+        final boolean expanded = collapsible && Link.prefs.getBoolean("updateNotesOpen", false);
+        final String notes = expanded ? UpdateFeed.notesFull(raw) : UpdateFeed.notesSummary(raw);
+        final StringBuilder msg = new StringBuilder(Lang.f("s_update_new", v));
+        if (!notes.isEmpty()) msg.append("\n\n").append(notes);
+        final long size = Update.latestApkSize(this);
+        if (size > 0) msg.append("\n").append(Lang.f("s_update_apk_size", Vrr.formatBytes(size)));
+        final String fp = Update.installedSigner(this);
+        if (!fp.isEmpty()) msg.append("\n").append(Lang.f("s_update_signer", fp));
+        final String pendingFp = Update.pendingApkSigner(this, v);
+        if (!pendingFp.isEmpty()) msg.append("\n").append(Lang.f("s_update_pending_signer", pendingFp));
+        LinearLayout extra = null;
+        if (collapsible) {
+            extra = Ui.column(this);
+            final Button toggle = Ui.button(this, extra, Lang.s(expanded ? "s_update_notes_less" : "s_update_notes_more"), false);
+            final Dialog[] self = new Dialog[1];
+            toggle.setOnClickListener(w -> {
+                Link.prefs.edit().putBoolean("updateNotesOpen", !expanded).apply();
+                if (self[0] != null) self[0].dismiss();
+                showUpdateDialog(v);
+            });
+            self[0] = Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), extra, Lang.s("s_update_now"), () -> {
+                Link.prefs.edit().putString("popupSeen", v).apply();
+                Update.install(getApplicationContext());
+                refresh();
+            }, Lang.s("s_update_later"));
+            return;
+        }
+        Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), null, Lang.s("s_update_now"), () -> {
+            Link.prefs.edit().putString("popupSeen", v).apply();
+            Update.install(getApplicationContext());
+            refresh();
+        }, Lang.s("s_update_later"));
     }
 
     @Override

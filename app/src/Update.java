@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.2";
+    static final String VERSION = "0.4.3";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -213,83 +213,17 @@ public class Update extends JobService {
     }
 
     private static String fetch(Context c, int wait) {
-        HttpURLConnection h = null;
-        why = "";  // v0.0.7 audit: a failed first attempt must not leave a stale reason after the retry succeeds
-        try {
-            h = followCheck(API, wait);
-            final int code = h.getResponseCode();
-            if (code != 200) {
-                why = "HTTP " + code + (code == 403 || code == 404 ? " (GitHub API)" : "");
-                return null;
-            }
-            final String s;
-            try (InputStream in = h.getInputStream()) {
-                s = new String(Pack.read(in, 1 << 20), StandardCharsets.UTF_8);
-            }
-            // v0.0.9 audit: the release JSON is read with Vrr's strict parser instead of org.json's lenient one.
-            // Raw control characters, non-finite numbers (1e999), trailing text, duplicate keys and lone surrogate
-            // escapes are refused whole rather than silently accepted.
-            final Vrr.Node root = Vrr.parse(s);
-            if (root.kind != 'o') {
-                why = "json";
-                return null;
-            }
-            // Only a plain version string in a real string field: "v" alone, "vv1.0", numbers (1e999), null and booleans are refused.
-            final Vrr.Node tagNode = root.obj.get("tag_name");
-            final String tag = tagNode != null && tagNode.kind == 's' ? News.tagVersion(tagNode.str) : null;
-            if (tag == null) {
-                why = "tag";
-                return null;
-            }
-            String apk = "", sha = "";
-            boolean shaListed = false;
-            final String want = "SmoothOS-" + tag + ".apk";
-            final Vrr.Node assets = root.obj.get("assets");
-            if (assets != null && assets.kind == 'a') for (Vrr.Node a : assets.arr) {
-                if (a == null || a.kind != 'o') continue;
-                final Vrr.Node nm = a.obj.get("name");
-                if (nm == null || nm.kind != 's') continue;
-                final String name = nm.str;
-                final boolean isSha = name.equals(want + ".sha256") || name.equals("SmoothOS-" + tag + ".sha256");
-                final Vrr.Node urlNode = a.obj.get("browser_download_url");
-                final String url = urlNode != null && urlNode.kind == 's' ? downloadUrl(urlNode.str) : null;
-                if (url == null) {
-                    // v0.2.2 audit: a listed checksum asset whose address is not allowed must not quietly turn into
-                    // "no checksum": remember that the release promised one.
-                    if (isSha) shaListed = true;
-                    continue;
-                }
-                if (name.equals(want)) apk = url;
-                if (isSha) {
-                    shaListed = true;
-                    sha = url;
-                }
-            }
-            if (apk.isEmpty()) {
-                why = "no-apk-asset";
-                return null;
-            }
-            // v0.0.5 audit: a JSON null in body is not text; with the strict parser anything but a string is absent.
-            final Vrr.Node bodyNode = root.obj.get("body");
-            final String notes = bodyNode != null && bodyNode.kind == 's' ? bodyNode.str : "";
-            // v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): remote release notes shown in the update dialog
-            // lose escape sequences, control and invisible bidi/zero-width characters before they are stored.
-            final String cleanNotes = Vrr.sanitizeReleaseNotes(notes, 4000);
-            final Vrr.Node pageNode = root.obj.get("html_url");
-            final String page = pageNode != null && pageNode.kind == 's' ? pageNode.str : "";
-            prefs(c).edit().putString("latestVersion", tag).putString("latestApkUrl", apk).putString("latestShaUrl", sha)
-                    .putBoolean("latestShaListed", shaListed)
-                    .putString("latestNotes", cleanNotes)
-                    // v0.3.9: html_url must really be this repository's https github.com release page (no fake host,
-                    // another repo, query, fragment, credentials or backslash); otherwise the repository URL is used.
-                    .putString("latestPage", Vrr.releasePageUrl(page, tag)).apply();
-            return "ok";
-        } catch (Exception e) {
-            why = e.getMessage() == null || e.getMessage().isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + e.getMessage();
-            return null;
-        } finally {
-            if (h != null) h.disconnect();
-        }
+        // v0.4.3: the request, the strict JSON selection and the notes cleaning live in the pure Java UpdateFeed
+        // (local fake HTTP server round-trip test UpdateFeedTest). Only the preferences are Android's here.
+        why = "";
+        final UpdateFeed.Release r = UpdateFeed.fetchRelease(API, wait, Vrr.MAX_REDIRECT_HOPS, Update::open, CHECK_RULE, "check-url");
+        why = r.why;
+        if (!r.ok()) return null;
+        prefs(c).edit().putString("latestVersion", r.tag).putString("latestApkUrl", r.apkUrl)
+                .putString("latestShaUrl", r.shaUrl).putBoolean("latestShaListed", r.shaListed)
+                .putString("latestNotes", r.notes).putLong("latestApkSize", r.apkSize)
+                .putString("latestPage", r.page).apply();
+        return "ok";
     }
 
     /**
@@ -316,21 +250,73 @@ public class Update extends JobService {
     }
 
     private static String fetchSha(String url) {
-        if (url == null || url.isEmpty()) return "";
-        HttpURLConnection h = null;
+        // v0.4.3: the redirect loop and the whole-token SHA-256 scan live in pure Java UpdateFeed (UpdateFeedTest).
+        return UpdateFeed.fetchSha(url, 15000, Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url");
+    }
+
+    /** v0.4.3: SHA-256 hex (lower case) of a signing certificate's bytes, or "" on any failure. */
+    static String sha256Hex(byte[] bytes) {
+        if (bytes == null) return "";
         try {
-            h = follow(url, 15000);
-            if (h.getResponseCode() != 200) return "";
-            try (InputStream in = h.getInputStream()) {
-                final String s = new String(Pack.read(in, 4096), StandardCharsets.UTF_8);
-                final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b([0-9a-fA-F]{64})\\b").matcher(s);
-                return m.find() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : "";
-            }
+            final MessageDigest md = MessageDigest.getInstance("SHA-256");
+            final StringBuilder s = new StringBuilder();
+            for (byte x : md.digest(bytes)) s.append(String.format(java.util.Locale.ROOT, "%02x", x));
+            return s.toString();
         } catch (Exception e) {
             return "";
-        } finally {
-            if (h != null) h.disconnect();
         }
+    }
+
+    /** v0.4.3: short fingerprint of one PackageInfo's APK signer (first 8…last 6 hex), or "" when unreadable. */
+    private static String signerFingerprint(android.content.pm.PackageInfo info) {
+        if (info == null || info.signingInfo == null) return "";
+        android.content.pm.Signature[] signers = info.signingInfo.getApkContentsSigners();
+        if (signers == null || signers.length == 0) signers = info.signingInfo.getSigningCertificateHistory();
+        if (signers == null || signers.length == 0) return "";
+        return Vrr.shortFingerprint(sha256Hex(signers[0].toByteArray()));
+    }
+
+    /** v0.4.3 audit: the installed signer is read once — the once-a-second refresh line must not call PackageManager every tick. */
+    private static volatile String signerCache;
+
+    /** v0.4.3: short signing-certificate fingerprint of the installed SmoothOS app, or "" when it cannot be read. */
+    static String installedSigner(Context c) {
+        final String known = signerCache;
+        if (known != null && !known.isEmpty()) return known;
+        if (c == null) return "";
+        try {
+            final String fp = signerFingerprint(c.getPackageManager().getPackageInfo(Broker.PKG, PackageManager.GET_SIGNING_CERTIFICATES));
+            if (!fp.isEmpty()) signerCache = fp;
+            return fp;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** v0.4.3: short signing-certificate fingerprint of a downloaded APK file on disk, or "" when unreadable. */
+    static String apkSigner(Context c, File apk) {
+        if (c == null || apk == null || !apk.isFile()) return "";
+        try {
+            return signerFingerprint(c.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** v0.4.3: the downloaded APK file of this version in the cache directory (same name Update.install downloads). */
+    static File downloadedApk(Context c, String version) {
+        if (c == null || version == null || News.tagVersion(version) == null) return null;
+        return new File(new File(c.getCacheDir(), "updates"), "SmoothOS-" + version + ".apk");
+    }
+
+    /** v0.4.3: short fingerprint of the downloaded APK of this version, or "" when it was not downloaded yet. */
+    static String pendingApkSigner(Context c, String version) {
+        return apkSigner(c, downloadedApk(c, version));
+    }
+
+    /** The latest APK size from the release JSON in bytes (0 when unknown). */
+    static long latestApkSize(Context c) {
+        return c == null ? 0L : prefs(c).getLong("latestApkSize", 0L);
     }
 
     /** Downloads (with progress, retries, kept previous APK and sha check) and hands it to the system. */

@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 42;
+    static final int VERSION_CODE = 43;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -3912,6 +3912,64 @@ final class Vrr {
         } catch (java.net.MalformedURLException e) {
             return null;
         }
+    }
+
+    // ------------------------------------------------------------------ v0.4.3: decimal sizes, key fingerprints, release notes summary, choice drafts
+
+    /** v0.4.3: collapsed release-note summary length on the update dialog. */
+    static final int NOTES_SUMMARY_CHARS = 140;
+    /** v0.4.3: safety cap of the expanded release notes shown on the update dialog. */
+    static final int NOTES_FULL_MAX_CHARS = 4000;
+
+    /**
+     * v0.4.3 (PadFont v1.3.1 / PadRemote v0.1.21 parity): decimal size label using only B / KB / MB / GB / TB
+     * (1,000 B = 1 KB, 1,000,000 B = 1 MB — the user's rule: decimal units only, never binary units). Negative
+     * input returns "". The unit is promoted when the value ROUNDS to 1000.00, so 999,999 B shows 1.00 MB
+     * instead of 1000.00 KB.
+     */
+    static String formatBytes(long bytes) {
+        if (bytes < 0L) return "";
+        if (bytes < 1000L) return bytes + " B";
+        double v = bytes / 1000.0;
+        final String[] units = {"KB", "MB", "GB", "TB"};
+        int u = 0;
+        while (u < units.length - 1 && Math.round(v * 100.0) >= 100000L) {
+            v /= 1000.0;
+            ++u;
+        }
+        return String.format(java.util.Locale.ROOT, "%.2f %s", v, units[u]);
+    }
+
+    /** v0.4.3: true for a 64-character hex string (a SHA-256 digest), upper or lower case. */
+    static boolean isSha256Hex(String s) {
+        if (s == null || s.length() != 64) return false;
+        for (int i = 0; i < 64; ++i) {
+            final char c = s.charAt(i);
+            final boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
+    /**
+     * v0.4.3 (cross-patch with PadCTS v1.3.2 / PadRemote v0.1.21 / PadFont v1.3.1): short signing-certificate
+     * fingerprint for the update dialog — the first 8 hex characters, an ellipsis and the last 6 hex characters
+     * of a SHA-256 (e.g. "ecbb201c\u2026d9cd2"). Anything that is not a 64-hex digest returns "".
+     */
+    static String shortFingerprint(String sha256) {
+        if (!isSha256Hex(sha256)) return "";
+        final String s = sha256.toLowerCase(java.util.Locale.ROOT);
+        return s.substring(0, 8) + "\u2026" + s.substring(s.length() - 6);
+    }
+
+    /**
+     * v0.4.3: a saved app-filter / app-sort chip choice ("0".."count-1") read back strictly — a single ASCII digit
+     * inside 0..count-1; a missing, blank or tampered value falls back to 0 (전체 / 이름순).
+     */
+    static int draftChoice(String raw, int count) {
+        if (raw == null || raw.length() != 1 || count < 1 || count > 10) return 0;
+        final int n = raw.charAt(0) - '0';
+        return n >= 0 && n < count ? n : 0;
     }
 
     // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)

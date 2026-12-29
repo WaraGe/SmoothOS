@@ -65,6 +65,10 @@ final class Glass {
     static final int ROW_MIN_DP = 48;
     static final int DIVIDER_DP = 1;
 
+    // v0.4.3 (PadFont v1.3.1 / PadRemote v0.1.21 / PadCTS v1.3.3 cross-patch): a light drag-boundary tick at most
+    // every 45 ms; the move that starts a drag never adds a second tick (the grab tick on DOWN already sounded).
+    static final long BOUNDARY_HAPTIC_MIN_MS = 45L;
+
     static final float FLING_SLOTS_PER_SEC = 3f;
     static final float SPRING_K = 280f, SPRING_C = 22f, SPRING_MAX_DT = 0.032f;
     static final float SETTLE_POS = 0.5f, SETTLE_VEL = 5f;
@@ -138,11 +142,11 @@ final class Glass {
     /** Continuous tab position (0..count-1) under a touch at `xPx` measured from the bar's start. */
     static float tabPositionAt(float xPx, int barPx, int count, int padPx) {
         if (count <= 1) return 0f;
-        if (Float.isNaN(xPx)) return 0f;  // v0.3.9: a NaN touch x must never become a NaN pill position
+        if (!Float.isFinite(xPx)) return 0f;  // v0.3.9/v0.4.3: a NaN or infinite touch x never moves the pill
         final int slot = tabSlotWidth(barPx, count, padPx);
         if (slot <= 0) return 0f;
         final float p = (xPx - padPx - slot / 2f) / slot;
-        if (Float.isNaN(p)) return 0f;
+        if (!Float.isFinite(p)) return 0f;
         return clamp(p, 0f, count - 1);
     }
 
@@ -153,9 +157,9 @@ final class Glass {
      */
     static boolean isTapWithin(float downX, float downY, float upX, float upY, int widthPx, int heightPx, float touchSlopPx) {
         if (widthPx <= 0 || heightPx <= 0) return false;
-        if (Float.isNaN(downX) || Float.isNaN(downY) || Float.isNaN(upX) || Float.isNaN(upY)) return false;
+        if (!Float.isFinite(downX) || !Float.isFinite(downY) || !Float.isFinite(upX) || !Float.isFinite(upY)) return false;
         if (upX < 0f || upX > widthPx || upY < 0f || upY > heightPx) return false;
-        final float slop = Float.isNaN(touchSlopPx) || touchSlopPx < 0f ? 0f : touchSlopPx;
+        final float slop = !Float.isFinite(touchSlopPx) || touchSlopPx < 0f ? 0f : touchSlopPx;
         return Math.abs(upX - downX) <= slop && Math.abs(upY - downY) <= slop;
     }
 
@@ -211,13 +215,38 @@ final class Glass {
     }
 
     /**
+     * v0.4.3 (PadFont v1.3.1 / PadRemote v0.1.21 / PadCTS v1.3.3 cross-patch): the tab boundary crossed when a
+     * dragged pill moves from `prevPos` to `nextPos` (a continuous 0..count-1 slot position). Returns the boundary
+     * index k (between slot k-1 and k), or -1 when no slot change happened or the input is not finite. A move
+     * inside the same slot (1.1 -> 1.9) crosses no boundary.
+     */
+    static int crossedBoundary(float prevPos, float nextPos) {
+        if (!Float.isFinite(prevPos) || !Float.isFinite(nextPos) || prevPos == nextPos) return -1;
+        final int a = (int) Math.floor(prevPos), b = (int) Math.floor(nextPos);
+        if (a == b) return -1;
+        final int boundary = Math.max(a, b);
+        return boundary >= 1 ? boundary : -1;
+    }
+
+    /**
+     * v0.4.3 (PadGuard v0.2.7 / PadFont v1.3.1 parity): true when a drag boundary tick may fire now — the first
+     * tick of a gesture (lastTickMs <= 0), or at least BOUNDARY_HAPTIC_MIN_MS (45 ms) after the previous one. A
+     * clock that moved backwards is never due, so a time reset cannot buzz on every move.
+     */
+    static boolean boundaryHapticDue(long lastTickMs, long nowMs) {
+        if (lastTickMs <= 0L) return true;
+        if (nowMs < lastTickMs) return false;  // v0.4.3 audit: compare before subtracting so an extreme backwards clock cannot overflow into "due"
+        return nowMs - lastTickMs >= BOUNDARY_HAPTIC_MIN_MS;
+    }
+
+    /**
      * Where the pill settles after a drag or a tap: the nearest slot, or one slot in the fling direction when the
      * release velocity is faster than {@link #FLING_SLOTS_PER_SEC} slots per second (deceleration snap).
      */
     static int tabSnap(float position, float velocityPxPerSec, float slotPx, int count) {
         if (count <= 1) return 0;
         final int nearest = tabNearest(position, count);
-        if (slotPx <= 0f || Float.isNaN(velocityPxPerSec) || Float.isInfinite(velocityPxPerSec)) return nearest;
+        if (slotPx <= 0f || !Float.isFinite(velocityPxPerSec)) return nearest;
         final float slotsPerSec = velocityPxPerSec / slotPx;
         final int step = slotsPerSec > FLING_SLOTS_PER_SEC ? 1 : slotsPerSec < -FLING_SLOTS_PER_SEC ? -1 : 0;
         if (step == 0) return nearest;
@@ -230,18 +259,20 @@ final class Glass {
      * Returns {new position, new velocity}. A hostile or zero dt changes nothing; positions stay finite.
      */
     static float[] springStep(float pos, float vel, float target, float dt) {
-        if (Float.isNaN(pos) || Float.isNaN(vel) || Float.isNaN(target)) return new float[]{target, 0f};
-        final float d = (dt > 0f && !Float.isInfinite(dt)) ? Math.min(dt, SPRING_MAX_DT) : 0f;
+        final float want = Float.isFinite(target) ? target : 0f;
+        if (!Float.isFinite(pos) || !Float.isFinite(vel) || !Float.isFinite(target)) return new float[]{want, 0f};
+        final float d = (dt > 0f && Float.isFinite(dt)) ? Math.min(dt, SPRING_MAX_DT) : 0f;
         if (d == 0f) return new float[]{pos, vel};
-        final float a = -SPRING_K * (pos - target) - SPRING_C * vel;
+        final float a = -SPRING_K * (pos - want) - SPRING_C * vel;
         final float v = vel + a * d;
         final float p = pos + v * d;
-        if (Float.isNaN(p) || Float.isNaN(v)) return new float[]{target, 0f};
+        if (!Float.isFinite(p) || !Float.isFinite(v)) return new float[]{want, 0f};
         return new float[]{p, v};
     }
 
     /** True once the spring is close enough to its target to stop animating. */
     static boolean springSettled(float pos, float vel, float target) {
+        if (!Float.isFinite(pos) || !Float.isFinite(vel) || !Float.isFinite(target)) return false;
         return Math.abs(pos - target) < SETTLE_POS && Math.abs(vel) < SETTLE_VEL;
     }
 
@@ -254,6 +285,7 @@ final class Glass {
     }
 
     private static float clamp(float v, float lo, float hi) {
+        if (!Float.isFinite(v)) return lo;  // v0.4.3: NaN / ±Infinity fail closed to the low end
         return v < lo ? lo : Math.min(v, hi);
     }
 

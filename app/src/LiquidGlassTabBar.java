@@ -65,6 +65,7 @@ final class LiquidGlassTabBar extends FrameLayout {
     private int slop;
     private VelocityTracker velocity;
     private long lastFrame;
+    private long lastBoundaryTickMs;  // v0.4.3: 45 ms throttle of the drag-boundary tick
     private boolean framePosted;
 
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
@@ -395,12 +396,22 @@ final class LiquidGlassTabBar extends FrameLayout {
                 dragging = false;
                 suppressTap = false;
                 preview = -1;
+                lastBoundaryTickMs = 0L;
+                // v0.4.3 (PadFont v1.3.1 / PadRemote v0.1.21 / PadCTS v1.3.3 cross-patch): a non-finite DOWN never
+                // starts a grab, a tick or a drag; it is swallowed so no child tab sees a click either.
+                if (count <= 0 || !Float.isFinite(downX) || !Float.isFinite(downY)) {
+                    suppressTap = true;
+                    recycleVelocity();
+                    return true;
+                }
                 if (velocity == null) velocity = VelocityTracker.obtain(); else velocity.clear();
                 velocity.addMovement(ev);
                 grab(true);
                 return false;
             case MotionEvent.ACTION_MOVE:
                 final float dx = ev.getX() - downX, dy = ev.getY() - downY;
+                if (!Float.isFinite(dx) || !Float.isFinite(dy)) return true;  // v0.4.3: NaN / ±Infinity touch never drags
+                final boolean wasDragging = dragging;  // v0.4.3: the move that STARTS the drag adds no boundary tick
                 if (!dragging && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
                     dragging = true;
                     preview = selected;
@@ -408,7 +419,7 @@ final class LiquidGlassTabBar extends FrameLayout {
                     final ViewGroup p = (ViewGroup) getParent();
                     if (p != null) p.requestDisallowInterceptTouchEvent(true);
                     updatePreview();
-                    dragTo(ev);
+                    dragTo(ev, wasDragging);
                     return true;
                 }
                 return false;
@@ -418,7 +429,7 @@ final class LiquidGlassTabBar extends FrameLayout {
                     // v0.3.9 (cross-patch with PadCTS v1.2.9 / PayCal v0.4.4): a press released outside the bar or
                     // moved past the touch slop without becoming a drag is not a tap — consume this UP so the child
                     // tab gets CANCEL and its click never selects a tab.
-                    suppressTap = ev.getActionMasked() != MotionEvent.ACTION_UP
+                    suppressTap = suppressTap || ev.getActionMasked() != MotionEvent.ACTION_UP
                             || !Glass.isTapWithin(downX, downY, ev.getX(), ev.getY(), getWidth(), getHeight(), slop);
                     grab(false);
                     preview = -1;
@@ -447,21 +458,26 @@ final class LiquidGlassTabBar extends FrameLayout {
                 downX = ev.getX();
                 downY = ev.getY();
                 dragging = false;
+                lastBoundaryTickMs = 0L;
+                if (count <= 0 || !Float.isFinite(downX) || !Float.isFinite(downY)) return true;
                 if (velocity == null) velocity = VelocityTracker.obtain(); else velocity.clear();
                 velocity.addMovement(ev);
                 grab(true);
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (!Float.isFinite(ev.getX()) || !Float.isFinite(ev.getY())) return true;
+                final boolean wasDragging = dragging;  // v0.4.3: the move that starts the drag crosses no boundary tick
                 dragging = true;
                 if (velocity != null) velocity.addMovement(ev);
-                dragTo(ev);
+                dragTo(ev, wasDragging);
                 return true;
             case MotionEvent.ACTION_UP:
                 if (velocity != null) {
                     velocity.addMovement(ev);
                     velocity.computeCurrentVelocity(1000);
                 }
-                final float v = velocity == null ? 0f : (vertical ? velocity.getYVelocity() : velocity.getXVelocity());
+                float v = velocity == null ? 0f : (vertical ? velocity.getYVelocity() : velocity.getXVelocity());
+                if (!Float.isFinite(v)) v = 0f;  // v0.4.3: a non-finite velocity never flings the pill
                 final float slotPx = vertical ? Glass.tabSlotWidth(getHeight(), Math.max(1, count), pad) : Glass.tabSlotWidth(getWidth(), Math.max(1, count), pad);
                 final int target = Glass.tabSnap(position, v, slotPx, count);
                 slotVel = slotPx > 0 ? clamp(v / slotPx, -12f, 12f) : 0f;
@@ -501,13 +517,30 @@ final class LiquidGlassTabBar extends FrameLayout {
         }
     }
 
-    private void dragTo(MotionEvent ev) {
+    /**
+     * v0.4.3 (cross-patch with PadFont v1.3.1 / PadRemote v0.1.21 / PadCTS v1.3.3): moves the pill to the finger.
+     * `wasDragging` is false on the single move that starts the drag: the grab tick on ACTION_DOWN already sounded,
+     * so that move never adds a second CLOCK_TICK in the same gesture start. Later moves add a light tick only when
+     * the pill actually crosses a tab boundary (Glass.crossedBoundary), at most once every 45 ms. Non-finite touch
+     * coordinates leave the pill where it is.
+     */
+    private void dragTo(MotionEvent ev, boolean wasDragging) {
         if (count <= 0) return;
         final float raw = vertical
                 ? Glass.tabPositionAt(ev.getY(), getHeight(), count, pad)
                 : Glass.tabPositionAt(ev.getX(), getWidth(), count, pad);
+        if (!Float.isFinite(raw)) return;
         // a little give at the ends while the finger is held beyond the first or last tab
+        final float prev = position;
         position = clamp(raw, 0f, count - 1);
+        if (wasDragging) {
+            final int crossed = Glass.crossedBoundary(prev, position);
+            final long now = android.os.SystemClock.uptimeMillis();
+            if (crossed >= 1 && Glass.boundaryHapticDue(lastBoundaryTickMs, now)) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                lastBoundaryTickMs = now;
+            }
+        }
         final int near = Glass.tabNearest(position, count);
         if (near != preview) {
             preview = near;

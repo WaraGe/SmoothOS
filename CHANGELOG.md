@@ -1,5 +1,44 @@
 # 변경 내역
 
+## 0.4.3 (2026-12-29)
+
+`v0.4.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 43). **앱 검색 필터·정렬 칩 선택까지 초안 보존 + 초안 표시**, **`UpdateFeed` 순수 Java 분리(자산 선택·체크섬 파싱·노트 요약) + 로컬 가짜 API 서버 왕복 테스트 `UpdateFeedTest`**, **업데이트 창 릴리스 노트 접기/펼치기·십진 APK 크기·`shortFingerprint` 서명 지문**, **`LiquidGlassTabBar` `wasDragging`·경계 햅틱·NaN/무한대 방어** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.
+
+### ① 앱 검색 필터·정렬 초안 보존 + 초안 표시 (`textDrafts`의 `app_filter`·`app_sort`, `Vrr.draftChoice`)
+
+- **필터(`appFilterSel`)·정렬(`appSortSel`) 칩 선택 보존:** v0.4.2는 검색어(`appQuery`)만 `textDrafts`(`app_query`)에 보존하고 `build()` 때 필터·정렬을 0으로 되돌려, 검색어가 복원돼도 칩이 '전체·이름순'으로 바뀌는 불일치가 있었습니다. 이제 필터(`app_filter`)·정렬(`app_sort`) 선택도 같은 `textDrafts`에 함께 저장해 테마·언어 전환(`build()`), `onPause`, `onSaveInstanceState`, 프로세스 재시작 뒤에도 검색 조건이 그대로 돌아옵니다. 읽을 때는 `Vrr.draftChoice(raw, 3)`가 한 자리 숫자 0..2만 인정하고 변조·손상 값은 0으로 안전하게 떨어뜨립니다. `[필터·검색 초기화]`를 누르면 검색어·필터·정렬 초안을 모두 지웁니다.
+- **초안 시각 표시:** 검색어·필터·정렬 중 하나라도 기본값이 아니면 `s_app_draft_note` 안내 줄과 `[필터·검색 초기화]` 버튼을 항상 표시합니다(옛 버튼은 결과 0건일 때만 보였습니다). 패키지명 칸에는 입력 중인 초안이 있으면 옆의 `[초안 지우기]`(48 dp, 6개 언어) 버튼이 보이고 한 번에 지웁니다. 초안은 여전히 스스로 적용되지 않습니다.
+
+### ② `UpdateFeed` 순수 Java 헬퍼 + 로컬 가짜 API 서버 테스트 (`UpdateFeed`, `UpdateFeedTest`, `Update`)
+
+- **자산 선택·체크섬 파싱 분리:** `Update.fetch` 안에 있던 엄격 JSON 자산 선택(`SmoothOS-<tag>.apk`·`.apk.sha256`/`.sha256`, `browser_download_url`은 `Vrr.downloadUrl` 통과, `html_url`은 `Vrr.releasePageUrl`, 릴리스 노트는 `Vrr.sanitizeReleaseNotes`, 자산 `size`)과 `fetchSha`의 64-hex 해시 파싱을 Android 없는 순수 Java `UpdateFeed`로 옮겼습니다. `Update.fetch`/`fetchSha`는 prefs·연결 열기만 남기고 위임합니다. 해시 파싱은 정규식을 선형 스캔(`parseSha256`)으로 바꿔 같은 경계 규칙(정확히 64-hex, 앞뒤가 Java 단어 문자가 아님)을 지키고 ReDoS 여지를 없앴습니다.
+- **`app/test/UpdateFeedTest.java`(신규 72검사):** 로컬 가짜 HTTP 서버로 ① 실제 `Vrr.isAllowedCheckUrl`/`downloadUrl` 규칙이 로컬 서버에 **연결 전 거부**(요청 0건) ② 302 리다이렉트 후 릴리스 JSON 왕복 — APK·체크섬 자산, `shaListed`(주소가 거부된 체크섬도 약속을 유지), `html_url` 허용/대체, 노트 정제, `size`(999,999 B) ③ 실패 사유(`HTTP 403 (GitHub API)`·`HTTP 404 (GitHub API)`·`HTTP 500`·`json`·`tag`·`no-apk-asset`·`Bad: …`·`redirect-loop`) ④ `fetchSha` 왕복(302·대문자→소문자·65-hex 거부·404·빈 URL) ⑤ `parseSha256` 경계 ⑥ `notesCollapsible`/`notesSummary`/`notesFull`/`cut`(마크다운 제거·표 행 `·` 접기·제어/FORMAT 제거·4,000자 상한·서로게이트 안전)을 고정했습니다.
+- **업데이트 창 (`MainActivity.showUpdateDialog`):** 긴 릴리스 노트는 한 줄 요약(`UpdateFeed.notesSummary`, 140자)으로 접혀 있고 `[자세히 보기]/[접기]` 버튼으로 전체(`notesFull`, 최대 4,000자)를 펼칩니다(짧은 노트는 버튼 없음, 펼침 상태는 `updateNotesOpen`에 보존). 노트 아래에 APK 크기를 십진 `KB`/`MB`로(`Vrr.formatBytes` — 999,999 B → `1.00 MB`, 999,994 B → `999.99 KB`), 설치된 앱의 짧은 서명 지문(`Vrr.shortFingerprint` — SHA-256 앞 8…끝 6 hex, `ecbb201c…0d9cd2`)과 이미 받아 둔 APK가 있으면 그 지문을 함께 표시합니다. 설정의 업데이트 상태 줄에도 새 버전이 있을 때 `· 995.00 KB · ecbb201c…0d9cd2`처럼 붙습니다.
+
+### ③ `LiquidGlassTabBar` 가드 · 십진 `formatBytes` 점검 (PadCTS v1.3.2 · PadRemote v0.1.21 · PadFont v1.3.1 교차 패치)
+
+- **드래그 시작 이중 햅틱 방지(`wasDragging`):** `ACTION_DOWN`의 잡기 햅틱 한 번 위에, 드래그를 시작하는 첫 `MOVE`는 탭 경계 햅틱을 울리지 않습니다(`boolean wasDragging = dragging;` + `if (wasDragging)`). 이후 드래그 중 실제로 탭 경계를 넘을 때만 가벼운 `CLOCK_TICK`을 45 ms 간격(`Glass.BOUNDARY_HAPTIC_MIN_MS`·`Glass.boundaryHapticDue`)으로 울립니다. 같은 칸 안 이동(1.1→1.9)은 `Glass.crossedBoundary`가 -1이라 울리지 않습니다.
+- **NaN/무한대 방어:** `ACTION_DOWN`·`MOVE`·드래그 계산에서 `Float.isFinite`로 비유한 좌표를 거부하고(잡기·드래그·햅틱 없음, 자식 클릭도 차단), `ACTION_UP`의 비유한 속도는 0으로, `Glass.tabPositionAt`·`tabPillLeft`·`tabNearest`·`tabSnap`·`springStep`·`springSettled`·`isTapWithin`·`snap8`·`clamp`는 NaN과 ±Infinity를 모두 안전하게 닫습니다.
+- **`formatBytes` 점검:** SmoothOS에는 바이트 크기 표시가 없어 `Vrr.formatBytes`를 추가했습니다. 단위는 `B`·`KB`·`MB`·`GB`·`TB` 십진법만 쓰고 반올림이 1000.00에 닿으면 승격합니다(999,999 B → `1.00 MB`, 999,994 B → `999.99 KB`, 999,999,999 B → `1.00 GB`).
+
+### ④ 감사 수정 (참고 스킬 5종)
+
+1. **무한대 터치 x에서 알약이 마지막 탭으로 튀던 문제** — `Glass.tabPositionAt`/`tabPillLeft`/`tabNearest`/`tabSnap`이 NaN만 막고 ±Infinity는 `clamp`에서 상한(`count-1`)으로 잘려 마지막 탭으로 이동하던 결함 → `Float.isFinite` 검사로 0(첫 탭)에 고정, `VrrTest v043`.
+2. **경계 햅틱 시계 역행 오버플로** — `Glass.boundaryHapticDue`가 `now - last >= 45`를 먼저 계산해 `now = Long.MIN_VALUE` 같은 극단 역행에서 오버플로로 "울릴 때"가 되던 경로 → `now < last`를 먼저 거부하도록 수정, `VrrTest v043`.
+3. **릴리스 노트 제목 '#' 제거의 이차 시간** — `UpdateFeed.summarizeBody`가 `while (line.startsWith("#")) line = line.substring(1).trim()`으로 1 MiB '#' 줄에서 O(n²)이 되던 경로 → 인덱스 한 번 훑기로 선형화, `UpdateFeedTest`(200,000개 '#' 줄).
+4. **매초 갱신에서 서명 지문 재조회** — 설정 상태 줄이 1초마다 `Update.installedSigner`를 불러 `PackageManager.getPackageInfo`를 매번 호출하던 문제 → 성공한 지문을 프로세스 수명 동안 캐시(실패·빈 값은 캐시하지 않음).
+5. **검색 초기화 버튼이 결과 0건일 때만 보이던 문제** — 검색어·필터가 걸려 결과가 남아 있으면 `[필터·검색 초기화]`가 사라져 한 번에 되돌릴 수 없던 UI 공백 → 초안이 하나라도 활성이면 항상 표시.
+6. **v0.4.2의 필터·정렬 초기화 불일치** — 위 ①(검색어만 복원되고 칩은 초기화).
+
+### ⑤ 동향 (2026-12-29 17시경 `gh api` 재확인 — 변동 없음)
+
+- 상류 qoqoqi `2eb63c9`(engine-3 헤드 `6f69420`)·PR #68(updated 2026-12-28 07:37:48Z·댓글 0)·PR #66 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0 모두 변동 없음 → 문서 동향 변경 없음.
+
+### ⑥ 테스트·검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **20,260검사**(v0.4.2 20,005 → `v043()` 255검사 추가), **`UpdateFeedTest` 72검사**(신규), `RedirectTest` 34검사, `PacksFsTest` 193검사, `api_check` ok — minSdk 31 초과 0개(12,277참조 · 131클래스), 6개 언어 460문장 OK, frame probe OK.
+- 서명: 기존 키 v3-only(`ecbb201c…0d9cd2`), 권한 9개 그대로, versionCode 43 / versionName 0.4.3.
+
 ## 0.4.2 (2026-12-29)
 
 `v0.4.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 42). **패키지명·앱 검색 텍스트 초안 보존**, **설정 읽기 출처 진단 한 줄·최대 5키 일괄 읽기**, **다운로드 URL 경로 규칙(`hasSafePath`)·`downloadRedirect`·`Redirects.follow` 로컬 가짜 HTTP 서버 테스트** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.
