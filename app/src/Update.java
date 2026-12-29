@@ -37,7 +37,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.0";
+    static final String VERSION = "0.4.1";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -125,11 +125,28 @@ public class Update extends JobService {
         return h;
     }
 
-    /** Follows at most four redirects, each to a host downloadUrl() allows; returns the final 200/4xx connection.
-     * v0.2.2 audit: package-private so Packs.fetch (release asset download, which answers 302) uses the same allowlist. */
+    /**
+     * Follows at most Vrr.MAX_REDIRECT_HOPS requests (the first URL and every hop validated) and returns the final
+     * 200/4xx connection.
+     * v0.2.2 audit: package-private so Packs.fetch (release asset download, which answers 302) uses the same allowlist.
+     * v0.4.1 (cross-patch with PadFont v1.3.0 / PadCTS v1.3.0): the first URL is checked too, a relative Location is
+     * resolved against the current URL before the allowlist check, and the release API check has its own rule
+     * ({@link #followCheck}: api.github.com under /repos/WaraGe/SmoothOS/ only) instead of the wider download hosts.
+     */
     static HttpURLConnection follow(String url, int wait) throws IOException {
+        return follow(url, wait, false);
+    }
+
+    /** Release API check: every URL (the first one and each redirect hop) must pass Vrr.isAllowedCheckUrl. */
+    static HttpURLConnection followCheck(String url, int wait) throws IOException {
+        return follow(url, wait, true);
+    }
+
+    private static HttpURLConnection follow(String url, int wait, boolean check) throws IOException {
         String at = url;
-        for (int hop = 0; hop <= 4; ++hop) {
+        for (int hop = 0; hop < Vrr.MAX_REDIRECT_HOPS; ++hop) {
+            if (at == null || (check ? !Vrr.isAllowedCheckUrl(at) : downloadUrl(at) == null))
+                throw new IOException(check ? "check-url" : "download-url");
             final HttpURLConnection h = open(at);
             h.setConnectTimeout(wait);
             h.setReadTimeout(wait);
@@ -138,8 +155,21 @@ public class Update extends JobService {
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     final String to = h.getHeaderField("Location");
                     h.disconnect();
-                    if (to == null || downloadUrl(to) == null) throw new IOException("redirect");
-                    at = to;
+                    if (to == null) throw new IOException("redirect");
+                    final String next;
+                    if (check) {
+                        next = Vrr.checkRedirect(at, to);
+                    } else {
+                        if (!to.equals(to.trim())) throw new IOException("redirect");
+                        try {
+                            next = new URL(new URL(at), to).toString();
+                        } catch (java.net.MalformedURLException e) {
+                            throw new IOException("redirect");
+                        }
+                        if (downloadUrl(next) == null) throw new IOException("redirect");
+                    }
+                    if (next == null) throw new IOException("redirect");
+                    at = next;
                     continue;
                 }
                 return h;
@@ -199,7 +229,7 @@ public class Update extends JobService {
         HttpURLConnection h = null;
         why = "";  // v0.0.7 audit: a failed first attempt must not leave a stale reason after the retry succeeds
         try {
-            h = follow(API, wait);
+            h = followCheck(API, wait);
             final int code = h.getResponseCode();
             if (code != 200) {
                 why = "HTTP " + code + (code == 403 || code == 404 ? " (GitHub API)" : "");

@@ -252,6 +252,33 @@ final class Ui {
         return t;
     }
 
+    /**
+     * v0.4.1: the one inline message line for text fields — the same look, placement and polite live region as the
+     * numeric fields' error line (13 sp bold WARN, hidden until there is a message). Added at the end of `into`;
+     * call {@link #inlineError(TextView, String)} with the message to show or "" to hide it.
+     */
+    static TextView inlineError(Activity a, LinearLayout into) {
+        final TextView t = text(a, "", 13, WARN);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLineSpacing(0, 1.15f);
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        t.setVisibility(View.GONE);
+        into.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return t;
+    }
+
+    /** v0.4.1: shows `message` in an inline message line, or hides it when empty (the same text is not set again). */
+    static void inlineError(TextView error, String message) {
+        if (error == null) return;
+        final String m = message == null ? "" : message;
+        if (m.isEmpty()) {
+            error.setVisibility(View.GONE);
+            return;
+        }
+        if (!m.contentEquals(error.getText())) error.setText(m);
+        error.setVisibility(View.VISIBLE);
+    }
+
     /** Things side by side, each as high as it is: with the texts on one line, as is the default, the lower ones are cut off. */
     static LinearLayout line(Context a) {
         final LinearLayout c = new LinearLayout(a);

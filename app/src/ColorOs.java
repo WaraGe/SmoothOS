@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Display;
 
@@ -739,6 +740,18 @@ final class ColorOs {
     }
 
     static String readSetting(Context c, String key) {
+        final String own = readSettingApp(c, key);
+        if (!"?".equals(own)) return own;
+        // v0.4.1: the app's own ContentResolver read failed or was blocked ("?"). Off the main thread and with a live
+        // helper, ask `settings get <ns> <key>` through the broker (adb shell rights, no new permission). Never on the
+        // main thread: the broker runs a real process and a UI build must not wait on it. Without a broker, or with a
+        // refused or unusable answer, the read stays "?" (unknown).
+        if (Looper.myLooper() == Looper.getMainLooper() || !Link.alive()) return own;
+        return Vrr.resolveSettingRead(key, own, shellSettingGet(key));
+    }
+
+    /** The app's own Settings read (ContentResolver): the value, "null" when unset, or "?" when it could not be read. */
+    private static String readSettingApp(Context c, String key) {
         try {
             final String ns = Vrr.namespaceOf(key);
             // v0.0.7 audit: an unknown key used to fall through to the system namespace.
@@ -751,6 +764,14 @@ final class ColorOs {
         } catch (RuntimeException e) {
             return "?";
         }
+    }
+
+    /** v0.4.1: `settings get` through the helper (validated argv in Broker); "" when the helper is gone or the call fails. */
+    private static String shellSettingGet(String key) {
+        final Bundle b = Link.shell(Vrr.OP_SETTINGS_GET, key, null);
+        if (b == null || b.getInt("exit", -1) != 0) return "";
+        final String out = b.getString("out", "");
+        return out == null ? "" : out;
     }
 
     static String prop(String k) {
@@ -1286,6 +1307,8 @@ final class ColorOs {
     // ------------------------------------------------------------------ v0.4.0: settings apply history & one-tap undo
 
     private static final String PREF_SETTING_LOG = "settingLog";
+    /** v0.4.1: the read-modify-write of the history (a write, a clear from the [이력 비우기] button) takes this one lock. */
+    private static final Object SETLOG_LOCK = new Object();
 
     /** v0.4.0: the saved settings write history (oldest first; at most Vrr.SETTING_LOG_MAX). Never throws. */
     static java.util.List<Vrr.SettingChange> settingLog(Context c) {
@@ -1295,9 +1318,25 @@ final class ColorOs {
 
     private static void noteSettingChange(Context c, Vrr.SettingChange e) {
         if (c == null || e == null) return;
-        final java.util.List<Vrr.SettingChange> log = new java.util.ArrayList<>(settingLog(c));
-        Vrr.appendSettingChange(log, e);
-        prefs(c).edit().putString(PREF_SETTING_LOG, Vrr.exportSettingChanges(log)).apply();
+        synchronized (SETLOG_LOCK) {
+            final java.util.List<Vrr.SettingChange> log = new java.util.ArrayList<>(settingLog(c));
+            Vrr.appendSettingChange(log, e);
+            prefs(c).edit().putString(PREF_SETTING_LOG, Vrr.exportSettingChanges(log)).apply();
+        }
+    }
+
+    /**
+     * v0.4.1: forgets only the settings apply history (settingLog) and returns how many entries were removed. Saved
+     * originals (vrrOrig_*), applied values (vrr_*), per-app presets, the 120 Hz vote, check history and the event
+     * timeline stay as they are.
+     */
+    static int clearSettingLog(Context c) {
+        if (c == null) return 0;
+        synchronized (SETLOG_LOCK) {
+            final int n = settingLog(c).size();
+            prefs(c).edit().remove(PREF_SETTING_LOG).apply();
+            return n;
+        }
     }
 
     /**

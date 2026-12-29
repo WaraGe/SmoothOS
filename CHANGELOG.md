@@ -1,5 +1,49 @@
 # 변경 내역
 
+## 0.4.1 (2026-12-29)
+
+`v0.4.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 41). **적용 이력 비우기·통합 보고서 최근 적용 5건**, **되돌리기 직전 값의 adb 셸 `settings get` 대체 읽기**, **텍스트 칸 공통 인라인 오류와 `PairActivity` 코드·포트 초안 보존**, **업데이트 확인 API 수동 5홉 리다이렉트·`isAllowedCheckUrl` 경로 검증**을 담았습니다. 새 권한 없음(9개 유지), 기존 서명키(v3-only) 그대로.
+
+### ① 적용 이력 관리 — `[이력 비우기]` · 통합 보고서 요약 (`ColorOs.clearSettingLog`, `Vrr.REPORT_SETLOG_MAX`)
+
+- **`[이력 비우기]` 버튼(설정 접이식, 6개 언어):** 최근 적용 이력 카드에 이력 개수를 표시하는 버튼(`2건 비우기`)을 추가했습니다. 누르면 개수를 밝히는 불투명 확인 창(`적용 이력을 비울까요?` — `N건의 적용 이력을 지웁니다. 저장된 원래값·적용한 설정값·앱 프리셋·120Hz 투표·점검 이력은 그대로 둡니다.`)을 거쳐 `settingLog`만 지웁니다(`ColorOs.clearSettingLog`). 이력이 없으면 버튼을 숨기고, 다른 작업 중에는 비활성화합니다.
+- **통합 진단 보고서에 최근 적용 이력 5건:** `Vrr.stateReport`가 `최근 적용 이력 (최대 5건)` 제목 아래 최신 5건을 설정 접이식과 같은 `settingChangesText` 줄(시각·적용/복원/되돌리기·키·적용 값·직전 값·실패 이유)로 그대로 싣습니다. 이력이 없으면 `아직 적용 이력이 없습니다.`를 적습니다. `MainActivity.reportInputs`가 `ColorOs.settingLog`를 넘깁니다. 값·결과만 정직하게 적고 추측한 결과는 넣지 않습니다.
+- **동시성:** 이력의 읽기-수정-쓰기(`noteSettingChange`)와 비우기(`clearSettingLog`)가 한 락(`SETLOG_LOCK`)을 쓰도록 했습니다.
+
+### ② `readSetting` ↔ adb 셸 `settings get` 대체 읽기 (`Vrr.resolveSettingRead`, `ColorOs.readSetting`)
+
+- 앱의 `ContentResolver` 읽기가 막히거나 실패해 `?`가 된 경우, **메인 스레드가 아니고 보간 도우미가 살아 있을 때** `Broker`의 `settings get <ns> <key>`(기존 `OP_SETTINGS_GET`, 허용 키·argv 검증 그대로)로 대신 읽습니다. 새 권한 없음(권한 9개 유지).
+- `Vrr.resolveSettingRead(key, appRead, shellOut)`(순수 함수): 앱이 실제 값을 읽었으면(값 또는 `null`) 그 값을 절대 덮지 않고, `?`일 때만 셸 출력을 인정합니다 — 앞뒤 공백만 정리, 32자 초과·여러 값·오류 문구·그 키 허용 범위 밖 값은 `?`(모름)로 남김. `null`은 키가 허용된 경우에만 `null`(설정 없음)로 인정.
+- 메인 스레드(`Looper.myLooper() == Looper.getMainLooper()`)나 브로커가 없으면 시도하지 않아 화면 구성(`build`)이 프로세스 실행을 기다리지 않습니다.
+
+### ③ 텍스트 칸 공통 인라인 오류 · `PairActivity` 초안 보존 (`Ui.inlineError`, `Vrr.packageProblem`·`serialProblem`, `pairDrafts`)
+
+- **공통 인라인 안내 줄(`Ui.inlineError`):** 숫자 칸의 오류 줄과 같은 모양(13sp bold, polite 라이브 리전, 메시지가 있을 때만 표시, 같은 글자는 다시 넣지 않음)을 텍스트 칸에도 씁니다.
+  - **패키지명(`smoothAppPkg`):** 입력 중 바로 검증해 잘못된 패키지명은 `패키지명이 올바르지 않습니다 (예: com.example.game): <입력값(128자 클립)>`을 인라인으로 보여 주고 `[적용]`을 막습니다(`Vrr.packageProblem`, 빈 칸은 선택 항목이라 오류 없음).
+  - **기기 시리얼(`smoothCmdSerial`):** 기존 오류 줄을 공통 줄로 옮기고 `Vrr.serialProblem`(빈 칸·공백만 있으면 오류 없음, `cleanSerial` 불가 값이면 `s_cmd_serial_bad`)으로 판단합니다. `MainActivity.blankSerial`을 `Vrr.blank`로 합쳤습니다.
+  - **앱 검색(`smoothAppSearch`):** 결과 없음 안내를 검색 칸 바로 아래 공통 인라인 줄로 옮겼습니다(필터 칩·정렬 칩 위).
+- **`PairActivity` 코드·포트 초안 보존:** 6자리 코드(`pair_code`)·포트(`pair_port`)의 미사용 입력 글자와 인라인 범위 오류를 `pairDrafts` SharedPreferences에 `NumberField.encodeDrafts`/`decodeDrafts`(같은 id 규칙 `[a-z_]{1,16}`·8건·512자 상한)로 보관해, `onPause`·`onSaveInstanceState`·화면 재생성·프로세스 종료 뒤에도 그대로 돌아옵니다(`Ui.NumberControl.restoreDraft`). 초안은 표시만 되고 스스로 등록되지 않습니다. `[등록]`을 누르면 사용한 코드 초안만 지우고, 등록이 끝나면 둘 다 지웁니다.
+
+### ④ 교차 패치 점검 · 감사 수정
+
+- **업데이트 확인 API 리다이렉트 강화 (`Vrr.isAllowedCheckUrl`·`hasSafePath`·`checkRedirect`·`MAX_REDIRECT_HOPS`, `Update.followCheck`) — PadFont v1.3.0·PadCTS v1.3.0 교차 패치:**
+  - 옛 `Update.follow`는 첫 주소를 검사하지 않았고, 리다이렉트 대상을 다운로드 허용 호스트(`github.com`·`*.githubusercontent.com` 등)로만 확인했으며, 상대 `Location`은 해석하지 않고 거부했습니다. 이제 릴리스 API 확인(`fetch`)은 `followCheck`를 써서 **첫 주소와 모든 홉**을 `isAllowedCheckUrl`로 검증합니다: `https` + `api.github.com` + `/repos/WaraGe/SmoothOS/` 경로만, 점(`.`/`..`) 세그먼트·쿼리·프래그먼트·제어/형식 문자·비기본 포트·`user@host`·300자 초과 거부. `checkRedirect`는 현재 URL 기준으로 상대 `Location`을 해석한 뒤 같은 규칙으로 다시 검증합니다. 홉 상한은 `MAX_REDIRECT_HOPS = 5`(요청 5회)로 명시했고, 다운로드(`follow`)도 첫 주소를 검증하고 상대 `Location`을 해석한 뒤 `downloadUrl` 허용목록으로 확인합니다.
+  - **`Glass.crossedBoundary` 같은 칸 안 드래그 45ms 햅틱 오작동 점검:** PadFont v1.3.0이 고친 "같은 탭 칸 안 이동(1.1→1.9)에서도 경계 햅틱이 울리던" 문제의 원인인 경계 통과 햅틱(`crossedBoundary` + 45ms 스로틀)은 SmoothOS `LiquidGlassTabBar`에 **없습니다** — 드래그 중 햅틱 호출 경로가 없고, 잡기(`grab(true)` 1회)와 선택이 실제로 바뀔 때(`select`, `changed`)만 울립니다. 해당 없음 확인, 코드 변경 없음.
+- **수정한 버그:**
+  1. **API 확인 리다이렉트 허용 범위 과다** (`Update.follow`/`fetch`): 위 ④. 테스트 `VrrTest v041`(`isAllowedCheckUrl` 30여 변형·`checkRedirect` 20여 변형·`hasSafePath`).
+  2. **`settingLog` 읽기-수정-쓰기 경합** (`ColorOs.noteSettingChange` ↔ 새 `clearSettingLog`): 락이 없어 비우기와 기록이 겹치면 방금 남긴 항목이 사라질 수 있었음 → `SETLOG_LOCK` 하나로 묶음.
+  3. **페어링 코드·포트 초안 유실** (`PairActivity`): 화면 재생성(회전·분할 화면·프로세스 종료) 때 입력 중인 코드·포트가 사라지던 문제 → `pairDrafts` 초안 보존.
+  4. **`readSetting` 대체 읽기 부재** (v0.4.0 한계): ContentResolver가 막혀 `?`가 되면 되돌리기 직전 값이 "모름"으로 남던 경로 → adb 셸 `settings get` 폴백 + 허용 값만 인정(`Vrr.resolveSettingRead`).
+  5. **시리얼 오류 줄 접근성·규칙 분리** (`MainActivity.applyCmdSerial`): 옛 오류 줄은 `Ui.note`여서 polite 라이브 리전이 없어 TalkBack이 새 오류를 읽지 않았고, 공백 판정(`blankSerial`)이 `Vrr`와 따로 있었음 → 공통 인라인 줄(`Ui.inlineError`, 라이브 리전)과 `Vrr.blank`·`Vrr.serialProblem` 한 곳으로 통일.
+- **참고 스킬 5종(`reference-skills/README.md`) 점검:** ① ponytail — 읽기 폴백·체크 URL·텍스트 검증 규칙을 `Vrr`의 순수 함수 한 곳에 두고 `ColorOs`·`Update`·`MainActivity`는 얇게 호출, 중복 `blankSerial` 삭제. ② security-audit-skill — 자동 리다이렉트 지점(첫 주소·상대 Location·홉 수·호스트/경로/문자/포트/userinfo)을 독립 재검증하고 `VrrTest`로 고정. ③ impeccable — 단색 `#FFFFFF`/`#000000`·중첩 박스 없음 유지, 공통 인라인 줄 13sp bold·8dp 그리드. ④ taste-skill — 상태·메시지를 바꾸는 컨트롤 옆에(이력 줄 옆에 `[이력 비우기]`, 오류는 해당 입력 칸 바로 아래) 배치. ⑤ ECC — plan → test → implement → review → verify 순환, 수정마다 회귀 검사 추가.
+- **해외 동향(공개 자료 관찰, 2026-12-29 16:0x KST 재확인):** 변동 없음 — 상류 qoqoqi `2eb63c9`(2026-12-27), PR #68(2026-12-28 갱신)·PR #66(2026-12-25) 열림·댓글 0, PR #54 병합 유지; tryptz/Force165hz-Oneplus-15-NoRoot v1.1.6 + GPL-3.0·PR #53(2026-12-29 04:25 UTC)은 v0.4.0에서 기록한 그대로; LTPO-X-COS v1.0.5(저장소 2026-12-28 13:30 UTC, #42·#43), OShin v17.1.3955, ColorX v1.1, Macyear, dsk66625, Kangmori v1.3.2, OneOS `9c8fb94`(2026-12-22), SmoothNya v2.1.0 모두 변동 없음. 문서 변경 없음(qoqoqi PR #68 updated_at 2026-12-28 07:37:48Z·댓글 0 그대로 재확인).
+
+### ⑤ 버전·문서·테스트
+
+- `Vrr.VERSION_CODE = 41`, `Update.VERSION = "0.4.1"`, `AndroidManifest.xml` versionCode 41 / versionName 0.4.1, `tools/test.sh` 기대값 41(오류 문구의 낡은 `expected 38`도 41로 정정).
+- `bash tools/test.sh` 전체 통과: `VrrTest` **19,779검사**(v0.4.0 19,474 → `v041()`·6개 언어 새 행 포함 305검사 추가), `PacksFsTest` **193검사**, `api_check` minSdk 31 초과 0개, 6개 언어 460문장 OK.
+- README 6종·`docs/COLOROS.md`·`THIRD_PARTY.md` v0.4.1 블록, 6개 언어 새 소식(`s_whats_new_*`)·출처 텍스트(`s_credit_text`) 갱신. 용량 표기는 `KB`/`MB`/`GB`/`TB`만. 권한 9개 그대로(새 권한 없음), 기존 서명키 v3-only.
+
 ## 0.4.0 (2026-12-29)
 
 `v0.3.9` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 40). **주사율 설정 적용 이력·원탭 되돌리기(Undo)**, **절전 상태 `dumpsys power` 대체 읽기 폴백**, **패널 최대 감지(144/165Hz) 프리셋 칩**, **숫자 칸 입력 초안(`Draft`) 보존(PadCTS v1.3.0 교차 패치)** — 감사·테스트·서명·릴리스.

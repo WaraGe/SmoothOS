@@ -197,7 +197,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 40;
+    static final int VERSION_CODE = 41;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2888,6 +2888,8 @@ final class Vrr {
         /** v0.2.5: the GPU / SoC text (empty = nothing could be read, shown as unconfirmed) and 1/0/-1 for the upstream family check. */
         String gpu = "";
         int gpuScope = -1;
+        /** v0.4.1: recent settings apply history (oldest first, at most SETTING_LOG_MAX); the report lists the newest REPORT_SETLOG_MAX. */
+        List<SettingChange> setLog;
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3023,6 +3025,12 @@ final class Vrr {
         final String evText = eventsText(in.events, EVENT_MAX);
         if (evText.isEmpty()) b.append(Lang.s("s_events_none")).append('\n');
         else b.append(evText).append('\n');
+        // v0.4.1: the newest settings applies from the history — time, op, key, value written and result as recorded
+        // (failed writes keep their reason); the same honest lines the settings fold shows, never a guessed outcome.
+        b.append('\n').append(Lang.f("s_report_setlog", REPORT_SETLOG_MAX)).append('\n');
+        final String slText = settingChangesText(in.setLog, REPORT_SETLOG_MAX);
+        if (slText.isEmpty()) b.append(Lang.s("s_setlog_none")).append('\n');
+        else b.append(slText).append('\n');
         b.append('\n').append(Lang.s("s_report_status")).append('\n');
         b.append(Lang.f("s_report_vote", Lang.s(in.voteOn ? "s_on" : "s_off"))).append('\n');
         b.append(Lang.f("s_report_active", in.activeText == null || in.activeText.trim().isEmpty() ? Lang.s("s_unknown") : clip(clean(in.activeText), 120))).append('\n');
@@ -3577,6 +3585,115 @@ final class Vrr {
     /** The chip label of a preset value: a whole number without a trailing ".0" ("0", "60", "120", "144"). */
     static String ratePresetName(double hz) {
         return String.valueOf(Math.round(hz));
+    }
+
+    // ------------------------------------------------------------------ v0.4.1: history summary, fallback setting read, strict check URLs, text-field checks
+
+    /** How many apply history entries the unified status report prints (newest first). */
+    static final int REPORT_SETLOG_MAX = 5;
+
+    /**
+     * v0.4.1: combines the app's own settings read (ContentResolver) with the adb-shell `settings get` output used as
+     * a fallback. The app's answer stands whenever it is a real reading (a value or "null"); only an unknown read
+     * ("?") is replaced by a shell answer that is itself an allowed stored value for that key or "null". Anything
+     * else (empty output, an error line, a number outside the key's range, a longer text) stays "?" (unknown).
+     */
+    static String resolveSettingRead(String key, String appRead, String shellOut) {
+        if (appRead != null && !"?".equals(appRead)) return appRead;
+        if (key == null || shellOut == null) return "?";
+        final String s = shellOut.trim();
+        if (s.length() > 32) return "?";
+        if ("null".equals(s)) return knownKey(key) ? "null" : "?";
+        return validStoredValue(key, s) ? s : "?";
+    }
+
+    /** v0.4.1 (cross-patch with PadFont v1.3.0 / PadCTS v1.3.0): manual redirect hops allowed for one update request. */
+    static final int MAX_REDIRECT_HOPS = 5;
+
+    /**
+     * v0.4.1 (cross-patch with PadFont v1.3.0): a URL path that stays literal once a server normalises it — only
+     * A-Z a-z 0-9 - _ . ~ / and no "." or ".." segment (a path like /repos/WaraGe/SmoothOS/../../Other/Repo
+     * would escape the allowed prefix).
+     */
+    static boolean hasSafePath(String path) {
+        if (path == null || path.isEmpty() || path.charAt(0) != '/') return false;
+        for (int i = 0; i < path.length(); ++i) {
+            final char c = path.charAt(i);
+            final boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '/' || c == '-' || c == '_' || c == '.' || c == '~';
+            if (!ok) return false;
+        }
+        for (String seg : path.split("/", -1)) if (".".equals(seg) || "..".equals(seg)) return false;
+        return true;
+    }
+
+    /**
+     * v0.4.1 (cross-patch with PadFont v1.3.0 / PadCTS v1.3.0): the release API check may only talk to https
+     * api.github.com paths of THIS repository (/repos/WaraGe/SmoothOS/...) — no cleartext, no other host, no
+     * user@host, no unusual port, no query or fragment, no control/format character and no dot-segment path escape.
+     */
+    static boolean isAllowedCheckUrl(String url) {
+        if (url == null || url.isEmpty() || url.length() > 300) return false;
+        for (int i = 0; i < url.length(); ++i) {
+            final char c = url.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || Character.getType(c) == Character.FORMAT) return false;
+        }
+        try {
+            final java.net.URI u = new java.net.URI(url);
+            if (!"https".equalsIgnoreCase(u.getScheme())) return false;
+            if (u.getUserInfo() != null) return false;
+            final int port = u.getPort();
+            if (port != -1 && port != 443) return false;
+            final String host = u.getHost();
+            if (host == null || !"api.github.com".equals(host.toLowerCase(java.util.Locale.ROOT))) return false;
+            if (u.getRawQuery() != null || u.getRawFragment() != null) return false;
+            final String path = u.getPath();
+            return path != null && hasSafePath(path) && path.startsWith("/repos/WaraGe/SmoothOS/");
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /**
+     * v0.4.1: the next URL of a release-API check redirect: `location` (root-relative or absolute) is resolved
+     * against `current`, and the result must again pass isAllowedCheckUrl. null when it is empty, has surrounding
+     * whitespace, is malformed or leaves this repository's api.github.com paths.
+     */
+    static String checkRedirect(String current, String location) {
+        if (current == null || location == null || location.isEmpty() || location.length() > 500) return null;
+        if (!location.equals(location.trim()) || !isAllowedCheckUrl(current)) return null;
+        try {
+            final String next = new java.net.URL(new java.net.URL(current), location).toString();
+            return isAllowedCheckUrl(next) ? next : null;
+        } catch (java.net.MalformedURLException e) {
+            return null;
+        }
+    }
+
+    /** v0.4.1: true when the text is empty or only whitespace (Unicode spaces count as blank). */
+    static boolean blank(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            if (!(Character.isWhitespace(c) || Character.isSpaceChar(c))) return false;
+        }
+        return true;
+    }
+
+    /**
+     * v0.4.1: the inline message under the package-name box — "" for an empty box (the box is optional) or a valid
+     * package; otherwise the invalid-package message with the typed text cleaned and clipped.
+     */
+    static String packageProblem(String raw) {
+        final String t = raw == null ? "" : raw.trim();
+        if (t.isEmpty()) return "";
+        return validPackage(t) ? "" : Lang.s("s_invalid_package") + clip(clean(t), PACKAGE_MAX);
+    }
+
+    /** v0.4.1: the inline message under the adb serial box — "" for a blank or valid serial, else the serial error. */
+    static String serialProblem(String raw) {
+        if (blank(raw)) return "";
+        return cleanSerial(raw).isEmpty() ? Lang.s("s_cmd_serial_bad") : "";
     }
 
     // ------------------------------------------------------------------ auto re-vote backoff (v0.1.0, qoqoqi v0.24 principle)

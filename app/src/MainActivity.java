@@ -122,6 +122,7 @@ public class MainActivity extends Activity {
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
     private EditText smoothAppSearch;
+    private TextView smoothAppPkgBad;  // v0.4.1: inline error under the package-name box (same line as the numeric errors)
     private RadioGroup smoothDocFilter, smoothAppFilter, smoothAppSort;
     // v0.1.2: Doctor summary badges (확인됨 / 주의 / 미확인) and the app-list filter chips (전체 / 지정됨 / 미지정)
     private final TextView[] docBadge = new TextView[3];
@@ -152,6 +153,7 @@ public class MainActivity extends Activity {
     // v0.4.0: settings apply history — the lines and the one-tap [되돌리기] button in the settings fold.
     private TextView smoothSetLogList;
     private Button smoothSetLogUndo;
+    private Button smoothSetLogClear;  // v0.4.1: [이력 비우기] — forgets only the settings apply history
     // v0.4.0: typed-but-not-applied numeric drafts (NumberField.Draft text), kept across pause, recreation and a
     // language or theme switch, and stored in the app preferences so a restarted process finds them again.
     private final java.util.LinkedHashMap<String, String> numDrafts = new java.util.LinkedHashMap<>();
@@ -888,6 +890,11 @@ public class MainActivity extends Activity {
         smoothSetLogList.setTextIsSelectable(true);
         smoothSetLogUndo = Ui.button(this, f2, Lang.s("s_setlog_undo_none"), false);
         smoothSetLogUndo.setOnClickListener(v -> act(() -> ColorOs.undoLastSettings(getApplicationContext()), () -> clearNumDrafts(RATE_DRAFT_IDS)));
+        // v0.4.1: forgets only the apply history — an opaque confirmation with the count, like clearing the event timeline.
+        smoothSetLogClear = Ui.button(this, f2, Lang.f("s_setlog_clear", 0), false);
+        Ui.gap(smoothSetLogClear, 8);
+        smoothSetLogClear.setVisibility(View.GONE);
+        smoothSetLogClear.setOnClickListener(v -> confirmClearSetLog());
 
         // 2b) Per-app refresh rate (ColorOS 17 oplusscreenmode transaction 12, no root)
         final LinearLayout f2b = Ui.fold(this, in, "app", Lang.s("s_app_fold"));
@@ -908,6 +915,10 @@ public class MainActivity extends Activity {
             }
         });
         f2b.addView(smoothAppSearch); Ui.gap(smoothAppSearch, 4);
+        // v0.4.1: the no-match message is the common inline message line (13 sp bold, polite live region) right under
+        // the search box, hidden while the list has results — the same pattern the numeric fields' errors use.
+        smoothAppSearchNone = Ui.inlineError(this, f2b);
+        Ui.gap(smoothAppSearchNone, 4);
         // v0.1.2: compact pill filter chips below the search box (전체 / 지정됨 / 미지정 with counts).
         appFilterSel = 0;  // the screen is rebuilt and the search box above is cleared, so start from 전체
         smoothAppFilter = Ui.choice(this, f2b, APP_FILTER, 13f,
@@ -928,8 +939,6 @@ public class MainActivity extends Activity {
             orderAppList();
             applyAppFilter();
         });
-        smoothAppSearchNone = Ui.note(this, f2b, "", 6);
-        smoothAppSearchNone.setVisibility(View.GONE);
         smoothAppSearchClear = Ui.button(this, f2b, Lang.s("s_app_search_clear"), false);
         smoothAppSearchClear.setOnClickListener(v -> {
             appQuery = "";
@@ -951,6 +960,17 @@ public class MainActivity extends Activity {
         smoothAppPkg = Ui.editText(this, "com.example.game", 15, false);
         smoothAppPkg.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         f2b.addView(smoothAppPkg);
+        // v0.4.1: inline validation while typing — a non-empty package name that is not a valid package shows the same
+        // error line as the numeric fields at once, and [적용] blocks (never a toast-only rejection).
+        smoothAppPkgBad = Ui.inlineError(this, f2b);
+        smoothAppPkg.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (smoothFilling) return;
+                Ui.inlineError(smoothAppPkgBad, Vrr.packageProblem(s == null ? "" : s.toString()));
+            }
+        });
         final TextView rateLabel = Ui.bold(this, Lang.s("s_app_rate"), 14, Ui.TEXT);
         f2b.addView(rateLabel); Ui.gap(rateLabel, 16);
         // v0.0.3: chips follow the panel's real Display.getSupportedModes() list. Unsupported ladder rates are
@@ -1097,9 +1117,8 @@ public class MainActivity extends Activity {
         clearLp.leftMargin = Ui.dp(this, 8);
         serialRow.addView(smoothCmdSerialClear, clearLp);
         Ui.gap(serialRow, 4);
-        smoothCmdSerialBad = Ui.note(this, f5, Lang.s("s_cmd_serial_bad"), 2);
-        smoothCmdSerialBad.setTextColor(Ui.WARN);
-        smoothCmdSerialBad.setVisibility(View.GONE);
+        smoothCmdSerialBad = Ui.inlineError(this, f5);  // v0.4.1: the same inline message line as the other text fields
+        Ui.gap(smoothCmdSerialBad, 4);
         Ui.note(this, f5, Lang.s("s_cmd_serial_about"), 4);
         smoothCmdSerial.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
@@ -1321,8 +1340,10 @@ public class MainActivity extends Activity {
         for (Map.Entry<String, CheckBox> e : appChecks.entrySet()) if (e.getValue().isChecked()) targets.add(e.getKey());
         final String typed = smoothAppPkg.getText().toString().trim();
         if (targets.isEmpty() && !typed.isEmpty()) {
-            if (!Vrr.validPackage(typed)) {
-                smoothMessage = Lang.s("s_invalid_package") + typed;
+            final String pkgErr = Vrr.packageProblem(typed);
+            if (!pkgErr.isEmpty()) {
+                Ui.inlineError(smoothAppPkgBad, pkgErr);  // v0.4.1: the inline error line stays under the box
+                smoothMessage = pkgErr;
                 Toast.makeText(this, smoothMessage, Toast.LENGTH_LONG).show();
                 refreshSmooth();
                 return;
@@ -1462,8 +1483,7 @@ public class MainActivity extends Activity {
         final boolean none = visible == 0 && !appChecks.isEmpty() && (hasQuery || appFilterSel != Vrr.APP_FILTER_ALL);
         final String key = none ? Vrr.appEmptyKey(hasQuery, appFilterSel) : "";
         if (smoothAppSearchNone != null) {
-            Ui.show(smoothAppSearchNone, none);
-            if (none && !key.isEmpty()) Ui.say(smoothAppSearchNone, Lang.s(key));
+            Ui.inlineError(smoothAppSearchNone, none && !key.isEmpty() ? Lang.s(key) : "");
         }
         if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, none);
     }
@@ -1541,6 +1561,28 @@ public class MainActivity extends Activity {
         smoothSetLogUndo.setEnabled(can);
         smoothSetLogUndo.setAlpha(can ? 1f : .45f);
         Ui.say(smoothSetLogUndo, can ? Lang.f("s_setlog_undo", Vrr.clip(sum, 96)) : Lang.s("s_setlog_undo_none"));
+        if (smoothSetLogClear != null) {
+            final boolean has = !log.isEmpty();
+            Ui.show(smoothSetLogClear, has);
+            final boolean clearable = has && !ColorOs.busy && !acting;
+            smoothSetLogClear.setEnabled(clearable);
+            smoothSetLogClear.setAlpha(clearable ? 1f : .45f);
+            if (has) Ui.say(smoothSetLogClear, Lang.f("s_setlog_clear", log.size()));
+        }
+    }
+
+    /** v0.4.1: clears only the settings apply history, after an opaque confirmation that states the count. */
+    private void confirmClearSetLog() {
+        final int n = ColorOs.settingLog(this).size();
+        if (n == 0) {
+            Toast.makeText(this, Lang.s("s_setlog_none"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_setlog_clear_q"), Lang.f("s_setlog_clear_msg", n), Lang.s("s_setlog_clear_btn"), () -> {
+            final int removed = ColorOs.clearSettingLog(getApplicationContext());
+            Toast.makeText(this, Lang.f("s_setlog_clear_ok", removed), Toast.LENGTH_LONG).show();
+            refresh();
+        }, Lang.s("s_cancel"));
     }
 
     /** v0.4.0: the numeric field behind a draft id, or null before the screen is built. */
@@ -1773,6 +1815,7 @@ public class MainActivity extends Activity {
         in.thermalPause = Link.prefs.getBoolean("thermalPause", false);
         in.thermalPaused = ColorOs.thermalPausedNow(this, in.thermalPause, in.batteryTempC);
         in.events = ColorOs.eventEntries(this);  // v0.1.6: recent state-transition event timeline
+        in.setLog = ColorOs.settingLog(this);  // v0.4.1: recent settings applies in the unified report (newest 5)
         return in;
     }
 
@@ -1947,20 +1990,17 @@ public class MainActivity extends Activity {
      */
     private void applyCmdSerial(String raw) {
         final String clean = Vrr.cleanSerial(raw);
-        if (blankSerial(raw)) {
+        if (Vrr.blank(raw)) {
             smoothAdbSerial = "";
             if (Link.prefs != null) Link.prefs.edit().remove("adbSerial").apply();
-            if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+            Ui.inlineError(smoothCmdSerialBad, "");
         } else if (!clean.isEmpty()) {
             smoothAdbSerial = clean;
             if (Link.prefs != null) Link.prefs.edit().putString("adbSerial", clean).apply();
-            if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+            Ui.inlineError(smoothCmdSerialBad, "");
         } else {
             smoothAdbSerial = "";
-            if (smoothCmdSerialBad != null) {
-                Ui.say(smoothCmdSerialBad, Lang.s("s_cmd_serial_bad"));
-                Ui.show(smoothCmdSerialBad, true);
-            }
+            Ui.inlineError(smoothCmdSerialBad, Vrr.serialProblem(raw));
         }
         rebuildCmds();
         updateCmdSerialClear();
@@ -1985,7 +2025,7 @@ public class MainActivity extends Activity {
         }
         smoothAdbSerial = "";
         if (Link.prefs != null) Link.prefs.edit().remove("adbSerial").apply();
-        if (smoothCmdSerialBad != null) Ui.show(smoothCmdSerialBad, false);
+        Ui.inlineError(smoothCmdSerialBad, "");
         rebuildCmds();
         updateCmdSerialClear();
     }
@@ -1995,15 +2035,6 @@ public class MainActivity extends Activity {
         if (smoothCmdSerialClear == null) return;
         final CharSequence cur = smoothCmdSerial == null ? null : smoothCmdSerial.getText();
         Ui.show(smoothCmdSerialClear, Vrr.hasSerialToClear(cur == null ? "" : cur.toString(), smoothAdbSerial));
-    }
-
-    private static boolean blankSerial(String s) {
-        if (s == null) return true;
-        for (int i = 0; i < s.length(); ++i) {
-            final char c = s.charAt(i);
-            if (!(Character.isWhitespace(c) || Character.isSpaceChar(c))) return false;
-        }
-        return true;
     }
 
     /** Rebuilds the three command tabs for the current applied serial and shows the selected tab. */

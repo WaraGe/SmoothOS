@@ -40,6 +40,11 @@ public class PairActivity extends Activity {
     private PairFinder finder;
     private int heard;      // the port of this device's open pairing dialog, 0 while none
     private boolean tried;  // a problem from before this screen is not about pairing
+    // v0.4.1 (cross-patch with PadCTS v1.3.0 Draft guard): the 6-digit code and port typed but not yet used, kept the
+    // same way MainActivity keeps its numeric drafts (NumberField.Draft text, ids [a-z_]{1,16}) in the app preferences.
+    private static final String PREF_DRAFTS = "pairDrafts";
+    private static final String DRAFT_CODE = "pair_code", DRAFT_PORT = "pair_port";
+    private final java.util.LinkedHashMap<String, String> drafts = new java.util.LinkedHashMap<>();
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -101,6 +106,11 @@ public class PairActivity extends Activity {
         code.clearSilently();  // nothing typed yet: no error until something is entered or [등록] is pressed
         port = Ui.numberControl(this, by, t("포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", "Port (the number after : in 'IP address & Port' in the code window)"), heard > 0 ? heard : 1, 1, 65535, 1, 0, 0, 8);
         port.clearSilently();
+        // v0.4.1: typed drafts come back with their inline error after a recreation / pause / language or theme
+        // switch; a draft is shown only and is never registered by itself.
+        loadDrafts();
+        applyDraft(DRAFT_CODE, code);
+        applyDraft(DRAFT_PORT, port);
         go = Ui.button(this, by, t("등록", "Register"), false);
         go.setOnClickListener(v -> start());
 
@@ -155,6 +165,7 @@ public class PairActivity extends Activity {
             return;
         }
         code.clearSilently();  // used once; a new dialog shows a new code
+        captureDrafts();  // v0.4.1: the used code draft is dropped; an unused port draft stays until paired
         tried = true;
         go.setEnabled(false);
         new Thread(() -> {
@@ -176,11 +187,60 @@ public class PairActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        captureDrafts();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        captureDrafts();  // v0.4.1: a typed code or port survives leaving, rotation and a kill in the background
         main.removeCallbacks(poll);
         // In a split screen this side may pause while the user types in the other one: keep listening then.
         if (!isInMultiWindowMode()) finder.stop();
+    }
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("settings", MODE_PRIVATE);
+    }
+
+    /** v0.4.1: copies each field's pending draft into `drafts` and stores them (same encoding as MainActivity). */
+    private void captureDrafts() {
+        for (String id : new String[]{DRAFT_CODE, DRAFT_PORT}) {
+            final Ui.NumberControl c = DRAFT_CODE.equals(id) ? code : port;
+            if (c == null) continue;
+            final NumberField.Draft d = c.draft();
+            if (d == null) drafts.remove(id);
+            else drafts.put(id, d.text);
+        }
+        storeDrafts();
+    }
+
+    private void storeDrafts() {
+        final String encoded = NumberField.encodeDrafts(drafts);
+        if (encoded.isEmpty()) prefs().edit().remove(PREF_DRAFTS).apply();
+        else prefs().edit().putString(PREF_DRAFTS, encoded).apply();
+    }
+
+    private void loadDrafts() {
+        drafts.clear();
+        drafts.putAll(NumberField.decodeDrafts(prefs().getString(PREF_DRAFTS, "")));
+    }
+
+    /** Puts a stored draft back into a freshly built field (never registered; its inline error rebuilds). */
+    private void applyDraft(String id, Ui.NumberControl c) {
+        if (c == null) return;
+        final String t = drafts.get(id);
+        if (t != null) c.restoreDraft(t);
+    }
+
+    /** v0.4.1: drops both drafts once the device is registered. */
+    private void clearDrafts() {
+        drafts.clear();
+        storeDrafts();
+        if (code != null) code.clearDraft();
+        if (port != null) port.clearDraft();
     }
 
     @Override
@@ -203,6 +263,7 @@ public class PairActivity extends Activity {
         Ui.show(before, !done);
         Ui.show(after, done);
         if (done) {
+            if (!drafts.isEmpty()) clearDrafts();  // v0.4.1: registered — the typed code and port are done
             Ui.say(doneTitle, Link.alive() ? t("등록했습니다. 연결되어 있습니다.", "Registered and connected.") : t("등록했습니다.", "Registered."));
             key.set(Health.of(this, Health.Need.KEY), "!");
             battery.set(Health.of(this, Health.Need.BATTERY), "!");
