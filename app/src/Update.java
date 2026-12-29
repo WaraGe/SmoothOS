@@ -15,7 +15,6 @@ import android.content.pm.PackageManager;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,7 +36,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.4";
+    static final String VERSION = "0.4.5";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -187,6 +186,9 @@ public class Update extends JobService {
                         got = fetch(app, 10000);
                     }
                     final String body = got;
+                    // v0.4.5: every finished check is recorded (success or failure, time, cleaned reason) — the update
+                    // card shows the last three results even after the process restarts.
+                    recordCheck(app, body != null, body != null ? "" : why);
                     app.getMainExecutor().execute(() -> {
                         checking = false;
                         if (body == null) {
@@ -200,6 +202,14 @@ public class Update extends JobService {
                     // v0.0.9 audit: checking must never stay true forever (the buttons would be dead until a restart).
                     checking = false;
                     why = String.valueOf(e);
+                    // v0.4.5 audit: an unexpected runtime exception is a failed check, not the previous 'newer' state;
+                    // record time, last_ok=false and the reason so the history never shows only old successes.
+                    checked = "offline";
+                    final String failed = why;
+                    try {
+                        recordCheck(app, false, failed);
+                    } catch (RuntimeException ignored) {
+                    }
                     try {
                         if (done != null) app.getMainExecutor().execute(done);
                     } catch (Throwable ignored) {
@@ -209,7 +219,44 @@ public class Update extends JobService {
         } catch (RuntimeException | Error e) {
             checking = false;
             why = String.valueOf(e);
+            checked = "offline";
+            try {
+                recordCheck(app, false, why);
+            } catch (RuntimeException ignored) {
+            }
         }
+    }
+
+    /**
+     * v0.4.5 (PayCal v0.4.9 parity): records one finished update check in prefs — time (last_check), last_ok, the
+     * cleaned reason (last_error) and the newest three results (check_history). Never throws out of the caller.
+     */
+    private static void recordCheck(Context c, boolean ok, String error) {
+        if (c == null) return;
+        try {
+            final android.content.SharedPreferences p = prefs(c);
+            final long now = System.currentTimeMillis();
+            final String err = ok ? "" : UpdateHistory.sanitizeError(error);
+            p.edit().putLong("last_check", now).putBoolean("last_ok", ok).putString("last_error", err)
+                    .putString("check_history", UpdateHistory.append(p.getString("check_history", ""), ok, now, err)).apply();
+        } catch (RuntimeException ignored) {
+            // v0.4.5: a preference failure must never turn a successful check into a failed one (or crash the worker)
+        }
+    }
+
+    /** v0.4.5: the last three update-check results (newest first) from prefs; empty when none or damaged. */
+    private static volatile String historyRaw = "\u0000";
+    private static volatile java.util.List<UpdateHistory.Record> historyParsed = java.util.Collections.emptyList();
+
+    static java.util.List<UpdateHistory.Record> checkHistory() {
+        if (Link.prefs == null) return java.util.Collections.emptyList();
+        final String raw = Link.prefs.getString("check_history", "");
+        if (raw.equals(historyRaw)) return historyParsed;
+        // v0.4.5: parsed only when the stored text changed — the once-a-second refresh must not parse JSON every tick
+        final java.util.List<UpdateHistory.Record> parsed = UpdateHistory.parse(raw);
+        historyRaw = raw;
+        historyParsed = parsed;
+        return parsed;
     }
 
     private static String fetch(Context c, int wait) {
@@ -219,10 +266,17 @@ public class Update extends JobService {
         final UpdateFeed.Release r = UpdateFeed.fetchRelease(API, wait, Vrr.MAX_REDIRECT_HOPS, Update::open, CHECK_RULE, "check-url");
         why = r.why;
         if (!r.ok()) return null;
-        prefs(c).edit().putString("latestVersion", r.tag).putString("latestApkUrl", r.apkUrl)
+        final android.content.SharedPreferences p = prefs(c);
+        final String oldTag = p.getString("latestVersion", "");
+        final android.content.SharedPreferences.Editor ed = p.edit().putString("latestVersion", r.tag).putString("latestApkUrl", r.apkUrl)
                 .putString("latestShaUrl", r.shaUrl).putBoolean("latestShaListed", r.shaListed)
                 .putString("latestNotes", r.notes).putLong("latestApkSize", r.apkSize)
-                .putString("latestPage", r.page).apply();
+                .putString("latestPage", r.page);
+        // v0.4.5 pref hygiene: when the latest release is not newer than the installed app, or the tag changed to a
+        // different version, the dialog's saved expand states (updateNotesOpen, updateShaOpen) are cleared.
+        if (Vrr.resetUpdateToggles(oldTag, r.tag, News.newer(r.tag, installed(c))))
+            ed.remove("updateNotesOpen").remove("updateShaOpen");
+        ed.apply();
         return "ok";
     }
 
@@ -390,23 +444,33 @@ public class Update extends JobService {
                     progress = 100;
                     ok = true;
                 } else {
-                    IOException last = null;
-                    for (int tries = 1; tries <= 3 && !ok; ++tries) {
-                        attempt = tries;
-                        progress = 0;
+                    // v0.4.5: the retry loop, size cap, checksum and .dl/.part cleanup live in pure-Java
+                    // UpdateFeed.downloadWithRetries (pinned by UpdateFeedTest on a local fake server). A try that
+                    // succeeds after an earlier failure clears problem, so the card never keeps a stale failure.
+                    final UpdateFeed.Download got = UpdateFeed.downloadWithRetries(url, part, MAX_APK, wantSha, 3, 15000,
+                            Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url",
+                            (p, a) -> {
+                                attempt = a;
+                                progress = p;
+                            },
+                            (a, why, pause) -> problem = why,
+                            android.os.SystemClock::sleep);
+                    if (!got.ok)
+                        throw new IOException(got.why == null || got.why.isEmpty() ? "download" : got.why);
+                    if (apk.exists()) Files.move(apk.toPath(), prev.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    try {
+                        Files.move(part.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException | RuntimeException e) {
+                        // v0.4.5 audit: when the final move fails, put the previous APK back where the app looks for it
+                        // instead of leaving only the .prev copy behind.
                         try {
-                            download(url, part, shaUrls(wantSha));
-                            if (apk.exists()) Files.move(apk.toPath(), prev.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                            Files.move(part.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                            ok = true;
-                        } catch (IOException e) {
-                            last = e;
-                            problem = e.getMessage() == null ? e.toString() : e.getMessage();
-                            part.delete();
-                            android.os.SystemClock.sleep(800L * tries);
+                            if (!apk.exists() && prev.isFile()) Files.move(prev.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        } catch (IOException | RuntimeException ignored) {
                         }
+                        throw e;
                     }
-                    if (!ok) throw last == null ? new IOException("download") : last;
+                    problem = "";
+                    ok = true;
                 }
                 progress = 100;
                 hand(app, apk);
@@ -449,47 +513,6 @@ public class Update extends JobService {
         }
     }
 
-    private static String shaUrls(String sha) {
-        return sha;
-    }
-
-    private static void download(String url, File to, String wantSha) throws IOException {
-        final File tmp = new File(to.getPath() + ".dl");
-        HttpURLConnection h = null;
-        try {
-            h = follow(url, 15000);
-            final int code2 = h.getResponseCode();
-            if (code2 != 200) throw new IOException("HTTP " + code2);
-            final long size = h.getContentLengthLong();
-            if (size > MAX_APK) throw new IOException("too large: " + size);
-            long n = 0;
-            try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                final byte[] b = new byte[65536];
-                int last = -1;
-                for (int k; (k = in.read(b)) > 0; n += k) {
-                    if (n + k > MAX_APK) throw new IOException("too large");
-                    out.write(b, 0, k);
-                    if (size > 0) {
-                        final int p = (int) Math.min(100, n * 100 / size);
-                        if (p != last) {
-                            progress = Math.max(0, Math.min(99, p));
-                            last = p;
-                        }
-                    }
-                }
-            }
-            if (size >= 0 && n != size) throw new IOException("short " + n + "/" + size);
-            if (wantSha != null && !wantSha.isEmpty()) {
-                final String got = sha256(tmp);
-                if (!wantSha.equals(got)) throw new IOException("sha256 mismatch");
-            }
-            Files.move(tmp.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            if (h != null) h.disconnect();
-            if (tmp.exists()) tmp.delete();
-        }
-    }
-
     private static android.content.SharedPreferences prefs(Context c) {
         return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
@@ -523,6 +546,7 @@ public class Update extends JobService {
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
             }
             waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+            problem = "";  // v0.4.5: the installer opened — clear any earlier download failure text
             busy = false;
             progress = -1;
         } catch (IOException | RuntimeException e) {
@@ -574,6 +598,8 @@ public class Update extends JobService {
             if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED) {
                 final String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 problem = t("설치하지 못했습니다. (", "Could not install. (") + (msg == null ? "" : msg) + ")";
+            } else if (s == PackageInstaller.STATUS_SUCCESS) {
+                problem = "";  // v0.4.5: a successful install leaves no stale failure message behind
             }
         }
     }

@@ -1,7 +1,10 @@
 package dev.warage.smoothos;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 
@@ -298,6 +301,154 @@ final class UpdateFeed {
         } finally {
             if (h != null) h.disconnect();
         }
+    }
+
+    // ------------------------------------------------------------------ v0.4.5: APK download, retries, .part cleanup
+
+    /** v0.4.5: what one APK download (one or several tries) produced for Update.install. */
+    static final class Download {
+        boolean ok;
+        String why = "";
+        long bytes;
+        int attempts;
+    }
+
+    /** v0.4.5: progress of one APK download try: 0..99 percent and the 1-based try number. */
+    interface Progress {
+        void at(int percent, int attempt);
+    }
+
+    /** v0.4.5: called after a failed try right before the pause (try number, reason, pause in ms). */
+    interface Retry {
+        void waiting(int attempt, String why, long pauseMs);
+    }
+
+    /** v0.4.5: the pause between download tries (Update passes SystemClock::sleep; tests record the pauses). */
+    interface Sleeper {
+        void sleep(long ms) throws InterruptedException;
+    }
+
+    /**
+     * v0.4.5 (moved out of Update.download so the real code runs against a local fake server): one APK download try
+     * through the shared redirect loop. The body is written to `part + ".dl"` and moved over `part` only after it is
+     * complete — HTTP 200, not over maxBytes whether declared by Content-Length or streamed chunked without one,
+     * the declared length matched when present, and the published SHA-256 matched when wantSha is a digest. The
+     * ".dl" temp file is always removed on failure, so no partial file stays behind and `part` keeps its old bytes.
+     */
+    static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
+            Redirects.Open open, Redirects.Rule rule, String refused, Progress progress) {
+        final Download d = new Download();
+        d.attempts = 1;
+        if (part == null || maxBytes <= 0L) {
+            d.why = "url";
+            return d;
+        }
+        final File tmp = new File(part.getPath() + ".dl");
+        HttpURLConnection h = null;
+        boolean moved = false;
+        try {
+            h = Redirects.follow(url, wait, maxHops, open, rule, refused);
+            final int code = h.getResponseCode();
+            if (code != 200) {
+                d.why = "HTTP " + code;
+                return d;
+            }
+            final long declared = h.getContentLengthLong();
+            if (declared > maxBytes) {
+                d.why = "too large: " + declared;
+                return d;
+            }
+            final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            long n = 0;
+            int last = -1;
+            try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                final byte[] b = new byte[65536];
+                int k;
+                while ((k = in.read(b)) > 0) {
+                    if (n + (long) k > maxBytes) {
+                        d.why = "too large";
+                        return d;
+                    }
+                    out.write(b, 0, k);
+                    md.update(b, 0, k);
+                    n += k;
+                    if (declared > 0L) {
+                        final int p = (int) Math.min(100L, n * 100L / declared);
+                        if (p != last) {
+                            last = p;
+                            if (progress != null) progress.at(Math.max(0, Math.min(99, p)), d.attempts);
+                        }
+                    }
+                }
+            }
+            if (declared >= 0L && n != declared) {
+                d.why = "short " + n + "/" + declared;
+                return d;
+            }
+            d.bytes = n;
+            if (wantSha != null && !wantSha.isEmpty()) {
+                final StringBuilder hex = new StringBuilder(64);
+                for (byte x : md.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", x));
+                if (!wantSha.equals(hex.toString())) {
+                    d.why = "sha256 mismatch";
+                    return d;
+                }
+            }
+            java.nio.file.Files.move(tmp.toPath(), part.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            moved = true;
+            d.ok = true;
+            return d;
+        } catch (Exception e) {
+            final String m = e.getMessage();
+            d.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
+            return d;
+        } finally {
+            if (h != null) h.disconnect();
+            if (!moved && tmp.exists()) tmp.delete();
+        }
+    }
+
+    /**
+     * v0.4.5: up to `tries` download tries with the old growing pause (800 ms × try). A successful try clears the
+     * failure reason; the callback reports each failed try just before its pause. When every try fails the last
+     * reason is kept and `part` plus its `.dl` temp are deleted so no partial file survives.
+     */
+    static Download downloadWithRetries(String url, File part, long maxBytes, String wantSha, int tries, int wait,
+            int maxHops, Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Retry retry,
+            Sleeper sleeper) {
+        final Download out = new Download();
+        final int n = Math.max(1, tries);
+        for (int t = 1; t <= n; ++t) {
+            final int attempt = t;
+            final Download one = downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused,
+                    progress == null ? null : (percent, ignored) -> progress.at(percent, attempt));
+            out.attempts = t;
+            if (one.ok) {
+                out.ok = true;
+                out.bytes = one.bytes;
+                out.why = "";
+                return out;
+            }
+            out.why = one.why;
+            out.bytes = 0;
+            if (t < n) {
+                final long pause = 800L * t;
+                if (retry != null) retry.waiting(t, one.why, pause);
+                try {
+                    if (sleeper != null) sleeper.sleep(pause);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    out.why = "interrupted";
+                    break;
+                }
+            }
+        }
+        if (part != null) {
+            part.delete();
+            new File(part.getPath() + ".dl").delete();
+        }
+        out.ok = false;
+        return out;
     }
 
     /** v0.4.4: lower-case hex SHA-256 of `data` ("" for null or when the algorithm is missing). Pure Java. */

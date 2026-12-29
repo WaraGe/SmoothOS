@@ -29,8 +29,8 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 44:
-    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 44)')
+if beta != 45:
+    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 45)')
 for r in sorted(Path('.').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
         sys.exit(f'README missing version {manifest}: {r.name}')
@@ -168,7 +168,7 @@ javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/
 java -cp out/test/classes dev.warage.smoothos.FeedbackTest
 python3 tools/feedback/devices_test.py
 echo "== SmoothOS ColorOS VRR"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java live/Guard.java app/test/VrrTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java app/src/UpdateHistory.java live/Guard.java app/test/VrrTest.java
 java -cp out/test/classes dev.warage.smoothos.VrrTest
 echo "== update redirects on a local fake HTTP server"
 # v0.4.2: the real Redirects.follow loop (Update.follow for the release API check, APK download, fetchSha and Packs.fetch)

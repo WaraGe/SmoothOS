@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 44;
+    static final int VERSION_CODE = 45;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -1563,7 +1563,7 @@ final class Vrr {
         return out;
     }
 
-    private static String q(String s) {
+    static String q(String s) {
         if (s == null) return "\"\"";  // v0.1.1 audit: a null field in a hand-built Config must not throw from exportBackup
         final StringBuilder b = new StringBuilder("\"");
         for (int i = 0; i < s.length(); ++i) {
@@ -3190,6 +3190,57 @@ final class Vrr {
      * on a githubusercontent redirect is not part of the path and stays allowed.
      * Anything else (another scheme, host, port, credentials or path) is null.
      */
+    /**
+     * v0.4.5: the release tag of an engine asset ("engine-3", "engine-ayn-5"): "engine-", an optional lowercase
+     * edition and 1..3 digits. Anything else (uppercase, punctuation, a bare "engine-", 4+ digits) is false.
+     */
+    static boolean engineReleaseTag(String tag) {
+        if (tag == null || !tag.startsWith("engine-")) return false;
+        final String rest = tag.substring("engine-".length());
+        final int dash = rest.indexOf('-');
+        final String num;
+        if (dash >= 0) {
+            final String ed = rest.substring(0, dash);
+            if (ed.isEmpty() || ed.length() > 8) return false;
+            for (int i = 0; i < ed.length(); ++i) {
+                final char c = ed.charAt(i);
+                if (c < 'a' || c > 'z') return false;
+            }
+            num = rest.substring(dash + 1);
+        } else {
+            num = rest;
+        }
+        if (num.isEmpty() || num.length() > 3) return false;
+        for (int i = 0; i < num.length(); ++i) {
+            final char c = num.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    /**
+     * v0.4.5: the github.com release-download path after /WaraGe/SmoothOS/releases/download/ must be exactly
+     * `tag/asset` for one of this project's own release assets: `v&lt;ver&gt;/SmoothOS-&lt;ver&gt;.apk`, `.apk.sha256` or
+     * `.sha256` (ver = 1..4 dot-separated numbers of 1..4 digits, the same as a release tag), or
+     * `engine-N/frame-interpolation.dll` (or `.dll.sha256`). Any other tag, asset name, version mismatch or extra
+     * path segment is false — the old prefix-only check admitted any file of this repository's releases.
+     */
+    static boolean releaseDownloadPath(String path) {
+        final String prefix = "/WaraGe/SmoothOS/releases/download/";
+        if (path == null || !path.startsWith(prefix)) return false;
+        final String rest = path.substring(prefix.length());
+        final int slash = rest.indexOf('/');
+        if (slash <= 0 || slash == rest.length() - 1 || rest.indexOf('/', slash + 1) >= 0) return false;
+        final String tag = rest.substring(0, slash), asset = rest.substring(slash + 1);
+        if (tag.startsWith("v")) {
+            final String ver = News.tagVersion(tag);
+            if (ver == null) return false;
+            return asset.equals("SmoothOS-" + ver + ".apk") || asset.equals("SmoothOS-" + ver + ".apk.sha256")
+                    || asset.equals("SmoothOS-" + ver + ".sha256");
+        }
+        return engineReleaseTag(tag) && (asset.equals("frame-interpolation.dll") || asset.equals("frame-interpolation.dll.sha256"));
+    }
+
     static String downloadUrl(Object raw) {
         if (!(raw instanceof String)) return null;
         final String s = (String) raw;
@@ -3208,7 +3259,7 @@ final class Vrr {
             if (h.endsWith(".")) return null;  // "github.com." is not GitHub
             final String path = u.getRawPath();
             if (!hasSafePath(path)) return null;
-            if (h.equals("github.com")) return path.startsWith("/WaraGe/SmoothOS/releases/download/") ? s : null;
+            if (h.equals("github.com")) return releaseDownloadPath(path) ? s : null;  // v0.4.5: tag/asset bound
             if (h.equals("api.github.com"))
                 return path.equals("/repos/WaraGe/SmoothOS") || path.startsWith("/repos/WaraGe/SmoothOS/") ? s : null;
             return h.equals("objects.githubusercontent.com") || h.equals("release-assets.githubusercontent.com") ? s : null;
@@ -3992,6 +4043,16 @@ final class Vrr {
     static String shortSha(String sha) {
         if (!isSha256Hex(sha)) return "";
         return sha.toLowerCase(java.util.Locale.ROOT).substring(0, 12) + "\u2026";
+    }
+
+    /**
+     * v0.4.5: whether the update dialog's saved expand states (updateNotesOpen, updateShaOpen) must be cleared: when
+     * the latest release is not newer than the installed app (same or older), or when the latest tag changed to a
+     * different version (a stale open state of an older release must not carry over to the next one).
+     */
+    static boolean resetUpdateToggles(String oldTag, String newTag, boolean newer) {
+        if (!newer) return true;
+        return oldTag == null || newTag == null || !oldTag.equals(newTag);
     }
 
     /**

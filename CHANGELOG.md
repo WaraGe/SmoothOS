@@ -1,5 +1,38 @@
 # 변경 내역
 
+## 0.4.5 (2026-12-29)
+
+`v0.4.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 45). **`Vrr.downloadUrl` GitHub 릴리스 경로 자산 바인딩(`SmoothOS-<버전>.apk`/`.sha256`·`engine-N/frame-interpolation.dll`/`.sha256`), 엔진 chunked 스트림 `maxBytes` 경계, 업데이트 확인 기록 3줄(성공/실패·시각·사유, `UpdateHistory`)과 `updateNotesOpen`/`updateShaOpen` 초기화, APK 다운로드·재시도·`.dl`/`.part` 정리·체크섬의 순수 Java `UpdateFeed.downloadApk`/`downloadWithRetries` 통합, 재시도 성공 뒤 남던 `Update.problem` 정리·최종 이동 실패 시 직전 APK 복원·확인 런타임 예외 `last_ok=false` 기록** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.
+
+### ① `Vrr.downloadUrl` 릴리스 경로 자산 바인딩 (`releaseDownloadPath`·`engineReleaseTag`)
+
+- github.com 릴리스 다운로드 경로가 접두(`/WaraGe/SmoothOS/releases/download/`)만 확인하던 것을 **정확한 `태그/자산` 두 칸**으로 좁혔습니다: `v<버전>/SmoothOS-<버전>.apk`, `.apk.sha256`, `.sha256`(버전 1~4 마디 × 1~4자리, 태그와 자산 버전 일치 필수) 또는 `engine-N/frame-interpolation.dll`·`.dll.sha256`(선택적 소문자 에디션 `engine-ayn-5`, 숫자 1~3자리)만 허용합니다. 다른 태그·다른 파일명·버전 불일치·추가 경로 칸·5마디 버전·대문자 `V`/`Engine`·점 세그먼트 탈출은 모두 거부합니다. `objects.githubusercontent.com`·`release-assets.githubusercontent.com` 리다이렉트 호스트는 정확 일치 + `hasSafePath` 규칙 그대로입니다.
+- **경계 테스트:** `VrrTest v045`가 유효 자산 9종·거부 22종·상대 `Location`(`SmoothOS-0.4.5.apk.sha256` 통과, `SmoothOS-0.4.4.apk` 거부)·`engineReleaseTag` 직접 경계를 고정합니다. `UpdateFeedTest`는 선언 `Content-Length` 없는 **chunked 엔진 스트림**이 `maxBytes`(10바이트)를 1바이트라도 넘으면 `too large`로 거부하고 정확히 `maxBytes`면 통과하는 경계를 로컬 가짜 서버로 검사합니다.
+
+### ② 업데이트 확인 기록 3줄·펼침 상태 초기화 (PayCal v0.4.9 교차 패치)
+
+- 순수 Java **`UpdateHistory`**(`MAX_RECORDS = 3`, `MAX_ERROR_CHARS = 120`, `MAX_RAW_CHARS = 4096`): `Update.recordCheck`가 확인이 끝날 때마다 `last_check`·`last_ok`·`last_error`·`check_history`(JSON 3건, 최신 순)를 저장합니다. 성공/실패·시각(`Vrr.time`, `MM-dd HH:mm:ss`)·실패 사유(ANSI/제어/FORMAT 제거, 줄바꿈→공백, 120자 서로게이트 안전 절단)를 업데이트 카드(120Hz 설정의 업데이트 상태 줄 `smoothUpd`)와 앱 카드(`updNow`)에 3줄로 표시합니다. 손상·조작된 저장값(비배열·4KB 초과·형식 불일치)은 조용히 버리고, `Update.checkHistory()`는 저장 문자열이 바뀔 때만 파싱해 1초 갱신에서 JSON을 매번 읽지 않습니다.
+- **펼침 상태 위생(`Vrr.resetUpdateToggles`):** `Update.fetch`가 릴리스 JSON을 저장할 때 새 버전이 없거나(같거나 더 낮음) 최신 태그가 이전과 달라지면 `updateNotesOpen`·`updateShaOpen`을 지웁니다. 같은 새 버전을 다시 확인할 때는 사용자가 펼쳐 둔 상태를 유지합니다.
+- 6개 언어 문자열 `s_update_history_title`·`s_update_hist_ok`·`s_update_hist_fail` 추가.
+
+### ③ 다운로드·재시도·`.part` 정리 감사 (`UpdateFeed.downloadApk`·`downloadWithRetries`, `Update.install`)
+
+- `Update.download`(Android 의존)를 순수 Java **`UpdateFeed.downloadApk`**로 옮겼습니다: 공용 `Redirects.follow` 루프, 200만, 선언 `Content-Length`와 **chunked 본문 모두 `maxBytes` 상한**, 선언 길이와 실제 바이트 일치, 스트리밍 중 계산한 SHA-256을 공개 체크섬과 비교, 성공 시에만 `part + ".dl"` 임시 파일을 `part`로 이동하고 실패 시 `.dl`을 항상 삭제합니다. **`downloadWithRetries`**는 최대 3회·증가하는 대기(800ms→1,600ms)·실패 사유 콜백·최종 실패 시 `.part`/`.dl` 삭제를 담당하고 `Update.install`이 그대로 씁니다.
+- **실제 버그 수정:** 성공한 재시도 뒤에도 첫 실패 문구가 `Update.problem`에 남아 성공한 다운로드·설치 직후에도 카드가 오류를 표시하던 문제 → 성공·`hand()`·설치 성공 시 `problem = ""`. 최종 `part → apk` 이동이 실패하면 `apk → prev`로 옮긴 직전 APK를 `apk` 자리로 되돌립니다. `UpdateFeedTest` 123→166검사(다운로드 성공·302·체크섬 불일치·404·선언/chunked 상한·짧은 본문·실제 규칙 연결 전 거부(요청 0)·2회 실패 뒤 3회째 성공(대기 800/1,600ms·`attempt` 전달)·전부 실패 시 `.part`/`.dl` 삭제·중단·인자 검증).
+
+### ④ 심층 감사 — 런타임 예외 기록·서명 지문 캐시
+
+- `Update.check`의 작업 스레드에서 예기치 않은 `Throwable`이 나면 이전 `checked` 상태(`newer` 등)가 그대로 남던 문제 → `checked = "offline"`, **`last_ok = false`**·실패 시각·사유를 prefs와 확인 기록 3줄에 남깁니다. 바깥 `RuntimeException | Error` 경로에도 기록을 추가했습니다.
+- `Update.installedSigner`는 성공한 비어 있지 않은 짧은 지문만 프로세스 동안 캐시(`signerCache`, 실패·빈 값은 캐시하지 않음)함을 소스 계약으로 고정했습니다.
+- `UpdateHistory` 회귀: 손상·초과·형식 경계 12종, 3건 상한·최신 순서, `0`/음수/초과 시각 거부, 따옴표·백슬래시 왕복, 사유 정제(ESC·양방향·제로폭·줄바꿈·연속 공백·120자·이모지 절단), 카드 줄·블록 3줄 상한.
+
+### ⑤ 검증·문서
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **20,820검사**(v0.4.4 20,616 → +201), `UpdateFeedTest` **166검사**(123 → +43), `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개, 6개 언어 461문장 OK, `44 plans equal`.
+- 서명: 기존 키 v3-only(`ecbb201c…0d9cd2`), `zipalign -c 4` OK, 권한 9개 그대로.
+- 해외 ColorOS 17 동향: 2026-12-29 재확인 결과 변동 없음.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 직접 확인하지 않았습니다(경로 바인딩·확인 기록 3줄·재시도/`.part` 정리·이전 APK 복원·예외 기록).
+
 ## 0.4.4 (2026-12-29)
 
 `v0.4.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 44). **엔진 다운로드 `UpdateFeed` 통합·엔진 카드 크기/SHA-256/서명 요약**, **업데이트 창 `[릴리스 페이지 열기]`·`[주소 복사]`·`[공유]` 2줄 분리와 대기 APK `SHA-256` 접이식 토글**, **다운로드 호스트 정확 일치(`objects.githubusercontent.com`·`release-assets.githubusercontent.com`)와 자산 `size` 상한**, **초안 표시 TalkBack 라이브 리전**, **`Lang.f` 단일 패스·`Lang.row` 색인** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.

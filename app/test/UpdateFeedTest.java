@@ -63,11 +63,19 @@ public class UpdateFeedTest {
     private static final class Resp {
         final int code;
         final String location, body;
+        final boolean chunked;  // v0.4.5: Transfer-Encoding: chunked, no Content-Length
+        final int declared;     // v0.4.5: -1 = body length; >= 0 = a (possibly wrong) Content-Length
 
         Resp(int code, String location, String body) {
+            this(code, location, body, false, -1);
+        }
+
+        Resp(int code, String location, String body, boolean chunked, int declared) {
             this.code = code;
             this.location = location;
             this.body = body;
+            this.chunked = chunked;
+            this.declared = declared;
         }
     }
 
@@ -75,6 +83,7 @@ public class UpdateFeedTest {
     private static final class FakeServer implements Closeable {
         final ServerSocket ss;
         final Map<String, Resp> routes = new HashMap<>();
+        final Map<String, java.util.Deque<Resp>> seq = new HashMap<>();  // v0.4.5: one answer per call, the last repeats
         final List<String> seen = Collections.synchronizedList(new ArrayList<>());
         final Thread thread;
         volatile boolean closed;
@@ -95,6 +104,28 @@ public class UpdateFeedTest {
             return this;
         }
 
+        /** v0.4.5: a chunked reply (no Content-Length) — the caller's maxBytes bound must stop a streamed body. */
+        FakeServer onChunked(String path, int code, String body) {
+            routes.put(path, new Resp(code, null, body, true, -1));
+            return this;
+        }
+
+        /** v0.4.5: a reply whose Content-Length header is `declared` (not the body length) — short-body test. */
+        FakeServer onDeclared(String path, int code, String body, int declared) {
+            routes.put(path, new Resp(code, null, body, false, declared));
+            return this;
+        }
+
+        /** v0.4.5: successive replies for one path; the last reply repeats after the queue runs out. */
+        FakeServer onSeq(String path, Resp... replies) {
+            seq.put(path, new java.util.ArrayDeque<>(java.util.Arrays.asList(replies)));
+            return this;
+        }
+
+        static Resp reply(int code, String body) {
+            return new Resp(code, null, body);
+        }
+
         private void loop() {
             while (!closed) {
                 try (Socket s = ss.accept()) {
@@ -111,17 +142,32 @@ public class UpdateFeedTest {
                         // headers ignored
                     }
                     seen.add(path);
-                    Resp r = routes.get(path);
+                    Resp r;
+                    final java.util.Deque<Resp> dq = seq.get(path);
+                    if (dq != null) {
+                        synchronized (dq) {
+                            r = dq.size() > 1 ? dq.pollFirst() : dq.peekFirst();
+                        }
+                    } else {
+                        r = routes.get(path);
+                    }
                     if (r == null) r = new Resp(404, null, "not found");
                     final StringBuilder out = new StringBuilder();
                     out.append("HTTP/1.1 ").append(r.code).append(" X\r\n");
                     if (r.location != null) out.append("Location: ").append(r.location).append("\r\n");
                     final byte[] body = r.body == null ? new byte[0] : r.body.getBytes(StandardCharsets.UTF_8);
-                    out.append("Content-Length: ").append(body.length).append("\r\n");
+                    if (r.chunked) out.append("Transfer-Encoding: chunked\r\n");
+                    else out.append("Content-Length: ").append(r.declared >= 0 ? r.declared : body.length).append("\r\n");
                     out.append("Connection: close\r\n\r\n");
                     final OutputStream os = s.getOutputStream();
                     os.write(out.toString().getBytes(StandardCharsets.ISO_8859_1));
-                    os.write(body);
+                    if (r.chunked && body.length > 0) {
+                        os.write((Integer.toHexString(body.length) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                        os.write(body);
+                        os.write("\r\n0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    } else {
+                        os.write(body);
+                    }
                     os.flush();
                 } catch (IOException e) {
                     // closed server or a broken client: keep serving until closed
@@ -465,6 +511,117 @@ public class UpdateFeedTest {
             is(UpdateFeed.fetchShaOrNull(base + "/safe/sha/garbage.sha256", 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "a 200 without a digest is a failure");
             is(UpdateFeed.fetchShaOrNull("", 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "an empty URL is a failure, not 404");
             is(UpdateFeed.fetchShaOrNull(null, 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "a null URL is a failure, not 404");
+
+            // 11) v0.4.5: a chunked engine stream without a declared Content-Length stops at maxBytes
+            s.onChunked("/safe/engine/chunked-big.dll", 200, "0123456789A");  // 11 bytes, max 10
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/chunked-big.dll", null, 10, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a chunked engine stream without Content-Length is refused once it passes maxBytes");
+            is(eng.why, "too large", "the over-cap chunked stream reports too large");
+            yes(eng.dll == null, "no bytes are kept from the over-cap chunked stream");
+            s.onChunked("/safe/engine/chunked-fit.dll", 200, "0123456789");  // exactly 10 bytes
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/chunked-fit.dll", null, 10, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            yes(eng.ok(), "a chunked engine stream of exactly maxBytes is accepted: " + eng.why);
+            is(eng.size, 10L, "the chunked body length is recorded");
+            is(new String(eng.dll, StandardCharsets.UTF_8), "0123456789");
+            is(UpdateFeed.fetchEngine(base + "/safe/engine/chunked-big.dll", null, 0, 3000, 5, UpdateFeedTest::open, rule, "refused").why, "url");
+
+            // 12) v0.4.5: UpdateFeed.downloadApk / downloadWithRetries (the real Update.install path) on the local server
+            final java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("smoothos-apk-");
+            final java.io.File part = tmpDir.resolve("SmoothOS-9.9.9.apk.part").toFile();
+            final java.io.File dl = new java.io.File(part.getPath() + ".dl");
+            final String apkText = "PK-fake-apk-bytes-0123456789";
+            final byte[] apkBytes = apkText.getBytes(StandardCharsets.UTF_8);
+            final String apkHex = UpdateFeed.sha256Hex(apkBytes);
+            final List<String> progressSeen = new ArrayList<>();
+            s.on("/safe/apk/good.apk", 200, null, apkText);
+            UpdateFeed.Download got = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 1024, apkHex, 3000, 5,
+                    UpdateFeedTest::open, rule, "refused", (pct, at) -> progressSeen.add(pct + "@" + at));
+            yes(got.ok, "a 200 APK download with a matching checksum succeeds: " + got.why);
+            is(got.bytes, (long) apkBytes.length, "the downloaded byte count is returned");
+            yes(part.isFile() && !dl.exists(), "the part file is in place and the .dl temp is gone");
+            is(new String(java.nio.file.Files.readAllBytes(part.toPath()), StandardCharsets.UTF_8), apkText);
+            yes(!progressSeen.isEmpty() && progressSeen.get(progressSeen.size() - 1).equals("99@1"), "progress reaches 99% on try 1: " + progressSeen);
+
+            // a 302 redirect to the asset is followed inside the download
+            part.delete();
+            progressSeen.clear();
+            s.on("/safe/apk/redir.apk", 302, "/safe/apk/good.apk", null);
+            got = UpdateFeed.downloadApk(base + "/safe/apk/redir.apk", part, 1024, apkHex, 3000, 5, UpdateFeedTest::open, rule, "refused", null);
+            yes(got.ok && part.isFile() && !dl.exists(), "a redirected APK download lands as the part file: " + got.why);
+
+            // wrong checksum -> refused, no part created, no .dl left
+            part.delete();
+            got = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 1024, "00".repeat(32), 3000, 5, UpdateFeedTest::open, rule, "refused", null);
+            no(got.ok, "a checksum mismatch refuses the APK download");
+            is(got.why, "sha256 mismatch");
+            no(part.exists() || dl.exists(), "a checksum mismatch leaves neither the part file nor the .dl temp");
+
+            // 404, declared length over the cap, chunked body over the cap
+            s.on("/safe/apk/missing.apk", 404, null, "no");
+            is(UpdateFeed.downloadApk(base + "/safe/apk/missing.apk", part, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "HTTP 404");
+            s.onDeclared("/safe/apk/long.apk", 200, apkText, 5000);
+            is(UpdateFeed.downloadApk(base + "/safe/apk/long.apk", part, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why,
+                    "too large: 5000", "a declared Content-Length over maxBytes is refused before reading");
+            s.onChunked("/safe/apk/chunkbig.apk", 200, apkText);
+            got = UpdateFeed.downloadApk(base + "/safe/apk/chunkbig.apk", part, 10, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null);
+            no(got.ok, "a chunked APK body over maxBytes is refused");
+            is(got.why, "too large");
+            no(part.exists() || dl.exists(), "an over-cap chunked download leaves no partial file");
+            // a body shorter than its declared Content-Length is refused and cleaned up
+            s.onDeclared("/safe/apk/short.apk", 200, apkText, apkBytes.length + 50);
+            got = UpdateFeed.downloadApk(base + "/safe/apk/short.apk", part, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null);
+            no(got.ok, "a short body is refused");
+            yes(got.why.startsWith("short ") || got.why.startsWith("IOException"), "the short body names the length mismatch: " + got.why);
+            no(part.exists() || dl.exists(), "a short download leaves no partial file");
+
+            // the real download rule refuses the local host before connecting (0 requests)
+            s.seen.clear();
+            got = UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 1024, null, 3000, 5, UpdateFeedTest::open, REAL_DOWNLOAD, "download-url", null);
+            no(got.ok, "the real download rule refuses the local APK URL");
+            is(got.why, "IOException: download-url");
+            is(s.seen.size(), 0, "no connection was made for the refused APK URL");
+
+            // retries: 500, 500, 200 -> succeeds on try 3 with 800 / 1600 ms pauses
+            final List<String> pauses = new ArrayList<>();
+            final List<String> retryReasons = new ArrayList<>();
+            progressSeen.clear();
+            s.onSeq("/safe/apk/flaky.apk", FakeServer.reply(500, "boom1"), FakeServer.reply(500, "boom2"), FakeServer.reply(200, apkText));
+            got = UpdateFeed.downloadWithRetries(base + "/safe/apk/flaky.apk", part, 1024, apkHex, 3, 3000, 5, UpdateFeedTest::open, rule, "refused",
+                    (pct, at) -> progressSeen.add(pct + "@" + at), (att, why, pause) -> retryReasons.add(att + ":" + why + ":" + pause),
+                    ms -> pauses.add(String.valueOf(ms)));
+            yes(got.ok && got.attempts == 3, "two failures then a 200 succeeds on try 3 (attempts=" + got.attempts + ")");
+            is(String.join(",", pauses), "800,1600", "the growing pauses are 800 ms then 1600 ms");
+            is(String.join(",", retryReasons), "1:HTTP 500:800,2:HTTP 500:1600", "each failed try reports its attempt, reason and pause");
+            yes(part.isFile() && !dl.exists(), "the retried download leaves only the part file");
+            yes(progressSeen.contains("99@3"), "progress carries the try number of the successful try: " + progressSeen);
+
+            // all tries fail -> the last reason stays, and no .part/.dl file survives
+            part.delete();
+            s.onSeq("/safe/apk/always500.apk", FakeServer.reply(500, "x"));
+            got = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500.apk", part, 1024, null, 3, 3000, 5, UpdateFeedTest::open, rule, "refused", null, null, null);
+            no(got.ok, "all three tries failing fails the download");
+            is(got.attempts, 3);
+            is(got.why, "HTTP 500", "the last failure reason is kept");
+            no(part.exists() || dl.exists(), "no .part or .dl file survives a failed download");
+            // a part file left from an earlier run is removed when every try fails too
+            java.nio.file.Files.write(part.toPath(), apkBytes);
+            got = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500.apk", part, 1024, null, 2, 3000, 5, UpdateFeedTest::open, rule, "refused", null, null, null);
+            no(got.ok || part.exists(), "a stale part file is deleted when the retries all fail");
+
+            // interrupted before the next pause stops cleanly as "interrupted" (no pause callback needed)
+            got = UpdateFeed.downloadWithRetries(base + "/safe/apk/always500.apk", part, 1024, null, 3, 3000, 5, UpdateFeedTest::open, rule, "refused", null, null,
+                    ms -> { throw new InterruptedException("stop"); });
+            no(got.ok, "an interrupted retry stops");
+            is(got.why, "interrupted");
+            is(got.attempts, 1);
+            no(part.exists() || dl.exists(), "an interrupted download leaves no file");
+
+            // invalid arguments
+            is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", part, 0, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "maxBytes 0 is refused");
+            is(UpdateFeed.downloadApk(base + "/safe/apk/good.apk", null, 1024, null, 3000, 5, UpdateFeedTest::open, rule, "refused", null).why, "url", "a null part file is refused");
+            java.nio.file.Files.deleteIfExists(part.toPath());
+            java.nio.file.Files.deleteIfExists(dl.toPath());
+            java.nio.file.Files.deleteIfExists(tmpDir);
         }
         System.out.println("update feed ok (" + checks + " checks)");
     }

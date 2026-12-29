@@ -2526,6 +2526,9 @@ public class MainActivity extends Activity {
         else if (Update.checked.equals("same")) up = Lang.f("s_update_latest", Update.installed(this));
         else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + Update.why;
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
+        // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
+        final String updHistory = UpdateHistory.block(Update.checkHistory());
+        if (!updHistory.isEmpty()) up += "\n" + updHistory;
         Ui.say(smoothUpd, up);
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
@@ -3427,8 +3430,10 @@ public class MainActivity extends Activity {
         // app
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
+        final String appHistory = UpdateHistory.block(Update.checkHistory());
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
-                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + Update.why : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : ""));
+                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + Update.why : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
+                + (appHistory.isEmpty() ? "" : "\n" + appHistory));
     }
 
     /** Not connected: the one thing to do next, first. */

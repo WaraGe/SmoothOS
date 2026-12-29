@@ -575,3 +575,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀 테스트:** `VrrTest v044`(356검사 추가) — formatApkSize(0·음수·MAX_APK 경계·오버플로), shortSha, exact download hosts(objects·release-assets 통과, raw/gist/user-images/서브도메인/다른 저장소/비릴리스 경로 거부), isAllowedReleasePageUrl(점 세그먼트·%2e%2e·쿼리·http·포트), releasePageUrl 폴백, Lang.f 단일 패스(%%·%d·인자 내 %2$s/%·누락 인자), Lang.row 색인 전 행 조회, estimatedTextDp(유한성·360/480/600 dp 예산·3버튼 잘림), 6개 언어 새 문자열 13개·what's new·credit·소스 계약. `UpdateFeedTest` 123검사(자산 size 상한·fetchEngine·fetchShaOrNull·sha256Hex), `PacksFsTest` 204검사(engineSize/engineSha 캐시와 내장 엔진 0/빈 값), `RedirectTest` 34검사, `api_check` ok(minSdk 31). 
 - **v0.4.4 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다. 엔진 카드 메타 표시, 업데이트 창의 두 줄 버튼·SHA-256 토글, TalkBack 라이브 리전의 실제 낭독은 실기기에서 확인해야 합니다.
 
+
+## v0.4.5 (2026-12-29): 다운로드 경로 자산 바인딩·확인 기록 3줄·다운로드 감사
+
+- **`Vrr.downloadUrl` 릴리스 경로 자산 바인딩(`Vrr.releaseDownloadPath`·`engineReleaseTag`):** github.com 릴리스 다운로드 경로는 `/WaraGe/SmoothOS/releases/download/` 뒤가 정확히 `태그/자산` 두 칸이어야 하며, `v<버전>/SmoothOS-<버전>.apk`·`.apk.sha256`·`.sha256`(태그와 자산 버전 일치) 또는 `engine-N/frame-interpolation.dll`·`.dll.sha256`(선택적 소문자 에디션, 숫자 1~3자리)만 허용합니다. 다른 태그·파일명·추가 경로 칸·대문자 `V`/`Engine`·점 세그먼트는 거부합니다. `objects.githubusercontent.com`·`release-assets.githubusercontent.com`은 정확 일치 + `hasSafePath`로 유지합니다.
+- **엔진 chunked 스트림 경계:** 선언 `Content-Length` 없는 chunked 본문도 `maxBytes` 초과 시 `too large`로 거부(`UpdateFeed.fetchEngine`, `UpdateFeedTest` 로컬 가짜 서버).
+- **업데이트 확인 기록 3줄(`UpdateHistory`)·펼침 상태 초기화(`Vrr.resetUpdateToggles`):** `Update.recordCheck`가 `last_check`·`last_ok`·`last_error`·`check_history`를 저장하고 업데이트 카드·앱 카드에 성공/실패·시각·120자 정제 사유 3줄을 표시합니다. 새 버전이 없거나 최신 태그가 바뀌면 `updateNotesOpen`·`updateShaOpen`을 지웁니다.
+- **다운로드·재시도 감사(`UpdateFeed.downloadApk`·`downloadWithRetries`, `Update.install`):** `.dl` 임시 파일→`part` 이동, 선언/chunked `maxBytes` 상한, 선언 길이 일치, 스트리밍 SHA-256 비교, 3회 재시도(800/1,600ms)와 최종 실패 시 `.part`/`.dl` 삭제를 순수 Java로 옮겨 로컬 서버 테스트로 고정했습니다. 성공한 재시도 뒤 남던 `Update.problem`을 지우고, 최종 APK 이동이 실패하면 직전 APK를 되돌립니다. 확인 중 예기치 않은 런타임 예외는 `checked = "offline"`·`last_ok = false`·사유로 기록합니다.
+- **회귀:** `VrrTest v045`(20,820검사), `UpdateFeedTest` 166검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 12,593참조 · 138클래스).
+- **해외 동향(2026-12-29 18시경 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(engine-3 헤드 `6f69420`)·PR #68·PR #66 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0 변동 없음.
+- **미검증:** JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
