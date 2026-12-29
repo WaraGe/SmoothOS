@@ -133,8 +133,91 @@ final class UpdateHistory {
     /** One card line: "성공 · 12-29 17:40:00" or "실패 · 12-29 17:40:00 — reason" in the resolved language. */
     static String line(Record rec) {
         if (rec == null) return "";
+        // v0.4.7: the failure reason is classified and shown in the resolved language (reasonText); an unknown
+        // reason falls back to the sanitized raw text.
+        final String reason = rec.hasError() ? reasonText(rec.error) : "";
         return Lang.s(rec.ok ? "s_update_hist_ok" : "s_update_hist_fail") + " \u00b7 " + Vrr.time(rec.atMs)
-                + (rec.hasError() ? " \u2014 " + rec.error : "");
+                + (reason.isEmpty() ? "" : " \u2014 " + reason);
+    }
+
+    // ------------------------------------------------------------------ v0.4.7: failure reason classification
+
+    /** v0.4.7 (cross-patch with PadCTS v1.3.7 / PadGuard v0.3.0): the failure kinds of an update check. */
+    static final int REASON_OTHER = 0, REASON_403 = 1, REASON_404 = 2, REASON_429 = 3, REASON_SERVER = 4, REASON_HTTP = 5,
+            REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10;
+
+    /** The HTTP status code of a reason like "HTTP 403 (GitHub API)" or "HTTP 500", or 0 when there is none. */
+    static int httpCode(String rawError) {
+        if (rawError == null || !rawError.startsWith("HTTP ")) return 0;
+        int i = 5, code = 0, digits = 0;
+        while (i < rawError.length() && digits < 3) {
+            final char c = rawError.charAt(i);
+            if (c < '0' || c > '9') break;
+            code = code * 10 + (c - '0');
+            ++i;
+            ++digits;
+        }
+        if (digits != 3) return 0;
+        if (i < rawError.length()) {
+            final char c = rawError.charAt(i);
+            if (c != ' ' && c != '(') return 0;  // "HTTP 4030" or "HTTP 403x" is not a status code
+        }
+        return code;
+    }
+
+    /**
+     * v0.4.7: sorts one cleaned failure reason into a kind so the card can say it in the user's language instead of
+     * showing a Java exception name: HTTP 403 (GitHub API rate limit), 404, 429, 5xx, another HTTP code, offline
+     * (UnknownHostException / ConnectException / NoRouteToHostException / unresolved host / unreachable network),
+     * timeout (SocketTimeoutException / timed out), TLS/certificate, release information (json / Bad / tag /
+     * no-apk-asset) and a refused address (check-url / download-url / redirect). Anything else is REASON_OTHER.
+     */
+    static int reasonKind(String rawError) {
+        if (rawError == null || rawError.isEmpty()) return REASON_OTHER;
+        final int code = httpCode(rawError);
+        if (code > 0) {
+            if (code == 403) return REASON_403;
+            if (code == 404) return REASON_404;
+            if (code == 429) return REASON_429;
+            if (code >= 500 && code <= 599) return REASON_SERVER;
+            return REASON_HTTP;
+        }
+        final String lower = rawError.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("unknownhost") || lower.contains("connectexception") || lower.contains("noroutetohost")
+                || lower.contains("network is unreachable") || lower.contains("unable to resolve host")
+                || lower.contains("eai_noname") || lower.contains("failed to connect") || lower.contains("offline"))
+            return REASON_OFFLINE;
+        if (lower.contains("sockettimeout") || lower.contains("timed out") || lower.contains("timeout")) return REASON_TIMEOUT;
+        if (lower.contains("ssl") || lower.contains("certificate") || lower.contains("certpath") || lower.contains("trust"))
+            return REASON_TLS;
+        if (rawError.equals("json") || rawError.startsWith("Bad") || rawError.equals("tag") || rawError.equals("no-apk-asset"))
+            return REASON_RELEASE;
+        if (rawError.contains("check-url") || rawError.contains("download-url") || lower.contains("redirect"))
+            return REASON_URL;
+        return REASON_OTHER;
+    }
+
+    /**
+     * v0.4.7: the card text of one failure reason: the localized sentence of its kind (six languages), or the
+     * sanitized raw text for an unknown reason (never the raw unsafe text — sanitizeError runs first). "" for an
+     * empty or fully stripped reason.
+     */
+    static String reasonText(String rawError) {
+        final String clean = sanitizeError(rawError);
+        if (clean.isEmpty()) return "";
+        switch (reasonKind(clean)) {
+            case REASON_403: return Lang.s("s_upd_reason_403");
+            case REASON_404: return Lang.s("s_upd_reason_404");
+            case REASON_429: return Lang.s("s_upd_reason_429");
+            case REASON_SERVER: return Lang.f("s_upd_reason_server", httpCode(clean));
+            case REASON_HTTP: return Lang.f("s_upd_reason_http", httpCode(clean));
+            case REASON_OFFLINE: return Lang.s("s_upd_reason_offline");
+            case REASON_TIMEOUT: return Lang.s("s_upd_reason_timeout");
+            case REASON_TLS: return Lang.s("s_upd_reason_tls");
+            case REASON_RELEASE: return Lang.s("s_upd_reason_release");
+            case REASON_URL: return Lang.s("s_upd_reason_url");
+            default: return clean;
+        }
     }
 
     /** The whole card block: a title line with the count and one bullet line per record; "" when there is none. */

@@ -46,7 +46,7 @@ final class Link {
         app = c.getApplicationContext();
         born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
-        prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        prefs = SafePrefs.of(c.getSharedPreferences("settings", Context.MODE_PRIVATE));
         Lang.set(prefs.getString("language", "system"));
         Packs.init(app);
         SEND.execute(() -> Packs.load(app));  // the page names the engine before there is a connection

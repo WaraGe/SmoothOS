@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 46;
+    static final int VERSION_CODE = 47;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -4066,6 +4066,36 @@ final class Vrr {
     static boolean resetUpdateToggles(String oldTag, String newTag, boolean newer) {
         if (!newer) return true;
         return oldTag == null || newTag == null || !oldTag.equals(newTag);
+    }
+
+    /**
+     * v0.4.7: binds a callback to an owner held weakly (the Activity) so a static callback queue (Update.afterCheck)
+     * or a worker thread never keeps a destroyed Activity alive and never calls into it once `alive` says no or the
+     * owner is gone. The returned Runnable captures only a WeakReference to `owner` — no strong field of the owner's
+     * type — runs `work.accept(owner)` when the owner is still there and alive, and swallows a RuntimeException from
+     * `alive`/`work` so one callback can never break the queue. A null owner or work gives a no-op Runnable.
+     */
+    static <T> Runnable weakRunnable(T owner, java.util.function.Predicate<T> alive, java.util.function.Consumer<T> work) {
+        if (owner == null || work == null) return () -> { };
+        final java.lang.ref.WeakReference<T> ref = new java.lang.ref.WeakReference<>(owner);
+        return () -> {
+            final T t = ref.get();
+            if (t == null) return;
+            if (alive != null) {
+                boolean ok;
+                try {
+                    ok = alive.test(t);
+                } catch (RuntimeException e) {
+                    ok = false;
+                }
+                if (!ok) return;
+            }
+            try {
+                work.accept(t);
+            } catch (RuntimeException ignored) {
+                // a broken callback must not stop the next queued one (Update.runCallbacks does the same)
+            }
+        };
     }
 
     /**

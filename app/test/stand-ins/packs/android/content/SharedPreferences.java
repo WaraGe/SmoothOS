@@ -3,7 +3,8 @@ package android.content;
 import java.util.Map;
 import java.util.Set;
 
-/** v0.3.6: the members of Android's SharedPreferences that Packs (and its Link.prefs) uses, for the JVM FakeFs test. */
+/** v0.3.6: the members of Android's SharedPreferences that Packs (and its Link.prefs) uses, for the JVM FakeFs test.
+ * v0.4.7: completed with getFloat and the two change listeners so the real SafePrefs wrapper compiles on the PC. */
 public interface SharedPreferences {
     Map<String, ?> getAll();
 
@@ -13,6 +14,8 @@ public interface SharedPreferences {
 
     long getLong(String key, long defValue);
 
+    float getFloat(String key, float defValue);
+
     boolean getBoolean(String key, boolean defValue);
 
     Set<String> getStringSet(String key, Set<String> defValues);
@@ -20,6 +23,14 @@ public interface SharedPreferences {
     boolean contains(String key);
 
     Editor edit();
+
+    void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener);
+
+    void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener);
+
+    interface OnSharedPreferenceChangeListener {
+        void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key);
+    }
 
     interface Editor {
         Editor putString(String key, String value);

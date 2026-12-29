@@ -202,7 +202,7 @@ public class PairActivity extends Activity {
     }
 
     private android.content.SharedPreferences prefs() {
-        return getSharedPreferences("settings", MODE_PRIVATE);
+        return SafePrefs.of(getSharedPreferences("settings", MODE_PRIVATE));
     }
 
     /** v0.4.1: copies each field's pending draft into `drafts` and stores them (same encoding as MainActivity). */

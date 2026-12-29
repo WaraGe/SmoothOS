@@ -329,14 +329,50 @@ final class UpdateFeed {
     }
 
     /**
+     * v0.4.7: free space on the cache volume (Update passes the device check; the JVM test passes a fake number).
+     * A negative answer means "unknown" and never refuses a download.
+     */
+    interface Space {
+        long usable(File dir);
+    }
+
+    /** v0.4.7: the real device check: File.getUsableSpace() of the cache directory. */
+    static final Space DISK_SPACE = dir -> dir == null ? -1L : dir.getUsableSpace();
+
+    /** v0.4.7: true for a failure reason that means the cache volume is too full ("space" or "space: need/free"). */
+    static boolean isSpace(String why) {
+        return why != null && (why.equals("space") || why.startsWith("space:"));
+    }
+
+    /** v0.4.7: true when an exception (or one of its causes) is the disk reporting a full volume. */
+    static boolean noSpace(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            final String m = t.getMessage();
+            if (m == null) continue;
+            final String lower = m.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("enospc") || lower.contains("no space left")) return true;
+        }
+        return false;
+    }
+
+    /**
      * v0.4.5 (moved out of Update.download so the real code runs against a local fake server): one APK download try
      * through the shared redirect loop. The body is written to `part + ".dl"` and moved over `part` only after it is
      * complete — HTTP 200, not over maxBytes whether declared by Content-Length or streamed chunked without one,
      * the declared length matched when present, and the published SHA-256 matched when wantSha is a digest. The
      * ".dl" temp file is always removed on failure, so no partial file stays behind and `part` keeps its old bytes.
+     * v0.4.7: an empty body (0 bytes) is refused as "empty" (a 200 with no content used to be accepted as a valid
+     * APK), a declared size larger than the free space of the cache volume is refused before reading as "space:",
+     * and a write that fails with ENOSPC (no declared size, or the disk filled up mid-stream) is reported as
+     * "space" instead of a raw IOException so the retry loop stops at once and the card can say so.
      */
     static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
             Redirects.Open open, Redirects.Rule rule, String refused, Progress progress) {
+        return downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused, progress, DISK_SPACE);
+    }
+
+    static Download downloadApk(String url, File part, long maxBytes, String wantSha, int wait, int maxHops,
+            Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Space space) {
         final Download d = new Download();
         d.attempts = 1;
         if (part == null || maxBytes <= 0L) {
@@ -357,6 +393,13 @@ final class UpdateFeed {
             if (declared > maxBytes) {
                 d.why = "too large: " + declared;
                 return d;
+            }
+            if (declared > 0L && space != null) {
+                final long usable = space.usable(part.getParentFile());
+                if (usable >= 0L && declared > usable) {
+                    d.why = "space: " + declared + " > " + usable;
+                    return d;
+                }
             }
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             long n = 0;
@@ -385,6 +428,10 @@ final class UpdateFeed {
                 d.why = "short " + n + "/" + declared;
                 return d;
             }
+            if (n <= 0L) {  // v0.4.7: a 200 with an empty body is never a valid APK
+                d.why = "empty";
+                return d;
+            }
             d.bytes = n;
             if (wantSha != null && !wantSha.isEmpty()) {
                 final StringBuilder hex = new StringBuilder(64);
@@ -399,6 +446,10 @@ final class UpdateFeed {
             d.ok = true;
             return d;
         } catch (Exception e) {
+            if (noSpace(e)) {  // v0.4.7: a full volume is reported honestly and is not retried
+                d.why = "space";
+                return d;
+            }
             final String m = e.getMessage();
             d.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
             return d;
@@ -412,16 +463,24 @@ final class UpdateFeed {
      * v0.4.5: up to `tries` download tries with the old growing pause (800 ms × try). A successful try clears the
      * failure reason; the callback reports each failed try just before its pause. When every try fails the last
      * reason is kept and `part` plus its `.dl` temp are deleted so no partial file survives.
+     * v0.4.7: a full volume ("space") is not retried — the loop stops after the first try and deletes the temp files.
      */
     static Download downloadWithRetries(String url, File part, long maxBytes, String wantSha, int tries, int wait,
             int maxHops, Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Retry retry,
             Sleeper sleeper) {
+        return downloadWithRetries(url, part, maxBytes, wantSha, tries, wait, maxHops, open, rule, refused, progress,
+                retry, sleeper, DISK_SPACE);
+    }
+
+    static Download downloadWithRetries(String url, File part, long maxBytes, String wantSha, int tries, int wait,
+            int maxHops, Redirects.Open open, Redirects.Rule rule, String refused, Progress progress, Retry retry,
+            Sleeper sleeper, Space space) {
         final Download out = new Download();
         final int n = Math.max(1, tries);
         for (int t = 1; t <= n; ++t) {
             final int attempt = t;
             final Download one = downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused,
-                    progress == null ? null : (percent, ignored) -> progress.at(percent, attempt));
+                    progress == null ? null : (percent, ignored) -> progress.at(percent, attempt), space);
             out.attempts = t;
             if (one.ok) {
                 out.ok = true;
@@ -431,6 +490,7 @@ final class UpdateFeed {
             }
             out.why = one.why;
             out.bytes = 0;
+            if (isSpace(one.why)) break;  // v0.4.7: free space does not grow by waiting
             if (t < n) {
                 final long pause = 800L * t;
                 if (retry != null) retry.waiting(t, one.why, pause);
@@ -604,6 +664,29 @@ final class UpdateFeed {
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
     }
 
+    /**
+     * v0.4.7: what happens to the cache files when handing the verified APK to PackageInstaller fails. The policy
+     * stays: the freshly verified APK stays in the APK slot so a retry reuses it without downloading again, and
+     * `.prev` stays untouched as the previous version's backup (it is never moved back over the APK slot here —
+     * the APK slot is the newer, verified file, and a later install discards an unreadable cache without touching
+     * `.prev`). Only an unusable APK slot — missing, empty or larger than the shared bound — is removed so the next
+     * attempt downloads again. Returns true when the APK slot was dropped.
+     */
+    static boolean dropUnusableApk(Fs fs, File apk, File prev) {
+        if (fs == null || apk == null) return false;
+        if (!fs.isFile(apk)) return false;
+        if (usableApkSize(fs.length(apk))) return false;
+        try {
+            return fs.delete(apk);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean usableApkSize(long bytes) {
+        return bytes > 0L && bytes <= MAX_APK;
+    }
+
     /** v0.4.6: what one install preparation produced — a reused cache or a fresh download, a discarded corrupt cache. */
     static final class Prep {
         boolean ok, reused, discarded;
@@ -628,6 +711,14 @@ final class UpdateFeed {
     static Prep prepareApk(File dir, String version, boolean shaListed, String wantSha, String url,
             long maxBytes, int tries, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
             Fs fs, Progress progress, Retry retry, Sleeper sleeper) {
+        return prepareApk(dir, version, shaListed, wantSha, url, maxBytes, tries, wait, maxHops, open, rule, refused,
+                fs, progress, retry, sleeper, DISK_SPACE);
+    }
+
+    /** v0.4.7: the same with the free-space check handed in (the JVM test passes a fake number). */
+    static Prep prepareApk(File dir, String version, boolean shaListed, String wantSha, String url,
+            long maxBytes, int tries, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused,
+            Fs fs, Progress progress, Retry retry, Sleeper sleeper, Space space) {
         final Prep p = new Prep();
         if (dir == null || fs == null) {
             p.why = "files";
@@ -655,8 +746,9 @@ final class UpdateFeed {
             fs.mkdirs(dir);
             cleanup(dir, fs, apk.getName(), prev.getName(), part.getName(), dl.getName());
             if (fs.isFile(apk)) {
-                if (sha.isEmpty() && !shaListed) {
-                    // no checksum is published at all: a complete earlier download is reused as before
+                if (sha.isEmpty() && !shaListed && fs.length(apk) > 0L) {
+                    // no checksum is published at all: a complete earlier download is reused as before (v0.4.7: an
+                    // empty cache file is never a complete download and falls through to the discard below)
                     fs.delete(part);
                     fs.delete(dl);
                     p.reused = true;
@@ -682,7 +774,7 @@ final class UpdateFeed {
                 p.discarded = true;
             }
             final Download got = downloadWithRetries(url, part, maxBytes, sha, tries, wait, maxHops, open, rule, refused,
-                    progress, retry, sleeper);
+                    progress, retry, sleeper, space);
             if (!got.ok) {
                 p.why = got.why == null ? "" : got.why;
                 return p;

@@ -944,11 +944,121 @@ public class UpdateFeedTest {
             is(UpdateHistory.lastSummary(Vrr.RevoteBackoff.MAX_TIME_MS + 1L, true, ""), "", "an insane last check time makes no line");
             is(UpdateHistory.lastSummary(t46, true, "ignored"), "성공 \u00b7 " + Vrr.time(t46), "an ok last check line has no reason");
             final String lastFail46 = UpdateHistory.lastSummary(t46, false, "HTTP 403 (GitHub API)");
-            is(lastFail46, "실패 \u00b7 " + Vrr.time(t46) + " \u2014 HTTP 403 (GitHub API)", "a failed last check line carries the reason");
+            is(lastFail46, "실패 \u00b7 " + Vrr.time(t46) + " \u2014 " + Lang.s("s_upd_reason_403"), "a failed last check line carries the classified reason");
             yes(!UpdateHistory.lastSummary(t46, false, "bad\u001b[1m").contains("\u001b"), "a dirty last error is sanitized");
             is(UpdateFeed.apkName(VER46), "SmoothOS-0.4.6.apk", "the APK cache name");
             is(PREV46, "SmoothOS-0.4.6.apk.prev", "the .prev cache name");
             is(PART46, "SmoothOS-0.4.6.apk.part", "the .part cache name");
+
+            // 15) v0.4.7: an empty 200 reply, full-volume space detection, retry stop and the .prev policy after a failed hand()
+            Lang.set("ko");
+            yes(UpdateFeed.isSpace("space") && UpdateFeed.isSpace("space: 100 > 5"), "isSpace matches the space reasons");
+            no(UpdateFeed.isSpace("spacecraft") || UpdateFeed.isSpace(null) || UpdateFeed.isSpace(""), "isSpace refuses other text");
+            yes(UpdateFeed.noSpace(new IOException("write failed: ENOSPC (No space left on device)")), "an ENOSPC IOException is a space failure");
+            yes(UpdateFeed.noSpace(new IOException("outer", new IOException("No space left on device"))), "a nested no-space cause is found");
+            no(UpdateFeed.noSpace(new IOException("Permission denied")), "another IOException is not a space failure");
+            no(UpdateFeed.noSpace(null), "null is not a space failure");
+
+            // empty 200 body: never a valid APK (used to be accepted when no checksum was published)
+            try (Rig rig = new Rig()) {
+                s.on("/safe/prep/empty-body.apk", 200, null, "");
+                final java.io.File partE = new java.io.File(rig.dir(), PART46);
+                UpdateFeed.Download dE = UpdateFeed.downloadApk(base + "/safe/prep/empty-body.apk", partE, 1024, "", 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null);
+                no(dE.ok, "a 200 with an empty body is refused");
+                is(dE.why, "empty", "the empty reply reason");
+                no(partE.exists() || new java.io.File(partE.getPath() + ".dl").exists(), "an empty reply leaves no part or temp file");
+                dE = UpdateFeed.downloadApk(base + "/safe/prep/empty-body.apk", partE, 1024, apk46Hex, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null);
+                is(dE.why, "empty", "an empty body is refused as empty even when a checksum was expected");
+                final UpdateFeed.Prep pE = UpdateFeed.prepareApk(rig.dir(), VER46, false, "", base + "/safe/prep/empty-body.apk", 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                no(pE.ok, "prepareApk fails on an empty reply");
+                is(pE.why, "empty", "prepareApk carries the empty reason");
+                no(rig.fs.has(APK46) || rig.fs.has(PART46), "no APK slot or part is left after an empty reply");
+
+                // v0.4.7: a cached EMPTY file is not a complete download when no checksum is published — discarded and
+                // downloaded again instead of being reused as the APK
+                rig.fs.write(APK46, "");
+                s.on("/safe/prep/refill.apk", 200, null, apk46Text);
+                final UpdateFeed.Prep pEmptyCache = UpdateFeed.prepareApk(rig.dir(), VER46, false, "", base + "/safe/prep/refill.apk", 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                yes(pEmptyCache.ok && pEmptyCache.discarded && !pEmptyCache.reused, "an empty cached APK is discarded and downloaded again: " + pEmptyCache.why);
+                is(rig.fs.read(APK46), apk46Text, "the fresh download fills the APK slot after an empty cache");
+            }
+
+            // free-space preflight on the declared size, and a full volume stops the retry loop after one try
+            try (Rig rig = new Rig()) {
+                s.on("/safe/prep/space-body.apk", 200, null, apk46Text);
+                final java.io.File partS = new java.io.File(rig.dir(), PART46);
+                final UpdateFeed.Space tight = dir -> 5L;
+                UpdateFeed.Download dS = UpdateFeed.downloadApk(base + "/safe/prep/space-body.apk", partS, 1024, "", 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null, tight);
+                no(dS.ok, "a declared size larger than the free space is refused");
+                yes(UpdateFeed.isSpace(dS.why) && dS.why.startsWith("space: "), "the space reason names the numbers: " + dS.why);
+                no(partS.exists() || new java.io.File(partS.getPath() + ".dl").exists(), "a refused preflight leaves no file");
+                dS = UpdateFeed.downloadApk(base + "/safe/prep/space-body.apk", partS, 1024, "", 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null, dir -> -1L);
+                yes(dS.ok, "an unknown free space (-1) never refuses a download: " + dS.why);
+                partS.delete();
+                dS = UpdateFeed.downloadApk(base + "/safe/prep/space-body.apk", partS, 1024, "", 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null, dir -> 1_000_000L);
+                yes(dS.ok, "a free space larger than the declared size passes: " + dS.why);
+                partS.delete();
+
+                final List<String> pausesS = new ArrayList<>();
+                final List<String> retriesS = new ArrayList<>();
+                s.seen.clear();
+                final UpdateFeed.Download dR = UpdateFeed.downloadWithRetries(base + "/safe/prep/space-body.apk", partS, 1024, "", 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", null, (att, w, p) -> retriesS.add(att + ":" + w), ms -> pausesS.add(String.valueOf(ms)), tight);
+                no(dR.ok, "the retried download still fails on a full volume");
+                yes(UpdateFeed.isSpace(dR.why), "the space reason is kept: " + dR.why);
+                is(dR.attempts, 1, "a full volume is not retried");
+                is(s.seen.size(), 1, "the server saw exactly one request on a full volume");
+                is(pausesS.size() + retriesS.size(), 0, "no pause and no retry callback on a full volume");
+                no(partS.exists() || new java.io.File(partS.getPath() + ".dl").exists(), "no temp file survives the space refusal");
+
+                // prepareApk with the same tight volume: one request, .prev kept, no APK slot
+                rig.fs.write(PREV46, "KEEP-SPACE");
+                s.seen.clear();
+                final UpdateFeed.Prep pS = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, base + "/safe/prep/space-body.apk", 1024, 3, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null, tight);
+                no(pS.ok, "prepareApk fails when the cache volume has no room");
+                yes(UpdateFeed.isSpace(pS.why), "prepareApk carries the space reason: " + pS.why);
+                is(s.seen.size(), 1, "prepareApk does not retry on a full volume");
+                is(rig.fs.read(PREV46), "KEEP-SPACE", ".prev stays when the volume is full");
+                no(rig.fs.has(APK46) || rig.fs.has(PART46), "no APK slot or part after the space refusal");
+            }
+
+            // .prev policy after a failed hand(): the verified APK stays in the slot for a retry (reused, 0 requests) and
+            // .prev is never moved back; only an unusable (empty / oversized) APK slot is cleared
+            try (Rig rig = new Rig()) {
+                rig.fs.write(APK46, apk46Text);
+                rig.fs.write(PREV46, "GOOD-PREVIOUS");
+                no(UpdateFeed.dropUnusableApk(rig.fs, rig.fs.file(APK46), rig.fs.file(PREV46)), "a healthy APK slot stays after a failed hand()");
+                is(rig.fs.read(APK46), apk46Text, "the verified APK stays for the retry");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev stays untouched after a failed hand()");
+                s.seen.clear();
+                final UpdateFeed.Prep retry = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                yes(retry.ok && retry.reused, "the retry after a failed hand() reuses the verified APK without downloading");
+                is(s.seen.size(), 0, "no request is made for the retry after a failed hand()");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev still holds the previous version after the retry");
+
+                rig.fs.write(APK46, "");
+                yes(UpdateFeed.dropUnusableApk(rig.fs, rig.fs.file(APK46), rig.fs.file(PREV46)), "an empty APK slot is dropped after a failed hand()");
+                no(rig.fs.has(APK46), "the empty APK slot is cleared");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev is not moved back over an unusable APK slot by hand failure");
+                no(UpdateFeed.dropUnusableApk(rig.fs, rig.fs.file(APK46), rig.fs.file(PREV46)), "a missing APK slot drops nothing");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev is kept when the APK slot is missing");
+                no(UpdateFeed.dropUnusableApk(null, rig.fs.file(APK46), rig.fs.file(PREV46)), "a null filesystem drops nothing");
+                no(UpdateFeed.dropUnusableApk(rig.fs, null, rig.fs.file(PREV46)), "a null apk drops nothing");
+                final UpdateFeed.Prep afterDrop = UpdateFeed.prepareApk(rig.dir(), VER46, true, apk46Hex, prepUrl, 1024, 1, 3000, 5,
+                        UpdateFeedTest::open, rule, "r", rig.fs, null, null, null);
+                yes(afterDrop.ok && !afterDrop.reused, "after an unusable slot was dropped the next install downloads again and succeeds: " + afterDrop.why);
+                is(rig.fs.read(APK46), apk46Text, "the fresh download fills the APK slot");
+                is(rig.fs.read(PREV46), "GOOD-PREVIOUS", ".prev survived the whole sequence");
+            }
 
             java.nio.file.Files.deleteIfExists(part.toPath());
             java.nio.file.Files.deleteIfExists(dl.toPath());

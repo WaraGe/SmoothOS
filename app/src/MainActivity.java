@@ -1284,7 +1284,7 @@ public class MainActivity extends Activity {
         });
         smoothUpdateCheck = Ui.button(this, f7, Lang.s("s_update_check"), false);
         smoothUpdateCheck.setOnClickListener(v -> {
-            Update.check(this, this::refresh);
+            Update.check(this, onActivity(MainActivity::refresh));
             refresh();
         });
         smoothUpd = Ui.note(this, f7, "", 6);
@@ -2545,7 +2545,7 @@ public class MainActivity extends Activity {
             if (!signer.isEmpty()) up += " \u00b7 " + signer;
         }
         else if (Update.checked.equals("same")) up = Lang.f("s_update_latest", Update.installed(this));
-        else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + Update.why;
+        else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + UpdateHistory.reasonText(Update.why);
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
@@ -2968,7 +2968,7 @@ public class MainActivity extends Activity {
         engineNow = Ui.note(this, in, "", 4);
         check = Ui.button(this, in, t("업데이트 확인", "Check for updates"), false);
         check.setOnClickListener(v -> {
-            Update.check(this, this::refresh);
+            Update.check(this, onActivity(MainActivity::refresh));
             refresh();
         });
         back = Ui.button(this, in, "", false);
@@ -3190,18 +3190,33 @@ public class MainActivity extends Activity {
     private void maybeUpdatePopup() {
         if (popupTried || !Update.popupOn(this)) return;
         popupTried = true;
-        Update.check(this, () -> {
-            final String v = Update.newest(this);
-            if (v == null || isFinishing() || isDestroyed()) {
-                refresh();
-                return;
-            }
-            if (v.equals(Link.prefs.getString("popupSeen", ""))) {
-                refresh();
-                return;
-            }
-            showUpdateDialog(v);  // v0.4.3: collapsed summary / expandable full notes, APK size and key fingerprints
-        });
+        // v0.4.7: the callback holds this Activity only through a WeakReference and does nothing after it is gone.
+        Update.check(this, onActivity(MainActivity::afterLaunchUpdateCheck));
+    }
+
+    /** v0.4.7: the Update.check callback of the launch popup (runs only while this Activity is alive). */
+    private void afterLaunchUpdateCheck() {
+        final String v = Update.newest(this);
+        if (v == null) {
+            refresh();
+            return;
+        }
+        if (v.equals(Link.prefs.getString("popupSeen", ""))) {
+            refresh();
+            return;
+        }
+        showUpdateDialog(v);  // v0.4.3: collapsed summary / expandable full notes, APK size and key fingerprints
+    }
+
+    /**
+     * v0.4.7: binds an Update.check callback weakly to this Activity. Update keeps the callback in its static
+     * afterCheck queue and runs it from a worker result, so a callback that captured `this` strongly could keep a
+     * destroyed Activity alive or call into it (refresh / a dialog) after rotation, finish or a theme rebuild.
+     * Vrr.weakRunnable holds only a WeakReference and skips work once the Activity is finishing or destroyed; the
+     * Consumer (a method reference or a lambda that does not capture `this`) keeps the reference weak.
+     */
+    private Runnable onActivity(java.util.function.Consumer<MainActivity> work) {
+        return Vrr.weakRunnable(this, a -> !a.isFinishing() && !a.isDestroyed(), work);
     }
 
     /**
@@ -3467,7 +3482,7 @@ public class MainActivity extends Activity {
         final String appHistory = UpdateHistory.block(Update.checkHistory());
         final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
-                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + Update.why : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
+                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + UpdateHistory.reasonText(Update.why) : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
                 + (appHistory.isEmpty() ? "" : "\n" + appHistory) + (appInstall.isEmpty() ? "" : "\n" + appInstall));
     }
 

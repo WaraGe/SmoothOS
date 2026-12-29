@@ -597,3 +597,15 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v046`(21,123검사), `UpdateFeedTest` 253검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok.
 - **해외 동향(2026-12-29 19시경 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`·PR #68·#66·#55 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53 병합)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0·Lkxuii v2.5 변동 없음.
 - **v0.4.6 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.4.7 (2026-12-29): 설치 세션 경계·Activity 약한 콜백·SafePrefs·실패 사유 6개 언어·심층 감사
+
+- **`InstallSession` (순수 Java) + `Update.hand()`·`Update.Result`:** `plan`(승인 창 10분 안의 내 활성 세션만 busy, 나머지 잔여 세션은 개별 try/catch로 abandon, 사라진 저장 ID 정리), `receive`(세션 ID 불일치·위조 브로드캐스트 무시, `PENDING_USER_ACTION` 인텐트 있을 때만 저장 ID 유지·없으면 실패 기록, 상태별 결과 기록), `usableApk`(빈 파일·상한 초과 거절). 만료된 활성 세션이 설치를 영구히 막던 문제 수정. `InstallSessionTest` 115검사.
+- **`Vrr.weakRunnable`:** `Update.check` 콜백을 `WeakReference` + `isFinishing()/isDestroyed()`로 Activity에 약하게 묶어 파괴된 화면 호출·누수 방지. `UpdateFeed.dropUnusableApk` — `hand()` 실패 뒤 `.prev`는 유지하고 검증된 APK를 재시도용으로 남기며 빈/과대 슬롯만 정리.
+- **교차 패치(`PadCTS v1.3.7`·`PadGuard v0.3.0`):** `SafePrefs` — 모든 SharedPreferences 읽기를 `getAll()`+`instanceof`로(7개 `getSharedPreferences` 전부 `SafePrefs.of` 경유). `UpdateHistory.reasonKind`·`reasonText`·`httpCode` — HTTP 403/404/429/5xx·기타 HTTP·오프라인·시간 초과·TLS·릴리스·주소 거부를 6개 언어 문장으로(`s_upd_reason_*` 10개). 카드·보고서의 오프라인 사유 정제. 실제 GitHub 302 `Location`(~947자) 통과 라이브 검증 유지.
+- **심층 감사:** 빈 200 응답을 유효한 APK로 받아들이던 문제(`empty` 거절, 빈 캐시 재사용 차단), 저장 공간 부족(ENOSPC·선언 크기 > 가용 공간)을 3회 재시도하던 문제(`UpdateFeed.Space`·`noSpace`·`isSpace`, 재시도 중단·명확한 안내).
+- **회귀:** `VrrTest v047`(21,553검사), `InstallSessionTest` 115검사, `UpdateFeedTest` 300검사, `RedirectTest` 34검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 12,831참조 · 147클래스).
+- **해외 동향(2026-12-29 밤 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53 병합)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0·Lkxuii v2.5 변동 없음.
+- **v0.4.7 미검증:** 위 변경은 JVM 검사·라이브 프로브·컴파일 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.

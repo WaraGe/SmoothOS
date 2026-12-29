@@ -34,14 +34,14 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.6";
+    static final String VERSION = "0.4.7";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
     private static final long MAX_APK = Vrr.MAX_APK_BYTES;  // v0.4.4: one shared bound (UpdateFeed.MAX_APK too)
-    private static final String SESSION = "updateSession";
-    private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
+    private static final String SESSION = InstallSession.KEY;
+    private static final long APPROVAL_WINDOW = InstallSession.APPROVAL_WINDOW_MS;
     private static volatile long waitingUntil;
 
     static volatile boolean busy, checking;
@@ -77,11 +77,11 @@ public class Update extends JobService {
 
     /** True when the release popup is allowed at launch (default on). */
     static boolean popupOn(Context c) {
-        return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("updatePopup", true);
+        return SafePrefs.of(c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE)).getBoolean("updatePopup", true);
     }
 
     static void setPopup(Context c, boolean on) {
-        c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("updatePopup", on).apply();
+        SafePrefs.of(c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE)).edit().putBoolean("updatePopup", on).apply();
     }
 
     /** Upstream's engine-list hook: SmoothOS has none of its own (it bundles the built-in SmoothEngine 3). */
@@ -500,10 +500,26 @@ public class Update extends JobService {
                         },
                         (a, why, pause) -> problem = why,
                         android.os.SystemClock::sleep);
-                if (!prep.ok) throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
+                if (!prep.ok) {
+                    // v0.4.7 audit: a full cache volume is said honestly instead of a raw ENOSPC message, and the
+                    // retry loop already stopped after the first try (UpdateFeed.isSpace).
+                    if (UpdateFeed.isSpace(prep.why)) {
+                        problem = t("저장 공간이 부족해 받지 못했습니다. 필요 없는 파일을 지우고 다시 누르세요. 기존 APK는 보존됩니다.",
+                                "Could not download: not enough free storage. Free some space and try again; the previous APK is kept.");
+                        busy = false;
+                        progress = -1;
+                        return;
+                    }
+                    throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
+                }
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
                 progress = 100;
-                hand(app, apk);
+                final boolean handed = hand(app, apk);
+                if (!handed) {
+                    // v0.4.7: the .prev backup is never moved back over the APK slot after a failed hand(); the freshly
+                    // verified APK stays for a retry (reused without a new download) and only an unusable slot goes.
+                    UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)));
+                }
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
                 final String why = e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage();
                 problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
@@ -607,26 +623,46 @@ public class Update extends JobService {
     }
 
     private static android.content.SharedPreferences prefs(Context c) {
-        return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE);
+        return SafePrefs.of(c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE));
     }
 
-    /** Hands the downloaded APK to PackageInstaller; the system asks the user and takes it only with the same key. */
-    private static void hand(Context c, File file) throws IOException {
-        final PackageInstaller all = c.getPackageManager().getPackageInstaller();
+    /**
+     * Hands the downloaded APK to PackageInstaller; the system asks the user and takes it only with the same key.
+     * v0.4.7: the session decisions are pure Java (InstallSession.plan) — stale sessions of an earlier run or from an
+     * expired approval window are abandoned one by one (a failing abandonSession no longer stops the install), only
+     * an active session inside the approval window blocks as "Installing." (before, any active session blocked
+     * every later install forever), and an empty or oversized APK is refused before a session is created.
+     * Returns true when the installer dialog was opened, false on failure (the caller keeps the cache as it is).
+     */
+    private static boolean hand(Context c, File file) {
         final android.content.SharedPreferences sp = prefs(c);
+        PackageInstaller all = null;
         int id = -1;
         try {
-            for (PackageInstaller.SessionInfo x : all.getMySessions()) {
-                if (!Broker.PKG.equals(x.getAppPackageName())) continue;
-                if (x.isActive()) throw new IOException(t("설치하고 있습니다.", "Installing."));
-                sp.edit().remove(SESSION).apply();
-                all.abandonSession(x.getSessionId());
+            all = c.getPackageManager().getPackageInstaller();
+            final int storedId = sp.getInt(SESSION, -1);
+            final java.util.List<PackageInstaller.SessionInfo> mine = all.getMySessions();
+            final InstallSession.Existing[] list = new InstallSession.Existing[mine == null ? 0 : mine.size()];
+            for (int i = 0; i < list.length; ++i) {
+                final PackageInstaller.SessionInfo x = mine.get(i);
+                list[i] = x == null ? null : new InstallSession.Existing(x.getSessionId(), x.getAppPackageName(), x.isActive());
             }
+            final InstallSession.Plan plan = InstallSession.plan(Broker.PKG, list, storedId, waiting());
+            if (plan.clearStored) sp.edit().remove(SESSION).apply();
+            if (plan.busy) throw new IOException(t("설치하고 있습니다.", "Installing."));
+            for (int old : plan.abandon) {
+                try {
+                    all.abandonSession(old);
+                } catch (RuntimeException ignored) {
+                    // a session already finished or being abandoned by the system must not stop this install
+                }
+            }
+            final long size = file.length();
+            if (!InstallSession.usableApk(size)) throw new IOException(t("받은 파일이 비어 있습니다.", "The downloaded file is empty."));
             final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(Broker.PKG);
             id = all.createSession(p);
             try (PackageInstaller.Session s = all.openSession(id)) {
-                final long size = file.length();
                 long n = 0;
                 try (InputStream in = new FileInputStream(file); OutputStream out = s.openWrite("app", 0, size)) {
                     final byte[] b = new byte[65536];
@@ -642,12 +678,15 @@ public class Update extends JobService {
             problem = "";  // v0.4.5: the installer opened — clear any earlier download failure text
             busy = false;
             progress = -1;
+            return true;
         } catch (IOException | RuntimeException e) {
             if (id >= 0) {
                 sp.edit().remove(SESSION).apply();
-                try {
-                    all.abandonSession(id);
-                } catch (RuntimeException ignored) {
+                if (all != null) {
+                    try {
+                        all.abandonSession(id);
+                    } catch (RuntimeException ignored) {
+                    }
                 }
             }
             problem = t("설치 창을 열지 못했습니다. (", "Could not open the installer. (") + (e.getMessage() == null ? String.valueOf(e) : e.getMessage()) + ")";
@@ -655,6 +694,7 @@ public class Update extends JobService {
             recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
             busy = false;
             progress = -1;
+            return false;
         }
     }
 
@@ -665,42 +705,47 @@ public class Update extends JobService {
             if (c == null || i == null) return;
             final int id = i.getIntExtra(SESSION, -1);
             final android.content.SharedPreferences sp = prefs(c);
-            if (id < 0 || id != sp.getInt(SESSION, -1)) return;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             final String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            Intent next = null;
             if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
-                busy = false;
-                final Intent next = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (next == null) {
-                    waitingUntil = 0;
-                    sp.edit().remove(SESSION).apply();
-                    problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
-                    recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
-                    return;
-                }
                 try {
-                    c.startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-                } catch (RuntimeException e) {
-                    waitingUntil = 0;
-                    sp.edit().remove(SESSION).apply();
-                    problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
-                    recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
+                    next = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                } catch (RuntimeException ignored) {
                 }
+            }
+            // v0.4.7: the boundary rules (session id mismatch / forged broadcast, PENDING_USER_ACTION with or without
+            // the installer activity, final status recording) live in pure Java InstallSession.receive.
+            final InstallSession.Outcome o = InstallSession.receive(id, sp.getInt(SESSION, -1), s, next != null, msg);
+            if (!o.accepted) return;
+            if (o.resetBusy) {
+                busy = false;
+                progress = -1;
+            }
+            if (o.pending) {
+                if (o.openNext) {
+                    waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+                    try {
+                        c.startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                        return;
+                    } catch (RuntimeException e) {
+                        // fall through: the installer window could not be opened
+                    }
+                }
+                waitingUntil = 0;
+                sp.edit().remove(SESSION).apply();
+                problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
                 return;
             }
             sp.edit().remove(SESSION).apply();
             waitingUntil = 0;
-            busy = false;
-            progress = -1;
             // v0.4.6: every final status (installed / canceled / refused / failed reason) is recorded so the update
             // card shows it — also after a successful update replaced this process.
-            recordInstall(c, s, msg == null ? "" : msg);
-            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED) {
+            recordInstall(c, o.recordStatus, o.recordMessage);
+            if (o.problem == InstallSession.PROBLEM_CLEAR) problem = "";  // a successful install leaves no stale text
+            else if (o.problem == InstallSession.PROBLEM_FAILED)
                 problem = t("설치하지 못했습니다. (", "Could not install. (") + (msg == null ? "" : msg) + ")";
-            } else if (s == PackageInstaller.STATUS_SUCCESS) {
-                problem = "";  // v0.4.5: a successful install leaves no stale failure message behind
-            }
         }
     }
 }

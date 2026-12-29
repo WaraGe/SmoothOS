@@ -124,7 +124,7 @@ final class ColorOs {
     }
 
     static SharedPreferences prefs(Context c) {
-        return c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE);
+        return SafePrefs.of(c.getApplicationContext().getSharedPreferences("settings", Context.MODE_PRIVATE));
     }
 
     // ------------------------------------------------------------------ processes

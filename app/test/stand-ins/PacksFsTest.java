@@ -222,6 +222,20 @@ public class PacksFsTest {
             return v instanceof Boolean ? (Boolean) v : d;
         }
 
+        @Override
+        public float getFloat(String k, float d) {
+            final Object v = m.get(k);
+            return v instanceof Float ? (Float) v : d;
+        }
+
+        @Override
+        public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
+        }
+
+        @Override
+        public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
+        }
+
         @SuppressWarnings("unchecked")
         @Override
         public Set<String> getStringSet(String k, Set<String> d) {

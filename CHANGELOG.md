@@ -1,5 +1,36 @@
 # 변경 내역
 
+## 0.4.7 (2026-12-29)
+
+`v0.4.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 47). **설치 세션 경계 순수 Java `InstallSession`(`plan`·`receive`·`usableApk`), Activity 약한 콜백 `Vrr.weakRunnable`, `SafePrefs` 타입 안전 pref 읽기, `UpdateHistory` 실패 사유 6개 언어 분류, 빈 200 응답·ENOSPC 공간 부족 감지·재시도 중단, `hand()` 실패 뒤 `.prev` 보존 정책** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### ① 설치 세션 경계 순수 Java화 (`InstallSession`, `Update.hand()`·`Update.Result`)
+
+- `Update.hand()`와 `Update.Result`의 PackageInstaller 세션 규칙을 Android 코드에서 떼어내 순수 Java **`InstallSession`**으로 옮겼습니다: `plan(ourPkg, sessions, storedId, waiting)`(승인 창 안의 내 활성 세션만 `busy`, 나머지 활성·비활성 잔여 세션은 `abandon` 목록, 없어진 저장 ID는 `clearStored`), `receive(receivedId, storedId, status, hasNext, message)`(세션 ID가 저장값과 다르거나 0 미만이면 위조·지연 브로드캐스트로 무시, `PENDING_USER_ACTION`은 설치 창 인텐트가 있을 때만 저장 ID를 유지하고 없으면 실패 기록, 성공·취소·거부·실패·기타 코드별 기록과 problem 처리), `usableApk(bytes)`(비어 있거나 200 MiB 초과면 거절).
+- **실제 버그 수정 — 만료된 활성 세션이 설치를 영구히 막던 문제:** 예전에는 우리 패키지의 `isActive()` 세션이 하나라도 있으면 승인 창(10분)이 지났거나 프로세스가 재시작돼도 계속 '설치하고 있습니다.'로 거절했습니다. 이제 승인 창 안의 내 저장 세션만 막고, 나머지는 하나씩 `abandonSession`합니다(각각 개별 try/catch — 하나가 실패해도 다음 세션 정리와 설치가 이어집니다). 빈 APK는 세션을 만들기 전에 거절합니다.
+- **`InstallSessionTest` (신규, 115검사):** 가짜 설치기(`Fake`)로 `Update.hand`/`Result.onReceive`의 같은 단계를 실행해 세션 정리·세션 ID 불일치·위조 브로드캐스트 무시·`PENDING_USER_ACTION`(인텐트 있음/없음)·성공/취소/거부/실패/기타 상태 기록·승인 창 만료 뒤 재설치·`abandonSession` 예외·빈 APK 거절·`usableApk` 경계를 고정합니다.
+
+### ② `Update.check` 수명주기 — Activity 약한 콜백 (`Vrr.weakRunnable`)
+
+- `Update.check`의 `done`/`afterCheck` 콜백은 정적 큐와 워커 스레드에 남으므로, MainActivity가 `this::refresh`와 `this`를 캡처한 람다를 그대로 넘기면 회전·종료·테마 재생성 뒤에도 Activity를 붙들고 파괴된 화면을 건드릴 수 있었습니다. 순수 Java **`Vrr.weakRunnable(owner, alive, work)`**로 콜백을 `WeakReference`만 담도록 묶고, `alive`(`!isFinishing() && !isDestroyed()`)가 아니거나 객체가 사라졌으면 아무것도 하지 않습니다(HOME 새 버전 확인·앱 카드·120Hz 설정의 확인 버튼 3곳, 팝업 본문은 `afterLaunchUpdateCheck()`로 이동).
+- **`hand()` 실패 뒤 `.prev` 정책 점검 (`UpdateFeed.dropUnusableApk`):** 실패해도 검증된 새 APK는 슬롯에 남겨 재시도 시 재다운로드 없이 재사용하고, `.prev`는 이전 버전 백업으로 그대로 둡니다(되돌려 덮지 않음). 비어 있거나 상한을 넘는 APK 슬롯만 지워 다음 설치가 다시 받게 합니다.
+
+### ③ 교차 패치 (`PadCTS v1.3.7` · `PadGuard v0.3.0`)
+
+- **타입 안전 pref 읽기 (`SafePrefs`):** `SharedPreferences` 래퍼 `SafePrefs`를 추가해 모든 읽기가 `getAll()` + `instanceof`로만 값을 꺼내 타입이 어긋난 값(백업·복원·손상 XML·이전 타입 키)에도 `ClassCastException`으로 죽지 않고 기본값을 돌려줍니다(`getInt`는 int 범위 `Long` 허용, `getLong`은 `Integer` 허용, `getBoolean`/`getString`은 해당 타입만, `getStringSet`은 모든 원소가 문자열인 집합만 사본으로, `getFloat`은 유한한 `Float`·작은 정수만). `Link.init`·`ColorOs.prefs`·`Update.prefs`/`popupOn`/`setPopup`·`PairActivity.prefs`·`Ui.applyTheme`의 7개 `getSharedPreferences` 호출을 전부 `SafePrefs.of(...)`로 감쌌고 `VrrTest v047`이 `app/src` 전체를 훑어 빠진 호출이 없음을 고정합니다.
+- **`UpdateHistory` 실패 사유 분류 6개 언어:** `httpCode`·`reasonKind`·`reasonText`를 추가해 실패 사유를 HTTP 403(GitHub 거부·API 한도일 수 있음)·404·429·5xx·기타 HTTP·오프라인(`UnknownHostException`·`ConnectException`·`NoRouteToHostException`·호스트 해석 실패·네트워크 없음)·시간 초과(`SocketTimeoutException`·timed out)·TLS·릴리스 정보(`json`/`Bad`/`tag`/`no-apk-asset`)·주소 거부(`check-url`/`download-url`/`redirect`)로 나눠 6개 언어 문장으로 표시합니다. 모르는 사유는 `sanitizeError`를 거친 원문 그대로, 빈 사유는 대시 없이 표시합니다. 카드와 보고서의 오프라인 `Update.why`도 `UpdateHistory.reasonText`로 정제합니다. 6개 언어 문자열 10개(`s_upd_reason_*`) 추가.
+- **실제 GitHub 302 `Location`(~947자) 통과 라이브 검증 유지:** `/releases/latest` → 자산 URL → 실제 302 `Location` → 체크섬 일치를 이번 릴리스 APK로 다시 확인했습니다.
+
+### ④ 심층 감사
+
+- **실제 버그 수정 — 빈 200 응답을 유효한 APK로 받아들이던 문제 (`UpdateFeed.downloadApk`):** 체크섬이 없는 릴리스에서 200 + 0바이트 응답이 `ok`로 통과해 0바이트 APK를 설치 단계로 넘기던 것을 `empty`로 거절합니다(체크섬이 기대될 때도 `empty`). 체크섬 없는 캐시의 빈 APK 파일도 완료된 다운로드로 재사용하지 않고 폐기합니다.
+- **실제 버그 수정 — 저장 공간 부족(ENOSPC)을 3회 재시도하던 문제:** `UpdateFeed.Space` 경계(`DISK_SPACE` 장치 구현, 테스트는 가짜 값)로 선언된 `Content-Length`가 캐시 볼륨의 가용 공간보다 크면 읽기 전에 `space: 필요 > 가용`으로 거절하고, 쓰기 중 ENOSPC(`UpdateFeed.noSpace`)도 `space`로 분류합니다. `downloadWithRetries`는 `space`를 재시도하지 않고 첫 시도에서 멈추며, `Update.install`은 "저장 공간이 부족해 받지 못했습니다… 기존 APK는 보존됩니다."로 정직하게 안내합니다.
+- **`UpdateFeedTest` 253 → 300검사(+47):** 빈 200 응답(`empty`)과 빈 캐시 폐기, `Space` 선언 크기 사전 거절·알 수 없음(-1) 허용·여유 통과, 공간 부족 시 재시도 1회·요청 1건·일시정지/재시도 콜백 없음·`.prev` 보존, `noSpace`·`isSpace`, `dropUnusableApk` 정책(정상 슬롯·`.prev` 유지 → 재시도 0요청 재사용, 빈 슬롯 정리, `.prev` 덮지 않음, 누락·null 인자)을 FakeFs + 로컬 가짜 서버로 고정했습니다.
+- **`VrrTest` 21,123 → 21,553검사(+430):** SafePrefs 순수 규칙과 전수 래핑 소스 계약, `Vrr.weakRunnable`(WeakReference 캡처·`alive` 거짓/예외·콜백 예외·null 인자), `UpdateHistory` 분류·정제·카드/보고서 문장, 6개 언어 360dp/1.15× 사유 줄바꿈 예산(3줄 이내), v0.4.7 소스 계약.
+- 참고 스킬 5종: ponytail(세션 결정·사유 분류를 한 곳의 순수 함수로, Android는 얇게), security-audit(세션 ID 위조·빈 파일·저장 공간 경계), impeccable(새 장식 UI 없이 기존 카드 문장 정리), taste-skill(오류를 결과 옆에 평문으로), ECC(수정마다 회귀 검사 고정).
+- 해외 ColorOS 17 동향(2026-12-29 밤 재확인 — 변동 없음): 상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53 병합)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·v0.5.79·SmoothNya v2.1.0·Lkxuii v2.5 변동 없음 → 코드·문구 변경 없이 문서에 재확인 결과만 기록.
+- **실기기 미검증.** `api_check` ok(minSdk 31, 참조·클래스 수는 최종 로그), 6개 언어 문장 OK, `44 plans equal`, `RedirectTest` 34검사, `PacksFsTest` 204검사.
+
 ## 0.4.6 (2026-12-29)
 
 `v0.4.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 46). **`Update.install` 준비 경로 순수 Java화(`UpdateFeed.prepareApk`·`cleanup`·`commitDownloaded`·`Fs`), 설치 결과 카드 표시, 확인 기록 `[기록 비우기]`·360dp/1.15× 예산, `api.github.com` 다운로드 `releases` 경로 제한·확인 중 중복 요청 콜백 큐잉** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

@@ -51,7 +51,7 @@ final class Ui {
 
     /** Reads the theme setting: system (follows the system's light/dark), light (#FFFFFF), dark (#000000). */
     static void applyTheme(android.content.Context c) {
-        final String theme = c.getApplicationContext().getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getString("theme", "system");
+        final String theme = SafePrefs.of(c.getApplicationContext().getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)).getString("theme", "system");
         final boolean dark = theme.equals("dark") || theme.equals("system")
                 && (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         light = !dark;
