@@ -681,12 +681,11 @@ final class Packs {
         if (e != null) take(c, e.number, () -> {
             final UpdateFeed.Engine got = Update.fetchEngine(tag(e.number));
             if (!got.ok()) {
+                // v0.4.9: the engine download shares the one download-failure classifier with the APK download —
+                // checksum, sha256 mismatch, too large, HTTP 403/404, space, offline, timeout … — in six languages
+                // through UpdateHistory.reasonText / downloadProblem (the old ko/en text pasted the raw token).
                 final String why = got.why == null ? "" : got.why;
-                if ("sha256 mismatch".equals(why) || "checksum".equals(why))
-                    throw new IOException(t("엔진 체크섬이 맞지 않아 넣지 않았습니다.", "The engine checksum did not match, so it was not put in.") + " (" + why + ")");
-                if (why.startsWith("HTTP "))
-                    throw new IOException(t("엔진을 받지 못했습니다. 응답 ", "Could not download the engine. Response ") + why.substring(5));
-                throw new IOException(t("엔진을 받지 못했습니다. 인터넷 연결을 확인하고 다시 누르세요.", "Could not download the engine. Check the internet connection and press again.") + " (" + why + ")");
+                throw new IOException(Lang.f("s_engine_dl_failed", UpdateHistory.reasonText(why)));
             }
             return got.dll;
         });

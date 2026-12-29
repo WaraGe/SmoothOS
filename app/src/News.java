@@ -198,6 +198,18 @@ final class News {
         return isVersion(ver) ? ver : null;
     }
 
+    /**
+     * v0.4.9 (PadFont v1.3.7 cross-patch): true when `version` is a plain numeric version such as "0.4.9" — 1–4
+     * digits, then 1–3 groups of "." and 1–4 digits, and nothing else (no leading "v", no spaces, no suffix or
+     * invisible character, at most 64 characters). A stored preference value (latestVersion, the installed version)
+     * is checked with this before it is shown, compared or put into a URL.
+     */
+    static boolean isValidVersion(Object raw) {
+        if (!(raw instanceof String)) return false;
+        final String v = (String) raw;
+        return v.length() <= 64 && isVersion(v);
+    }
+
     /** 0.10 comes after 0.9. Missing or non-numeric parts count as 0; any size of number is compared without overflow. */
     static boolean newer(String a, String b) {
         if (a == null || b == null) return false;

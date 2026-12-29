@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 48;
+    static final int VERSION_CODE = 49;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2903,6 +2903,8 @@ final class Vrr {
         String updateCheckLine = "";
         /** v0.4.8: the persisted last install result (UpdateHistory.installResultBlock), "" omits. */
         String installResultLine = "";
+        /** v0.4.9: the persisted last download result (UpdateHistory.downloadResultBlock), "" omits. */
+        String downloadResultLine = "";
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3027,6 +3029,10 @@ final class Vrr {
         // too: [기록 비우기] clears only check_history, so the report keeps this line even after a reset.
         if (in.installResultLine != null && !in.installResultLine.trim().isEmpty())
             b.append(Lang.f("s_report_install_result", clip(clean(in.installResultLine), 200))).append('\n');
+        // v0.4.9: the last download result (ok / failed with the classified six-language reason) is printed too —
+        // the card, the diagnostic report and this unified report show the same UpdateHistory.downloadResultBlock line.
+        if (in.downloadResultLine != null && !in.downloadResultLine.trim().isEmpty())
+            b.append(Lang.f("s_report_download_result", clip(clean(in.downloadResultLine), 200))).append('\n');
         final long last = in.lastCheckAt;
         b.append(last <= 0 ? Lang.s("s_doc_last_never") : Lang.f("s_doc_last_check", time(last)))
                 .append(checkStale(last, in.now) ? " · " + Lang.s("s_doc_recheck") : "").append('\n');

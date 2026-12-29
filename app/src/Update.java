@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.8";
+    static final String VERSION = "0.4.9";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -70,9 +70,15 @@ public class Update extends JobService {
         return false;
     }
 
-    /** The newest version the last check saw, whether or not it is newer than this app. */
+    /**
+     * The newest version the last check saw, whether or not it is newer than this app.
+     * v0.4.9 (PadFont v1.3.7 cross-patch): a stored value that is not a plain numeric version (News.isValidVersion)
+     * — a tampered pref, a suffix or an invisible character — reads as "" instead of being shown or put into a URL.
+     */
     static String latest() {
-        return Link.prefs == null ? "" : Link.prefs.getString("latestVersion", "");
+        if (Link.prefs == null) return "";
+        final String v = Link.prefs.getString("latestVersion", "");
+        return News.isValidVersion(v) ? v : "";
     }
 
     /** True when the release popup is allowed at launch (default on). */
@@ -98,7 +104,7 @@ public class Update extends JobService {
     static String installed(Context c) {
         try {
             final String v = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
-            return v == null || v.isEmpty() ? VERSION : v;
+            return News.isValidVersion(v) ? v : VERSION;  // v0.4.9: only a plain numeric version is shown
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             // v0.0.7 audit: never throw from the once-a-second UI refresh; v0.1.2: a restricted package can throw SecurityException too.
             return VERSION;
@@ -349,8 +355,49 @@ public class Update extends JobService {
     }
 
     private static String fetchSha(String url) {
-        // v0.4.3: the redirect loop and the whole-token SHA-256 scan live in pure Java UpdateFeed (UpdateFeedTest).
-        return UpdateFeed.fetchSha(url, 15000, Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url");
+        // v0.4.3: the redirect loop and the strict line SHA-256 parser live in pure Java UpdateFeed (UpdateFeedTest).
+        return fetchShaResult(url).digest;
+    }
+
+    /** v0.4.9: the checksum fetch with its failure reason (HTTP 403/404, checksum, offline, timeout, …). */
+    private static UpdateFeed.Sha fetchShaResult(String url) {
+        return UpdateFeed.fetchShaResult(url, 15000, Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url");
+    }
+
+    /**
+     * v0.4.9: records the last download result (ok, time, sanitized raw reason) — diagnostics state like the install
+     * result: [기록 비우기] keeps it and the card, the diagnostic report and the unified report print the same
+     * UpdateHistory.downloadResultBlock line. Never throws.
+     */
+    private static void recordDownload(Context c, boolean ok, String why) {
+        if (c == null) return;
+        try {
+            final long now = System.currentTimeMillis();
+            if (now <= 0L || now > UpdateHistory.MAX_AT_MS) return;
+            final String msg = ok ? "" : UpdateHistory.sanitizeError(why);
+            prefs(c).edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
+                    .putString(UpdateHistory.KEY_DOWNLOAD_MSG, msg).apply();
+        } catch (RuntimeException ignored) {
+            // a preference failure must never turn a finished download into a crash
+        }
+    }
+
+    /**
+     * v0.4.9: the last download result as one card line ("" when none or damaged). Reads prefs only.
+     * v0.4.9 audit: one getAll() snapshot feeds all three keys — the once-a-second card refresh called
+     * downloadResultLine from three places and SafePrefs.getX copies the whole settings map on every call.
+     */
+    static String downloadResultLine() {
+        if (Link.prefs == null) return "";
+        try {
+            final java.util.Map<String, ?> all = Link.prefs.getAll();
+            final long at = SafePrefs.longOf(all, UpdateHistory.KEY_DOWNLOAD_AT, 0L);
+            if (at <= 0L) return "";
+            return UpdateHistory.downloadResultBlock(SafePrefs.boolOf(all, UpdateHistory.KEY_DOWNLOAD_OK, false), at,
+                    SafePrefs.stringOf(all, UpdateHistory.KEY_DOWNLOAD_MSG, ""));
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     /** v0.4.3: SHA-256 hex (lower case) of a signing certificate's bytes, or "" on any failure. */
@@ -457,8 +504,10 @@ public class Update extends JobService {
         problem = "";
         final Context app = c.getApplicationContext();
         // v0.4.6 hygiene: starting an install ends the dialog's saved expand states and the previous install result.
+        // v0.4.9: the previous download result no longer describes this attempt either (it is written when it ends).
         clearDialogToggles(app);
         clearInstallResult(app);
+        clearDownloadResult(app);
         final Thread worker = new Thread(() -> {
             final File dir = new File(app.getCacheDir(), "updates");
             final File apk = new File(dir, UpdateFeed.apkName(v));
@@ -470,14 +519,16 @@ public class Update extends JobService {
                 // v0.2.2 audit: the release listed a .sha256 asset (even if its stored address was unusable). The
                 // checksum must then be fetched and checked; it is never silently skipped.
                 final boolean shaListed = prefs(app).getBoolean("latestShaListed", false);
-                if (url == null) throw new IOException(t("받을 주소가 없습니다.", "No download address."));
-                if (shaListed && (shaUrl == null || shaUrl.isEmpty()))
-                    throw new IOException(t("체크섬 주소를 읽지 못했습니다.", "Could not read the checksum address."));
-                final String wantSha = fetchSha(shaUrl);
+                // v0.4.9: failure reasons are short tokens (no-url, checksum, digest-disagree, HTTP 403/404, …) that
+                // UpdateHistory.downloadProblem turns into one six-language sentence for the card and the report.
+                if (url == null) throw new IOException("no-url");
+                if (shaListed && (shaUrl == null || shaUrl.isEmpty())) throw new IOException("checksum");
+                final UpdateFeed.Sha shaRes = fetchShaResult(shaUrl);
+                final String wantSha = shaRes.digest;
                 // v0.1.2 audit: when the release publishes a .sha256 asset but fetching it failed, the download used to
                 // proceed without any checksum check. Refuse and retry instead of silently skipping verification.
                 if (shaListed && wantSha.isEmpty())
-                    throw new IOException(t("체크섬을 받지 못했습니다.", "Could not fetch the checksum."));
+                    throw new IOException(shaRes.why.isEmpty() ? "checksum" : shaRes.why);
                 // v0.4.8 (PadFont v1.3.6 · PadGuard v0.3.1 · PadCTS v1.3.8 cross-patch): the API asset digest is a
                 // second independent source. The stored value is re-validated (parseDigest — sha256: or 64-hex only,
                 // never trusting prefs blindly); when both the .sha256 asset and the digest are known they must
@@ -485,7 +536,7 @@ public class Update extends JobService {
                 // checksum instead of downloading unverified.
                 final String digestSha = UpdateFeed.parseDigest(prefs(app).getString("latestApkDigest", ""));
                 if (!digestSha.isEmpty() && !wantSha.isEmpty() && !digestSha.equals(wantSha.toLowerCase(java.util.Locale.ROOT)))
-                    throw new IOException(t("체크섬과 API 다이제스트가 서로 다릅니다.", "The checksum and the API digest disagree."));
+                    throw new IOException("digest-disagree");
                 final String expectSha = wantSha.isEmpty() ? digestSha : wantSha;
                 final boolean needSha = shaListed || !expectSha.isEmpty();
                 // v0.4.6: directory setup, cleanup, cache reuse / corrupt-cache discard, the retry loop, size cap,
@@ -497,22 +548,18 @@ public class Update extends JobService {
                             attempt = a;
                             progress = p;
                         },
-                        (a, why, pause) -> problem = why,
+                        (a, why, pause) -> problem = UpdateHistory.reasonText(why),  // v0.4.9: six-language reason during a retry
                         android.os.SystemClock::sleep);
                 if (!prep.ok) {
                     // v0.4.7 audit: a full cache volume is said honestly instead of a raw ENOSPC message, and the
                     // retry loop already stopped after the first try (UpdateFeed.isSpace).
-                    if (UpdateFeed.isSpace(prep.why)) {
-                        problem = t("저장 공간이 부족해 받지 못했습니다. 필요 없는 파일을 지우고 다시 누르세요. 기존 APK는 보존됩니다.",
-                                "Could not download: not enough free storage. Free some space and try again; the previous APK is kept.");
-                        busy = false;
-                        progress = -1;
-                        return;
-                    }
+                    // v0.4.9: every download failure (space, checksum, sha256 mismatch, too large, HTTP 403/404, …)
+                    // goes through the same six-language classifier (UpdateHistory.downloadProblem / reasonText).
                     throw new IOException(prep.why == null || prep.why.isEmpty() ? "download" : prep.why);
                 }
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
                 progress = 100;
+                recordDownload(app, true, "");
                 final boolean handed = hand(app, apk);
                 if (!handed) {
                     // v0.4.7: the .prev backup is never moved back over the APK slot after a failed hand(); the freshly
@@ -521,7 +568,8 @@ public class Update extends JobService {
                 }
             } catch (Exception | Error e) {  // v0.1.3 audit: an Error must not leave busy stuck true (dead update button)
                 final String why = UpdateHistory.sanitizeError(e.getMessage() == null || e.getMessage().isEmpty() ? String.valueOf(e) : e.getMessage());
-                problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르세요. 기존 APK는 보존됩니다. (", "Could not download. Check Wi-Fi and try again; the previous APK is kept. (") + why + ")";
+                problem = UpdateHistory.downloadProblem(why);  // v0.4.9: classified six-language sentence, not a raw ko/en reason
+                recordDownload(app, false, why);
                 // v0.2.2 audit: a failed or abandoned download leaves no .part or .dl temp file behind.
                 try {
                     final File part = new File(dir, UpdateFeed.partName(v));
@@ -536,7 +584,8 @@ public class Update extends JobService {
         try {
             worker.start();
         } catch (RuntimeException | Error e) {  // v0.1.2 audit: busy must never stay true (dead update button)
-            problem = t("받지 못했습니다. 다시 시도해 주세요. (", "Could not download. Try again. (") + e + ")";
+            problem = Lang.s("s_dl_failed_plain");  // v0.4.9: six-language sentence (the thread could not start)
+            recordDownload(app, false, "download");
             busy = false;
             progress = -1;
         }
@@ -579,6 +628,16 @@ public class Update extends JobService {
             // v0.4.8: a new install attempt clears only the previous install result (one retention rule in UpdateHistory).
             prefs(c).edit().remove(UpdateHistory.KEY_INSTALL_STATUS).remove(UpdateHistory.KEY_INSTALL_AT)
                     .remove(UpdateHistory.KEY_INSTALL_MSG).apply();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** v0.4.9: starts a new download attempt — the previous download result no longer describes the card. */
+    static void clearDownloadResult(Context c) {
+        if (c == null) return;
+        try {
+            prefs(c).edit().remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
+                    .remove(UpdateHistory.KEY_DOWNLOAD_MSG).apply();
         } catch (RuntimeException ignored) {
         }
     }
@@ -656,7 +715,7 @@ public class Update extends JobService {
             }
             final InstallSession.Plan plan = InstallSession.plan(Broker.PKG, list, storedId, waiting());
             if (plan.clearStored) sp.edit().remove(SESSION).apply();
-            if (plan.busy) throw new IOException(t("설치하고 있습니다.", "Installing."));
+            if (plan.busy) throw new IOException(Lang.s("s_install_busy"));  // v0.4.9: six languages
             for (int old : plan.abandon) {
                 try {
                     all.abandonSession(old);
@@ -665,7 +724,7 @@ public class Update extends JobService {
                 }
             }
             final long size = file.length();
-            if (!InstallSession.usableApk(size)) throw new IOException(t("받은 파일이 비어 있습니다.", "The downloaded file is empty."));
+            if (!InstallSession.usableApk(size)) throw new IOException(Lang.s("s_apk_empty"));  // v0.4.9: six languages
             final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(Broker.PKG);
             id = all.createSession(p);
@@ -697,7 +756,7 @@ public class Update extends JobService {
                 }
             }
             final String detail = UpdateHistory.sanitizeError(e.getMessage() == null ? String.valueOf(e) : e.getMessage());
-            final String base = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+            final String base = Lang.s("s_installer_open_failed");  // v0.4.9: six languages
             problem = detail.isEmpty() ? base : base + " (" + detail + ")";
             // v0.4.6: an installer that could not be opened is a failed install result too (shown on the update card).
             recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
@@ -743,7 +802,7 @@ public class Update extends JobService {
                 }
                 waitingUntil = 0;
                 sp.edit().remove(SESSION).apply();
-                problem = t("설치 창을 열지 못했습니다.", "Could not open the installer.");
+                problem = Lang.s("s_installer_open_failed");  // v0.4.9: six languages
                 recordInstall(c, UpdateHistory.INSTALL_FAILURE, problem);
                 return;
             }
@@ -759,7 +818,7 @@ public class Update extends JobService {
                 // (UpdateHistory.installReasonText), and an empty message reads as the plain install-failed kind.
                 final String reason = UpdateHistory.installReasonText(msg);
                 problem = reason.isEmpty() ? Lang.s("s_install_failed")
-                        : t("설치하지 못했습니다. (", "Could not install. (") + reason + ")";
+                        : Lang.f("s_install_failed_reason", reason);  // v0.4.9: six languages
             }
         }
     }

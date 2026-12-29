@@ -29,8 +29,8 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 48:
-    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 47)')
+if beta != 49:
+    sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 49)')
 for r in sorted(Path('.').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
         sys.exit(f'README missing version {manifest}: {r.name}')
@@ -190,7 +190,7 @@ echo "== engine files on a fake disk"
 # v0.3.6 / v0.3.7: the real Packs load / recover / customOff / take / drop / dropFailed code paths run on an in-memory FakeFs, with the smallest Android
 # stand-ins (Context, SharedPreferences, AssetManager, Build, Link, Update) under app/test/stand-ins/packs.
 rm -rf out/test/packs-classes
-javac -encoding UTF-8 --release 11 -d out/test/packs-classes $(find app/test/stand-ins/packs -name '*.java') app/src/Packs.java app/src/Pack.java app/src/Choices.java app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Feedback.java app/src/Which.java app/src/Redirects.java app/src/UpdateFeed.java app/test/stand-ins/PacksFsTest.java
+javac -encoding UTF-8 --release 11 -d out/test/packs-classes $(find app/test/stand-ins/packs -name '*.java') app/src/Packs.java app/src/Pack.java app/src/Choices.java app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Feedback.java app/src/Which.java app/src/Redirects.java app/src/UpdateFeed.java app/src/UpdateHistory.java app/test/stand-ins/PacksFsTest.java
 java -cp out/test/packs-classes dev.warage.smoothos.PacksFsTest live/engine.txt
 echo "== both languages"
 python3 tools/api_check.py

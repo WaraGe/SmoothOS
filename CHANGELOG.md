@@ -1,5 +1,58 @@
 # 변경 내역
 
+## 0.4.9 (2026-12-29)
+
+`v0.4.8` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 49). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 받기 실패 사유 6개 언어 분류 + 받기 결과 보존 (`UpdateHistory`, `Update`, `Packs`, `Vrr`, `ColorOs`, `MainActivity`)
+
+- **실제 버그 수정 — 다운로드 실패가 한국어·영어 원문 토큰으로만 보이던 문제:** `UpdateFeed`의 `downloadApk`·`downloadWithRetries`·`prepareApk`·`fetchEngine`·`fetchSha`가 돌려주는 실패 사유(`checksum`·`sha256 mismatch`·`too large`·`space`·`empty`·`short`·`files`·`cache`·`version`·`interrupted`·`HTTP 403/404`·오프라인·시간 초과)를 `UpdateHistory.reasonKind`·`reasonText`의 한 분류기로 6개 언어 문장으로 바꿔 `Update.problem`·카드·진단 보고서·통합 보고서에 같은 문장으로 보여 줍니다. 전에는 `Update.install`이 `(원문 토큰)`을 한국어/영어 문장에 붙여, 중국어·일본어·태국어에서도 영어 토큰이 그대로 보이고 `space`는 따로 하드코딩된 2개 언어 문장만 나왔습니다. 이제 `UpdateHistory.downloadProblem(why)` 한 곳이 `받지 못했습니다. <분류된 사유> · 기존 APK는 보존됩니다.` 문장을 만들고, `Update.install`의 준비 실패·예외·재시도 중 사유(`Retry` 콜백)·스레드 시작 실패가 모두 이 문장을 씁니다.
+- **`fetchShaResult` — 체크섬 실패에도 사유를 붙임:** 전에는 `fetchSha`가 실패하면 빈 문자열만 돌려줘 HTTP 403(한도)·404·잘못된 체크섬 파일·오프라인을 구분할 수 없었습니다. 이제 `UpdateFeed.Sha`(`digest`, `why`)를 돌려주며 `no-sha-url`·`HTTP 403/404`·`checksum`(200이지만 유효한 다이제스트 없음)·`download-url`·예외 사유·`timeout`을 남깁니다. `Update.install`은 이 사유(`shaRes.why`)를 그대로 분류기에 넘기고, 체크섬과 API `digest`가 다르면 `digest-disagree`로 거부합니다.
+- **엔진 내려받기도 같은 분류기:** `Packs.fetch`가 엔진 DLL 실패(`checksum`·`sha256 mismatch`·`too large`·`HTTP 403/404`·`space`·오프라인·시간 초과)를 `s_engine_dl_failed` 문장 안에 `UpdateHistory.reasonText`로 넣어 6개 언어로 보여 줍니다.
+- **받기 결과 보존:** 설치 결과처럼 마지막 받기 결과(`download_ok`·`download_at`·`download_msg`)를 `UpdateHistory.KEY_DOWNLOAD_*`에 남기고 `KEPT_FOR_REPORT`에 넣어 `[기록 비우기]` 뒤에도 진단에 남습니다. `UpdateHistory.downloadResultBlock`이 `받기 결과 · 받기 완료/받지 못함 · 시각 — 사유` 한 줄을 만들고 업데이트 카드(120Hz 설정 상태 줄·앱 카드·홈 새 버전 카드)와 진단 요약(`- 받기 결과:`)·통합 보고서(`s_report_download_result`)가 같은 줄을 씁니다. 새 설치 시도는 이전 받기 결과를 지웁니다(`clearDownloadResult`).
+- **6개 언어 문자열 42개 추가**(`s_update_summary*`, `s_upd_short_*` 14개, `s_upd_next_*` 3개, `s_dl_reason_*` 12개, `s_dl_failed*`, `s_download_*` 3개, `s_report_download_result`, `s_install_busy`, `s_apk_empty`, `s_installer_open_failed`, `s_install_failed_reason`, `s_engine_dl_failed`). `Update.hand`/`Result`의 한국어·영어 2개 언어 문구도 6개 언어 키로 바꿨습니다.
+
+### ② 확인 기록 성공/실패·사유 빈도 요약 줄 + 다음 행동 안내 (`UpdateHistory`, `MainActivity`)
+
+- **`UpdateHistory.summaryLine`** — 카드에 보이는 최근 3건 기준으로 `성공 N · 실패 N · 사유별 <라벨> ×빈도` 한 줄을 더합니다(6개 언어). 실패 사유는 `reasonKind`로 묶어 빈도가 많은 것부터(동률은 먼저 본 순서) 보여 주고, 모르는 사유 원문은 절대 요약에 쓰지 않고 `기타 ×N`으로 셉니다. 라벨은 `reasonLabel`이 `HTTP 403`, `HTTP 404`, `HTTP 429`, `HTTP 500` 같은 코드나 짧은 6개 언어 단어(`오프라인`·`시간 초과`·`체크섬`·`저장 공간` 등)로 돌려줍니다.
+- **`UpdateHistory.nextActionLine`** — 가장 최근 실패가 오프라인·HTTP 403·시간 초과이면 다음에 할 일을 6개 언어 한 줄로 안내합니다(`인터넷 연결(Wi‑Fi·모바일 데이터)과 VPN·광고 차단을 확인한 뒤 다시 확인하세요.` / `GitHub가 잠시 요청을 거부했습니다. 몇 분 뒤 다시 확인하세요.` / `응답이 늦습니다. Wi‑Fi를 바꾸거나 잠시 뒤 다시 확인하세요.`). 그 밖의 실패에는 지어낸 조언을 붙이지 않습니다.
+- **`UpdateHistory.historyCard`** — 제목 + 기존 불릿 줄(변경 없음, `block`) + 요약 줄 + 다음 행동 줄을 합친 카드 블록. 120Hz 설정 업데이트 상태 줄과 앱 카드가 `historyCard`를 쓰고, `[기록 비우기]` 개수는 그대로 보이는 기록 수 기준입니다.
+
+### ③ 교차 패치 (`PadCTS v1.3.9` · `PadRemote v0.1.26` · `PadFont v1.3.7`)
+
+- **엄격 `.sha256` 줄 파서 (`UpdateFeed.parseSha256`):** 예전에는 텍스트 어디에든 첫 64-hex 토큰을 가져왔습니다. 이제 각 줄이 64-hex로 시작해 끝·공백·탭·`*`만 뒤따르는 형식(`<hex>  SmoothOS-x.apk`·`<hex> *<파일>`)만 인정하고, BOM·CR/LF/U+2028/U+2029 줄바꿈을 처리합니다. 서로 다른 해시가 두 줄에 있거나, 해시가 줄 안 다른 곳·파일명(`SmoothOS-<hex>.apk`)에 박혀 있거나, 65-hex처럼 깨진 해시 줄이 하나라도 있으면 파일 전체를 거부합니다(`""`). `fetchSha`·`fetchShaResult`·엔진 체크섬이 모두 이 파서를 씁니다.
+- **`httpStatus`/`httpCode` 단어 경계:** 이제 사유 안 `http <3자리>`를 단어 시작에서만 찾습니다 — `myhttp 500`(주소가 우연히 http로 끝남)과 `HTTPS 403`은 상태 코드로 읽지 않고, `IOException: HTTP 503`·`redirect HTTP 404`처럼 사유 뒤쪽의 코드는 찾습니다(100–599, 3자리, 뒤에 숫자가 없어야 함).
+- **호스트-only 오프라인 오분류 수정 (`isHostOnlyOffline`):** 오류 문구가 GitHub 호스트 이름만으로 된 DNS 실패(`api.github.com` / `api.github.com / github.com`)는 오프라인으로 보고, 구분자(` / , `)·공백만 있는 문구는 오프라인으로 보지 않습니다(호스트가 실제로 하나 있어야 함).
+- **저장 버전 `isValidVersion` 검증 (`News.isValidVersion`):** `Update.latest()`가 저장된 `latestVersion`을 그대로 보여 주고 `News.newer`·릴리스 페이지 URL에 쓰던 것을, 유효한 점 표기 버전(`0.4.9`, 최대 64자, 앞뒤 공백·`v` 접두사·접미사·보이지 않는 문자 금지)만 통과시키도록 고쳤습니다. `Update.installed`의 버전 이름도 같은 검증을 거칩니다.
+- **실제 GitHub 302 `Location`(서명 쿼리 947자) 통과 라이브 검증 + 회귀 픽스처 고정:** v0.4.9 릴리스의 `/releases/latest` → 자산 URL → 실제 302 `Location`(release-assets.githubusercontent.com, 서명 쿼리 포함 947자) → `Vrr.downloadRedirect`·`Vrr.downloadUrl` 통과 → 내려받은 APK의 SHA-256 == `.sha256` 자산 == API `digest`를 라이브 프로브로 확인했습니다. 같은 모양의 947자 서명 `Location` 픽스처를 `VrrTest v049`에 고정해 `DOWNLOAD_URL_MAX`(2048)·`downloadUrl`·`downloadRedirect`가 줄지 않도록 했습니다.
+
+### ④ 심층 감사 (`reference-skills/README.md` 5종 체크리스트)
+
+- **재시도 중 사유가 원문 토큰이던 문제 (`Update.install`의 `Retry` 콜백):** `(a, why, pause) -> problem = why`가 `HTTP 500` 같은 원문 토큰을 카드에 그대로 넣었습니다. 이제 `UpdateHistory.reasonText(why)`로 6개 언어 사유를 보여 줍니다. **검증:** `VrrTest v049` 소스 계약.
+- **한 번에 3번 읽던 받기 결과 줄 (`Update.downloadResultLine`):** 1초마다 도는 카드 갱신이 `downloadResultLine`을 3곳에서 부르고 `SafePrefs.getX`마다 설정 맵 전체(`getAll`)를 복사했습니다. 이제 `getAll()` 한 스냅샷을 `SafePrefs.longOf`·`boolOf`·`stringOf`로 읽어 한 번만 복사합니다.
+- **`Update.install`의 공간 부족 조기 반환 제거:** `space`만 따로 처리하던 분기를 없애고 모든 받기 실패가 같은 예외 경로(분류 → `recordDownload` → `.part`/`.dl` 정리 → `busy=false`)를 지나게 했습니다. 공간 부족은 `UpdateFeed.downloadWithRetries`가 이미 첫 시도에서 멈추고(`isSpace`) 분류기가 `저장 공간이 부족합니다…`로 설명합니다.
+- **보고서 줄 정제:** 받기 결과 줄도 통합 보고서·진단에서 `clip(clean(...), 200)`을 거치고, 모르는 원문 사유는 `sanitizeError`(ANSI·제어·FORMAT·외톨이 서로게이트 제거) 뒤에만 표시됩니다.
+- **접근성(360dp/600dp·글꼴 1.15×):** 요약 줄·다음 행동 줄·받기 결과 줄(원인 7종)이 6개 언어 모두 360dp에서 3줄 이내, 요약 줄은 600dp에서 2줄 이내, 받기 실패 문장은 360dp에서 4줄 이내인지 `Vrr.estimatedTextDp`로 전수 계산해 고정했습니다.
+- 참고 스킬 5종: ponytail(분류·요약·다음 행동·다운로드 결과를 `UpdateHistory`의 순수 함수 한 곳으로), security-audit(엄격 `.sha256` 줄 파서·`httpStatus` 단어 경계·호스트-only 오프라인·저장 버전 검증), impeccable(새 장식 없이 실패 문장 정리), taste-skill(실패 사유 옆에 카운트와 다음 행동), ECC(수정마다 회귀 검사 고정).
+
+### 해외 ColorOS 17 동향 (2026-12-29 밤 재확인 — 변동 없음)
+
+상류 qoqoqi `2eb63c9`(engine-3 `6f69420`, engine-ayn-5 `d31957e` 프리릴리스)·PR #68·#66·#55 열림 유지, tryptz `999feda`(GPL-3.0 추가, v1.1.6)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin `252c35a`·v17.1.3955·ColorX `35bc25f`·v1.1·Macyear `162e84d`·dsk66625 `b76df70`·Kangmori v1.3.2·OneOS `9c8fb94`·v0.5.79·SmoothNya v2.1.0·Framely v1.0.12·LSFG4-Android v0.1.6-dev15·Lkxuii v2.5 — v0.4.8 확인 이후 새 커밋·릴리스 없음.
+
+### 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **22,855검사**(v0.4.8 21,968 → +887), `UpdateFeedTest` **379검사**(348 → +31), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok — minSdk 31 초과 0개(13,139참조 · 150클래스), 6개 언어 448문장 OK, `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 49 / versionName 0.4.9, 권한 9개 그대로.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 직접 확인하지 않았습니다(분류된 받기 실패 문구·받기 결과 줄·요약 줄·다음 행동 줄의 실제 표시와 TalkBack, 재시도 중 사유 표시, `[기록 비우기]` 뒤 받기 결과 줄 유지, 실제 예외 메시지의 분류). 다운로드·설치 방송은 실행하지 않았습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.4.9` · versionCode `49` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.4.9.apk` + `SmoothOS-0.4.9.apk.sha256`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+
 ## 0.4.8 (2026-12-29)
 
 `v0.4.7` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 48). **업데이트 확인 16초 총 예산 `UpdateCheck`·리다이렉트 홉별 제한 시간 축소·버튼 연타 방어·콜백 큐 상한, `INSTALL_FAILED_*` 설치 실패 사유 6개 언어 분류·보존 규칙 통합, `UpdateFeed.parse` digest 엄격 검증·정규 소문자 태그·JSON `MAX_DEPTH=64`·`MAX_AT_MS`, 심층 감사** — 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

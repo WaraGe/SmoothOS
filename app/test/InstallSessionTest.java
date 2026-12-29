@@ -363,8 +363,9 @@ yes(InstallSession.receive(0, 0, UpdateHistory.INSTALL_SUCCESS, false, "").accep
                 && upd.contains("if (!InstallSession.usableApk(size))") && upd.contains("private static boolean hand(Context c, File file)"),
                 "v0.4.7 Update: hand()/Result use InstallSession.plan / receive and refuse an unusable APK");
         yes(upd.contains("UpdateFeed.dropUnusableApk(UpdateFeed.DISK_FS, apk, new File(dir, UpdateFeed.prevName(v)))")
-                && upd.contains("UpdateFeed.isSpace(prep.why)") && upd.contains("not enough free storage"),
-                "v0.4.7 Update: hand() failure keeps .prev via dropUnusableApk and a full volume is said honestly");
+                && upd.contains("throw new IOException(prep.why == null || prep.why.isEmpty() ? \"download\" : prep.why)")
+                && upd.contains("problem = UpdateHistory.downloadProblem(why);"),
+                "v0.4.7/v0.4.9 Update: hand() failure keeps .prev via dropUnusableApk and a full volume goes through the classified download problem");
         final String feed = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/UpdateFeed.java")), cs);
         yes(feed.contains("interface Space") && feed.contains("static final Space DISK_SPACE") && feed.contains("static boolean isSpace(String why)")
                 && feed.contains("static boolean noSpace(Throwable e)") && feed.contains("static boolean dropUnusableApk(Fs fs, File apk, File prev)")

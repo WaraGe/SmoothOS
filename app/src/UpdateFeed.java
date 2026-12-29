@@ -228,16 +228,52 @@ final class UpdateFeed {
      * {@link #parseSha256}, or "" when the URL is empty, the reply is not 200 or anything throws.
      */
     static String fetchSha(String url, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused) {
-        if (url == null || url.isEmpty()) return "";
+        return fetchShaResult(url, wait, maxHops, open, rule, refused).digest;
+    }
+
+    /**
+     * v0.4.9: what one checksum asset request gave back. `digest` is the strict 64-hex digest from
+     * {@link #parseSha256} ("" on failure); `why` is "" on success, else the short failure token / reason the
+     * download classifier (UpdateHistory.reasonText) turns into a six-language sentence: "no-sha-url", "HTTP 403",
+     * "HTTP 404", "checksum" (a 200 reply without a valid digest), "download-url", an exception name with message,
+     * or "timeout". Before, fetchSha returned "" for every failure and the caller could not tell a rate limit from
+     * a bad checksum file.
+     */
+    static final class Sha {
+        String digest = "", why = "";
+
+        boolean ok() {
+            return why.isEmpty() && !digest.isEmpty();
+        }
+    }
+
+    static Sha fetchShaResult(String url, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused) {
+        final Sha r = new Sha();
+        if (url == null || url.isEmpty()) {
+            r.why = "no-sha-url";
+            return r;
+        }
         HttpURLConnection h = null;
         try {
             h = Redirects.follow(url, wait, maxHops, open, rule, refused);
-            if (h.getResponseCode() != 200) return "";
+            final int code = h.getResponseCode();
+            if (code != 200) {
+                r.why = "HTTP " + code;
+                return r;
+            }
             try (InputStream in = h.getInputStream()) {
-                return parseSha256(new String(read(in, MAX_SHA), StandardCharsets.UTF_8));
+                final String d = parseSha256(new String(read(in, MAX_SHA), StandardCharsets.UTF_8));
+                if (d.isEmpty()) {
+                    r.why = "checksum";
+                    return r;
+                }
+                r.digest = d;
+                return r;
             }
         } catch (Exception e) {
-            return "";
+            final String m = e.getMessage();
+            r.why = m == null || m.isEmpty() ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + m;
+            return r;
         } finally {
             if (h != null) h.disconnect();
         }
@@ -860,39 +896,53 @@ final class UpdateFeed {
     }
 
     /**
-     * v0.4.3: the first whole 64-hex SHA-256 token in a checksum file ("&lt;hex&gt;  SmoothOS-x.apk"), lower-cased, or "".
-     * The old regex \b([0-9a-fA-F]{64})\b is replaced by a linear scan with the same rule: a run of hex digits is
-     * accepted only when its length is exactly 64 and neither the character before nor after is a Java word
-     * character ([A-Za-z0-9_]) — so a 65-char run or a letter attached to the token is refused.
+     * v0.4.9 (PadCTS v1.3.9 · PadRemote v0.1.26 · PadFont v1.3.7 cross-patch): strict line parser for the downloaded
+     * .sha256 asset. Every non-empty line must START with a 64-hex digest followed by the end of the line, a space,
+     * a tab or '*' (the usual "&lt;hex&gt;  SmoothOS-x.apk" / "&lt;hex&gt; *file" forms); CR/LF/U+2028/U+2029 line
+     * breaks and BOMs are handled. Any line with a 64-hex run that is not that leading digest — a 65-hex run, a
+     * hash embedded in a file name, two different digests on separate lines, or a digest elsewhere in a line —
+     * rejects the whole file (""). Before (v0.4.3) the first whole 64-hex token anywhere in the text was taken, so a
+     * crafted file could pick a different digest than the one the file is about.
      */
     static String parseSha256(String text) {
         if (text == null || text.isEmpty()) return "";
-        final int n = text.length();
-        int i = 0;
-        while (i < n) {
-            if (!isHex(text.charAt(i))) {
-                ++i;
+        final String body = text.replace("\uFEFF", "");
+        final String normalized = body.replace("\r\n", "\n").replace('\r', '\n').replace('\u2028', '\n').replace('\u2029', '\n');
+        String found = null;
+        boolean bad = false;
+        for (String raw : normalized.split("\n", -1)) {
+            final String line = raw.trim();
+            if (line.isEmpty()) continue;
+            final boolean startsHex64 = line.length() >= 64 && Vrr.isSha256Hex(line.substring(0, 64));
+            final boolean validLine = startsHex64 && (line.length() == 64 || line.charAt(64) == ' '
+                    || line.charAt(64) == '\t' || line.charAt(64) == '*');
+            if (!validLine) {
+                if (startsHex64 || hasSha256HexRun(line)) bad = true;
                 continue;
             }
-            final int start = i;
-            while (i < n && isHex(text.charAt(i))) ++i;
-            final int len = i - start;
-            if (len != 64) continue;
-            final boolean before = start > 0 && isWord(text.charAt(start - 1));
-            final boolean after = i < n && isWord(text.charAt(i));
-            if (before || after) continue;
-            return text.substring(start, i).toLowerCase(java.util.Locale.ROOT);
+            final String rest = line.length() > 64 ? line.substring(65) : "";
+            if (hasSha256HexRun(rest)) {
+                bad = true;
+                continue;
+            }
+            final String hex = line.substring(0, 64).toLowerCase(java.util.Locale.ROOT);
+            if (found != null && !found.equals(hex)) return "";
+            found = hex;
         }
-        return "";
+        return bad ? "" : (found == null ? "" : found);
     }
 
-    private static boolean isHex(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    }
-
-    /** Java regex \b word character class (ASCII letters, digits and underscore). */
-    private static boolean isWord(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    /** True when a run of 64 consecutive hex characters appears anywhere in `s`. */
+    private static boolean hasSha256HexRun(String s) {
+        if (s == null || s.length() < 64) return false;
+        int run = 0;
+        for (int i = 0; i < s.length(); ++i) {
+            final char c = s.charAt(i);
+            final boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            run = hex ? run + 1 : 0;
+            if (run >= 64) return true;
+        }
+        return false;
     }
 
     /** Reads at most `max` bytes from `in` (one bounded buffer, never the whole stream). */

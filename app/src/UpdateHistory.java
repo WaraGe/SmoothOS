@@ -43,9 +43,11 @@ final class UpdateHistory {
      *    install_msg) are diagnostics state: they stay after [기록 비우기] and are printed in the diagnostic report;
      *  - a new install attempt clears only the previous install result (Update.clearInstallResult).
      */
+    /** v0.4.9: the last download result (ok, time, raw failure reason) — like the install result it is diagnostics state. */
+    static final String KEY_DOWNLOAD_OK = "download_ok", KEY_DOWNLOAD_AT = "download_at", KEY_DOWNLOAD_MSG = "download_msg";
     static final String[] CLEARED_BY_HISTORY_RESET = {KEY_HISTORY};
     static final String[] KEPT_FOR_REPORT = {KEY_LAST_CHECK, KEY_LAST_OK, KEY_LAST_ERROR, KEY_INSTALL_STATUS,
-            KEY_INSTALL_AT, KEY_INSTALL_MSG};
+            KEY_INSTALL_AT, KEY_INSTALL_MSG, KEY_DOWNLOAD_OK, KEY_DOWNLOAD_AT, KEY_DOWNLOAD_MSG};
 
     /** v0.4.8: true when the key is removed by [기록 비우기]. */
     static boolean clearedByHistoryReset(String key) {
@@ -178,27 +180,72 @@ final class UpdateHistory {
 
     // ------------------------------------------------------------------ v0.4.7: failure reason classification
 
-    /** v0.4.7 (cross-patch with PadCTS v1.3.7 / PadGuard v0.3.0): the failure kinds of an update check. */
+    /**
+     * v0.4.7 (cross-patch with PadCTS v1.3.7 / PadGuard v0.3.0): the failure kinds of an update check.
+     * v0.4.9: the same classifier covers the download/engine/checksum failures too (checksum, sha256 mismatch,
+     * too large, space, empty, incomplete, files, cache, version, interrupted, no address, digest disagreement).
+     */
     static final int REASON_OTHER = 0, REASON_403 = 1, REASON_404 = 2, REASON_429 = 3, REASON_SERVER = 4, REASON_HTTP = 5,
-            REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10;
+            REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10,
+            REASON_CHECKSUM = 11, REASON_MISMATCH = 12, REASON_TOO_LARGE = 13, REASON_SPACE = 14, REASON_EMPTY = 15,
+            REASON_INCOMPLETE = 16, REASON_FILES = 17, REASON_CACHE = 18, REASON_VERSION = 19, REASON_INTERRUPTED = 20,
+            REASON_NO_URL = 21, REASON_DIGEST = 22;
 
-    /** The HTTP status code of a reason like "HTTP 403 (GitHub API)" or "HTTP 500", or 0 when there is none. */
+    /**
+     * The first HTTP status code of a reason — "HTTP 403 (GitHub API)", "HTTP 500", "IOException: HTTP 404" or
+     * "redirect HTTP 404" — or 0 when there is none (100–599, three digits not followed by another digit).
+     * v0.4.9 (PadCTS v1.3.9 · PadRemote v0.1.26 · PadFont v1.3.7 cross-patch): the scan finds "http " only at a word
+     * start, so "myhttp 500" (an address that merely ends in "http") and "HTTPS 403" are refused instead of being
+     * read as a GitHub status; a code inside a longer reason is still found.
+     */
     static int httpCode(String rawError) {
-        if (rawError == null || !rawError.startsWith("HTTP ")) return 0;
-        int i = 5, code = 0, digits = 0;
-        while (i < rawError.length() && digits < 3) {
-            final char c = rawError.charAt(i);
-            if (c < '0' || c > '9') break;
-            code = code * 10 + (c - '0');
-            ++i;
-            ++digits;
+        if (rawError == null || rawError.isEmpty()) return 0;
+        final String lower = sanitizeError(rawError).toLowerCase(java.util.Locale.ROOT);
+        int from = 0;
+        while (from < lower.length()) {
+            final int i = lower.indexOf("http ", from);
+            if (i < 0) return 0;
+            final boolean wordStart = i == 0 || !isWordChar(lower.charAt(i - 1));
+            if (wordStart) {
+                final int p = i + 5;
+                if (p + 3 <= lower.length()) {
+                    final char a = lower.charAt(p), b = lower.charAt(p + 1), c = lower.charAt(p + 2);
+                    final boolean digits = a >= '0' && a <= '9' && b >= '0' && b <= '9' && c >= '0' && c <= '9';
+                    final boolean end = p + 3 == lower.length() || lower.charAt(p + 3) < '0' || lower.charAt(p + 3) > '9';
+                    if (digits && end) {
+                        final int code = (a - '0') * 100 + (b - '0') * 10 + (c - '0');
+                        if (code >= 100 && code <= 599) return code;
+                    }
+                }
+            }
+            from = i + 5;
         }
-        if (digits != 3) return 0;
-        if (i < rawError.length()) {
-            final char c = rawError.charAt(i);
-            if (c != ' ' && c != '(') return 0;  // "HTTP 4030" or "HTTP 403x" is not a status code
+        return 0;
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    /**
+     * True when the cleaned error text is nothing but this project's GitHub hosts (one or two of them joined by
+     * " / ", commas or spaces) — a DNS failure whose message is only the host name (e.g. "UnknownHostException:
+     * api.github.com"). v0.4.9 audit (PadRemote v0.1.26 cross-patch): at least one GitHub host must really be
+     * present, so an error made only of separators (" / , ") is not misreported as offline.
+     */
+    private static boolean isHostOnlyOffline(String lower) {
+        boolean anyHost = false;
+        String rest = lower;
+        for (String host : new String[]{"api.github.com", "github.com", "objects.githubusercontent.com",
+                "release-assets.githubusercontent.com"}) {
+            if (rest.contains(host)) {
+                anyHost = true;
+                rest = rest.replace(host, " ");
+            }
         }
-        return code;
+        if (!anyHost) return false;
+        rest = rest.replace("/", " ").replace(",", " ").replace(" ", "");
+        return rest.isEmpty();
     }
 
     /**
@@ -210,7 +257,9 @@ final class UpdateHistory {
      */
     static int reasonKind(String rawError) {
         if (rawError == null || rawError.isEmpty()) return REASON_OTHER;
-        final int code = httpCode(rawError);
+        final String clean = sanitizeError(rawError);
+        if (clean.isEmpty()) return REASON_OTHER;
+        final int code = httpCode(clean);
         if (code > 0) {
             if (code == 403) return REASON_403;
             if (code == 404) return REASON_404;
@@ -218,18 +267,35 @@ final class UpdateHistory {
             if (code >= 500 && code <= 599) return REASON_SERVER;
             return REASON_HTTP;
         }
-        final String lower = rawError.toLowerCase(java.util.Locale.ROOT);
+        final String lower = clean.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("unknownhost") || lower.contains("connectexception") || lower.contains("noroutetohost")
                 || lower.contains("network is unreachable") || lower.contains("unable to resolve host")
-                || lower.contains("eai_noname") || lower.contains("failed to connect") || lower.contains("offline"))
+                || lower.contains("could not resolve host") || lower.contains("no address associated")
+                || lower.contains("eai_noname") || lower.contains("failed to connect") || lower.contains("offline")
+                || isHostOnlyOffline(lower))
             return REASON_OFFLINE;
-        if (lower.contains("sockettimeout") || lower.contains("timed out") || lower.contains("timeout")) return REASON_TIMEOUT;
+        if (lower.contains("sockettimeout") || lower.contains("timed out") || lower.contains("timeout") || lower.contains("time out"))
+            return REASON_TIMEOUT;
         if (lower.contains("ssl") || lower.contains("certificate") || lower.contains("certpath") || lower.contains("trust"))
             return REASON_TLS;
-        if (rawError.equals("json") || rawError.startsWith("Bad") || rawError.equals("tag") || rawError.equals("no-apk-asset"))
+        if (clean.equals("json") || clean.startsWith("Bad") || clean.equals("tag") || clean.equals("no-apk-asset"))
             return REASON_RELEASE;
-        if (rawError.contains("check-url") || rawError.contains("download-url") || lower.contains("redirect"))
+        // v0.4.9: download-phase tokens from UpdateFeed (downloadApk / downloadWithRetries / prepareApk / fetchEngine /
+        // fetchShaResult / commitDownloaded)
+        if (clean.equals("no-url") || clean.equals("no-sha-url")) return REASON_NO_URL;
+        if (clean.equals("url") || clean.contains("check-url") || clean.contains("download-url") || lower.contains("redirect"))
             return REASON_URL;
+        if (clean.equals("checksum")) return REASON_CHECKSUM;
+        if (clean.equals("sha256 mismatch")) return REASON_MISMATCH;
+        if (clean.equals("digest-disagree")) return REASON_DIGEST;
+        if (clean.equals("too large") || clean.startsWith("too large:")) return REASON_TOO_LARGE;
+        if (clean.equals("space") || clean.startsWith("space:")) return REASON_SPACE;
+        if (clean.equals("empty")) return REASON_EMPTY;
+        if (clean.startsWith("short ")) return REASON_INCOMPLETE;
+        if (clean.equals("files")) return REASON_FILES;
+        if (clean.equals("cache")) return REASON_CACHE;
+        if (clean.equals("version")) return REASON_VERSION;
+        if (clean.equals("interrupted")) return REASON_INTERRUPTED;
         return REASON_OTHER;
     }
 
@@ -252,7 +318,65 @@ final class UpdateHistory {
             case REASON_TLS: return Lang.s("s_upd_reason_tls");
             case REASON_RELEASE: return Lang.s("s_upd_reason_release");
             case REASON_URL: return Lang.s("s_upd_reason_url");
+            case REASON_CHECKSUM: return Lang.s("s_dl_reason_checksum");
+            case REASON_MISMATCH: return Lang.s("s_dl_reason_mismatch");
+            case REASON_TOO_LARGE: return Lang.s("s_dl_reason_too_large");
+            case REASON_SPACE: return Lang.s("s_dl_reason_space");
+            case REASON_EMPTY: return Lang.s("s_dl_reason_empty");
+            case REASON_INCOMPLETE: return Lang.s("s_dl_reason_incomplete");
+            case REASON_FILES: return Lang.s("s_dl_reason_files");
+            case REASON_CACHE: return Lang.s("s_dl_reason_cache");
+            case REASON_VERSION: return Lang.s("s_dl_reason_version");
+            case REASON_INTERRUPTED: return Lang.s("s_dl_reason_interrupted");
+            case REASON_NO_URL: return Lang.s("s_dl_reason_no_url");
+            case REASON_DIGEST: return Lang.s("s_dl_reason_digest");
             default: return clean;
+        }
+    }
+
+    /**
+     * v0.4.9: the unified Update.problem sentence of one failed download / checksum / engine download — the
+     * classified reason in the resolved language inside "받지 못했습니다. %1$s · 기존 APK는 보존됩니다." (or the
+     * plain retry sentence when the reason is empty). Six languages; never throws.
+     */
+    static String downloadProblem(String rawWhy) {
+        final String clean = sanitizeError(rawWhy);
+        if (clean.isEmpty() || clean.equals("download")) return Lang.s("s_dl_failed_plain");
+        final String reason = reasonText(clean);
+        return reason.isEmpty() ? Lang.s("s_dl_failed_plain") : Lang.f("s_dl_failed", reason);
+    }
+
+    /**
+     * v0.4.9: a short label of one failure reason for the frequency summary — "HTTP 403", the localized short word
+     * for offline / timeout / release / url, or a short download kind word. "" for an empty reason.
+     */
+    static String reasonLabel(String rawError) {
+        final String clean = sanitizeError(rawError);
+        if (clean.isEmpty()) return "";
+        switch (reasonKind(clean)) {
+            case REASON_403: return "HTTP 403";
+            case REASON_404: return "HTTP 404";
+            case REASON_429: return "HTTP 429";
+            case REASON_SERVER:
+            case REASON_HTTP: return "HTTP " + httpCode(clean);
+            case REASON_OFFLINE: return Lang.s("s_upd_short_offline");
+            case REASON_TIMEOUT: return Lang.s("s_upd_short_timeout");
+            case REASON_TLS: return "TLS";
+            case REASON_RELEASE: return Lang.s("s_upd_short_release");
+            case REASON_URL:
+            case REASON_NO_URL: return Lang.s("s_upd_short_url");
+            case REASON_CHECKSUM: return Lang.s("s_upd_short_checksum");
+            case REASON_MISMATCH:
+            case REASON_DIGEST: return Lang.s("s_upd_short_mismatch");
+            case REASON_TOO_LARGE: return Lang.s("s_upd_short_too_large");
+            case REASON_SPACE: return Lang.s("s_upd_short_space");
+            case REASON_EMPTY: return Lang.s("s_upd_short_empty");
+            case REASON_INCOMPLETE: return Lang.s("s_upd_short_incomplete");
+            case REASON_FILES:
+            case REASON_CACHE: return Lang.s("s_upd_short_files");
+            case REASON_VERSION: return Lang.s("s_upd_short_version");
+            case REASON_INTERRUPTED: return Lang.s("s_upd_short_interrupted");
+            default: return Lang.s("s_upd_short_other");
         }
     }
 
@@ -269,6 +393,105 @@ final class UpdateHistory {
         final StringBuilder b = new StringBuilder(Lang.f("s_update_history_title", keep.size()));
         for (Record r : keep) b.append('\n').append('\u2022').append(' ').append(line(r));
         return b.toString();
+    }
+
+    /** v0.4.9: the non-null records shown on the card (at most MAX_RECORDS, order kept). */
+    private static List<Record> kept(List<Record> records) {
+        final List<Record> keep = new ArrayList<>(MAX_RECORDS);
+        if (records == null) return keep;
+        for (Record r : records) {
+            if (r == null || keep.size() >= MAX_RECORDS) continue;
+            keep.add(r);
+        }
+        return keep;
+    }
+
+    /**
+     * v0.4.9: one summary line over the shown records — success / failure counts and the failure reason frequency,
+     * most frequent first: "성공 2 · 실패 1 · 사유별 시간 초과 ×1 · HTTP 403 ×1" (six languages). Failures with no
+     * reason count as "기타 ×N"; unknown raw text is never printed here. "" when there is no valid record.
+     */
+    static String summaryLine(List<Record> records) {
+        final List<Record> keep = kept(records);
+        if (keep.isEmpty()) return "";
+        int ok = 0;
+        final java.util.LinkedHashMap<Integer, int[]> counts = new java.util.LinkedHashMap<>();
+        final java.util.HashMap<Integer, String> samples = new java.util.HashMap<>();
+        for (Record r : keep) {
+            if (r.ok) {
+                ++ok;
+                continue;
+            }
+            final String clean = sanitizeError(r.error);
+            final int kind = reasonKind(clean);
+            final int[] n = counts.get(kind);
+            if (n == null) {
+                counts.put(kind, new int[]{1});
+                samples.put(kind, clean);
+            } else {
+                ++n[0];
+            }
+        }
+        final int fail = keep.size() - ok;
+        String out = Lang.f("s_update_summary", ok, fail);
+        if (fail > 0) {
+            final List<Integer> kinds = new ArrayList<>(counts.keySet());
+            kinds.sort((a, b) -> Integer.compare(counts.get(b)[0], counts.get(a)[0]));  // stable: ties keep first-seen order
+            final StringBuilder b = new StringBuilder();
+            for (int kind : kinds) {
+                if (b.length() > 0) b.append(" \u00b7 ");
+                final String label = kind == REASON_OTHER ? Lang.s("s_upd_short_other") : reasonLabel(samples.get(kind));
+                b.append(label).append(" \u00d7").append(counts.get(kind)[0]);
+            }
+            out += " \u00b7 " + Lang.f("s_update_summary_reasons", b.toString());
+        }
+        return out;
+    }
+
+    /**
+     * v0.4.9: one next-action hint for the newest failure in the shown records (six languages): offline, HTTP 403
+     * (GitHub API rate limit) and timeout get a concrete sentence; any other failure gives "" (no made-up advice).
+     * A list with no failure gives "".
+     */
+    static String nextActionLine(List<Record> records) {
+        for (Record r : kept(records)) {
+            if (r.ok) continue;
+            switch (reasonKind(sanitizeError(r.error))) {
+                case REASON_OFFLINE: return Lang.s("s_upd_next_offline");
+                case REASON_403: return Lang.s("s_upd_next_403");
+                case REASON_TIMEOUT: return Lang.s("s_upd_next_timeout");
+                default: return "";
+            }
+        }
+        return "";
+    }
+
+    /**
+     * v0.4.9: the whole card block — the v0.4.5 title + bullet lines, then the summary line (summaryLine) and the
+     * next-action line (nextActionLine) when there is one. "" when there is no valid record. The bullet block itself
+     * (block) is unchanged so older tests and layouts still match it.
+     */
+    static String historyCard(List<Record> records) {
+        final String b = block(records);
+        if (b.isEmpty()) return "";
+        String out = b;
+        final String sum = summaryLine(records);
+        if (!sum.isEmpty()) out += "\n" + sum;
+        final String next = nextActionLine(records);
+        if (!next.isEmpty()) out += "\n" + next;
+        return out;
+    }
+
+    /**
+     * v0.4.9: one card/report line for the last download result — "받기 결과 · 받기 완료 · 12-29 20:10:00" or
+     * "받기 결과 · 받지 못함 · 12-29 20:10:00 — <classified six-language reason>". "" for a time outside the sane
+     * clock range. The same block is shown on the card, stored under KEY_DOWNLOAD_* and printed in the report.
+     */
+    static String downloadResultBlock(boolean ok, long atMs, String rawMessage) {
+        if (atMs <= 0L || atMs > MAX_AT_MS) return "";
+        final String reason = ok ? "" : reasonText(rawMessage);
+        return Lang.s("s_download_result") + " \u00b7 " + Lang.s(ok ? "s_download_ok" : "s_download_failed")
+                + " \u00b7 " + Vrr.time(atMs) + (reason.isEmpty() ? "" : " \u2014 " + reason);
     }
 
     // ------------------------------------------------------------------ v0.4.6: install result, last check summary

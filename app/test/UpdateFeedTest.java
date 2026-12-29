@@ -462,19 +462,68 @@ public class UpdateFeedTest {
             is(UpdateFeed.fetchSha(base + "/safe/sha/bad", 3000, 5, UpdateFeedTest::open, rule, "refused"), "",
                     "a 65-hex run is not a whole token");
 
-            // 6) parseSha256 direct cases
+            // 6) parseSha256 direct cases — v0.4.9 (PadCTS v1.3.9 · PadRemote v0.1.26 · PadFont v1.3.7 cross-patch):
+            // strict line parser: only a line that starts with the 64-hex digest and ends, or is followed by a space,
+            // tab or '*' may carry a digest; two different digests, a hash embedded elsewhere in a line or in a file
+            // name, and a 65-hex run all reject the whole file. Before, the first whole 64-hex token anywhere won.
             is(UpdateFeed.parseSha256(shaHex), shaHex, "a bare 64-hex digest parses");
-            is(UpdateFeed.parseSha256(shaHex.toUpperCase(java.util.Locale.ROOT) + "  file.apk"), shaHex, "uppercase is lower-cased");
-            is(UpdateFeed.parseSha256("x " + shaHex + " y"), shaHex, "spaces around the digest are word boundaries");
+            is(UpdateFeed.parseSha256(shaHex + "\n"), shaHex, "a trailing newline is fine");
+            is(UpdateFeed.parseSha256(shaHex.toUpperCase(java.util.Locale.ROOT) + "  SmoothOS-0.4.3.apk\n"), shaHex,
+                    "uppercase is lower-cased and the standard '<hex>  <file>' line parses");
+            is(UpdateFeed.parseSha256(shaHex + " *SmoothOS-0.4.3.apk"), shaHex, "the '<hex> *<file>' binary form parses");
+            is(UpdateFeed.parseSha256(shaHex + "\tSmoothOS-0.4.3.apk"), shaHex, "a tab separator parses");
+            is(UpdateFeed.parseSha256("  " + shaHex + "  file.apk  "), shaHex, "leading/trailing blanks around the line are trimmed");
+            is(UpdateFeed.parseSha256("\uFEFF" + shaHex + "  file.apk\r\n"), shaHex, "a BOM and CRLF are handled");
+            is(UpdateFeed.parseSha256(shaHex + "\r" + shaHex + "  b.apk"), shaHex, "CR-only line breaks split the lines");
+            is(UpdateFeed.parseSha256(shaHex + "\u2028" + shaHex + " b.apk"), shaHex, "U+2028 is a line break");
+            is(UpdateFeed.parseSha256(shaHex + "\u2029" + shaHex + " b.apk"), shaHex, "U+2029 is a line break");
+            is(UpdateFeed.parseSha256(shaHex + "\n\n" + shaHex + "  other.apk\n"), shaHex,
+                    "the same digest on two lines (and blank lines) is accepted once");
+            is(UpdateFeed.parseSha256(shaHex + "  a.apk\n" + "f".repeat(64) + "  b.apk\n"), "",
+                    "two different digests reject the whole file");
+            is(UpdateFeed.parseSha256(shaHex + "  a.apk\n" + "f".repeat(64)), "",
+                    "a second, different bare digest rejects the whole file");
+            is(UpdateFeed.parseSha256("x " + shaHex + " y"), "", "a digest not at the start of a line is refused");
+            is(UpdateFeed.parseSha256("first " + "ab".repeat(32) + " second " + shaHex), "",
+                    "a line holding two other digests is refused (no first-token pick)");
+            is(UpdateFeed.parseSha256("SmoothOS-" + shaHex + ".apk"), "", "a hash embedded in a file name is refused");
+            is(UpdateFeed.parseSha256(shaHex + "  SmoothOS-" + shaHex + ".apk"), "",
+                    "another 64-hex run inside the file name part is refused");
             is(UpdateFeed.parseSha256("a" + shaHex), "", "a hex letter attached before refuses the run");
-            is(UpdateFeed.parseSha256(shaHex + "a"), "", "a hex letter attached after refuses the run");
-            is(UpdateFeed.parseSha256(shaHex + "_x"), "", "an underscore is a word character");
-            is(UpdateFeed.parseSha256(shaHex + "\uac00"), shaHex, "a non-ASCII letter is not a Java word character");
-            is(UpdateFeed.parseSha256("first " + "ab".repeat(32) + " second " + shaHex), "ab".repeat(32), "the first whole token wins");
-            is(UpdateFeed.parseSha256("g" + shaHex), "", "a non-hex word letter attached before refuses the run (\\b needs a word boundary)");
+            is(UpdateFeed.parseSha256(shaHex + "a"), "", "a 65-hex run (a hex letter attached after) is refused");
+            is(UpdateFeed.parseSha256(shaHex + "a  file.apk"), "", "a 65-hex run with a file name is refused");
+            is(UpdateFeed.parseSha256(shaHex + "_x  file.apk"), "", "an underscore after the digest is no separator");
+            is(UpdateFeed.parseSha256(shaHex + "\uac00  file.apk"), "", "a non-ASCII character after the digest is no separator");
+            is(UpdateFeed.parseSha256(shaHex + "-file.apk"), "", "a hyphen after the digest is no separator");
+            is(UpdateFeed.parseSha256("g" + shaHex + "  file.apk"), "", "a non-hex word letter attached before refuses the line");
+            is(UpdateFeed.parseSha256("garbage\n" + shaHex + "  file.apk"), shaHex, "a plain non-hash line is ignored, the valid line still parses");
+            is(UpdateFeed.parseSha256("no digest here\n" + shaHex + "  a.apk"), shaHex, "a comment line without any hash is ignored");
+            is(UpdateFeed.parseSha256("note " + shaHex + "\n" + shaHex + "  a.apk"), "", "a malformed hash line anywhere rejects the whole file");
+            is(UpdateFeed.parseSha256("not a digest\n"), "", "a non-digest checksum file is empty");
             is(UpdateFeed.parseSha256(""), "");
             is(UpdateFeed.parseSha256(null), "");
             is(UpdateFeed.parseSha256("no digest here"), "");
+            // fetchShaResult: the same strict parser plus the failure reason the download classifier uses
+            final UpdateFeed.Sha okSha = UpdateFeed.fetchShaResult(base + "/safe/sha/out", 3000, 5, UpdateFeedTest::open, rule, "refused");
+            yes(okSha.ok(), "fetchShaResult reports ok for a valid checksum asset");
+            is(okSha.digest, shaHex);
+            is(okSha.why, "", "no failure reason on success");
+            final UpdateFeed.Sha sha404 = UpdateFeed.fetchShaResult(base + "/safe/sha/404", 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(sha404.ok(), "a 404 checksum reply is not ok");
+            is(sha404.why, "HTTP 404", "a 404 checksum reply keeps its HTTP status");
+            is(sha404.digest, "");
+            s.on("/safe/sha/403", 403, null, "rate limited");
+            is(UpdateFeed.fetchShaResult(base + "/safe/sha/403", 3000, 5, UpdateFeedTest::open, rule, "refused").why, "HTTP 403",
+                    "a 403 checksum reply keeps HTTP 403");
+            final UpdateFeed.Sha shaBad = UpdateFeed.fetchShaResult(base + "/safe/sha/bad", 3000, 5, UpdateFeedTest::open, rule, "refused");
+            is(shaBad.why, "checksum", "a 200 checksum reply with a 65-hex run is a checksum failure");
+            is(shaBad.digest, "");
+            is(UpdateFeed.fetchShaResult("", 3000, 5, UpdateFeedTest::open, rule, "refused").why, "no-sha-url",
+                    "an empty checksum URL says no-sha-url");
+            is(UpdateFeed.fetchShaResult(null, 3000, 5, UpdateFeedTest::open, rule, "refused").why, "no-sha-url",
+                    "a null checksum URL says no-sha-url");
+            final UpdateFeed.Sha shaRefused = UpdateFeed.fetchShaResult(base + "/safe/sha/sha256", 3000, 5, UpdateFeedTest::open, REAL_DOWNLOAD, "download-url");
+            is(shaRefused.why, "IOException: download-url", "a refused checksum URL keeps the refusal reason");
 
             // 7) release-note summary helpers
             final String shortNotes = "## v0.4.3\n\n- 짧은 노트\n";

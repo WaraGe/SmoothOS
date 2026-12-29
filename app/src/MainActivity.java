@@ -1968,6 +1968,7 @@ public class MainActivity extends Activity {
         in.lastCheckAt = ColorOs.lastCheckAt(this);
         in.updateCheckLine = UpdateHistory.lastSummary(Update.lastCheckAt(), Update.lastCheckOk(), Update.lastCheckError());  // v0.4.6
         in.installResultLine = Update.installResultLine();  // v0.4.8: the last PackageInstaller result stays in the report after [기록 비우기]
+        in.downloadResultLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason) in the report too
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2550,9 +2551,13 @@ public class MainActivity extends Activity {
         else if (Update.checked.equals("offline")) up = Lang.s("s_update_offline") + UpdateHistory.reasonText(Update.why);
         else up = Lang.ko("현재 버전 ") + Update.installed(this);
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
+        // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
-        final String updHistory = UpdateHistory.block(updRecords);
+        final String updHistory = UpdateHistory.historyCard(updRecords);
         if (!updHistory.isEmpty()) up += "\n" + updHistory;
+        // v0.4.9: the last download result (ok / failed with the classified six-language reason).
+        final String updDownload = Update.downloadResultLine();
+        if (!updDownload.isEmpty()) up += "\n" + updDownload;
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
         if (!updInstall.isEmpty()) up += "\n" + updInstall;
@@ -3482,11 +3487,13 @@ public class MainActivity extends Activity {
         // app
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
-        final String appHistory = UpdateHistory.block(Update.checkHistory());
+        final String appHistory = UpdateHistory.historyCard(Update.checkHistory());  // v0.4.9: bullets + summary + next action
+        final String appDownload = Update.downloadResultLine();  // v0.4.9: last download result on the app card
         final String appInstall = Update.installResultLine();  // v0.4.6: last install result on the app card
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
                 : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + UpdateHistory.reasonText(Update.why) : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : "")
-                + (appHistory.isEmpty() ? "" : "\n" + appHistory) + (appInstall.isEmpty() ? "" : "\n" + appInstall));
+                + (appHistory.isEmpty() ? "" : "\n" + appHistory) + (appDownload.isEmpty() ? "" : "\n" + appDownload)
+                + (appInstall.isEmpty() ? "" : "\n" + appInstall));
     }
 
     /** Not connected: the one thing to do next, first. */
@@ -3557,7 +3564,8 @@ public class MainActivity extends Activity {
         final boolean waiting = Update.waiting();
         final String downloading = Lang.f("s_update_downloading", Math.max(0, Update.progress), Math.max(1, Update.attempt));
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
-        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (installLine.isEmpty() ? "" : "\n" + installLine));
+        final String downloadLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason)
+        Ui.say(freshHow, (Update.busy ? downloading + (Update.problem.isEmpty() ? "" : "\n" + Update.problem + Lang.ko(" (재시도 중)")) : !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.")) + (downloadLine.isEmpty() ? "" : "\n" + downloadLine) + (installLine.isEmpty() ? "" : "\n" + installLine));
         Ui.say(update, Update.busy ? downloading : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
         update.setEnabled(!Update.busy);
     }

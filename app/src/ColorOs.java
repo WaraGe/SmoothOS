@@ -1781,6 +1781,11 @@ final class ColorOs {
         final String lastInstall = UpdateHistory.installResultBlock(p.getInt(UpdateHistory.KEY_INSTALL_STATUS, UpdateHistory.INSTALL_PENDING),
                 p.getLong(UpdateHistory.KEY_INSTALL_AT, 0L), p.getString(UpdateHistory.KEY_INSTALL_MSG, ""));
         if (!lastInstall.isEmpty()) b.append(Lang.ko("- 설치 결과: ")).append(lastInstall).append("\n");
+        // v0.4.9: the last download result (ok / failed with the classified six-language reason) stays after
+        // [기록 비우기] too and is printed with the same UpdateHistory.downloadResultBlock line the card shows.
+        final String lastDownload = UpdateHistory.downloadResultBlock(p.getBoolean(UpdateHistory.KEY_DOWNLOAD_OK, false),
+                p.getLong(UpdateHistory.KEY_DOWNLOAD_AT, 0L), p.getString(UpdateHistory.KEY_DOWNLOAD_MSG, ""));
+        if (!lastDownload.isEmpty()) b.append(Lang.ko("- 받기 결과: ")).append(lastDownload).append("\n");
         b.append(Lang.ko("- 최고 주사율 특수값 1 전략: ")).append(p.getBoolean("peakOne", false) ? Lang.ko("켜짐(peak/min=1 요청)") : Lang.ko("꺼짐")).append("\n");
         b.append(Lang.ko("- TouchIdle 패치 마운트: ")).append(!rooted ? Lang.ko("확인 불가(비루팅)") : mnt ? Lang.ko("적용됨 (bind-mount)") : Lang.ko("미적용")).append("\n");
         if (!mountLine.isEmpty()) b.append(Lang.ko("  mount: ")).append(mountLine).append("\n");
