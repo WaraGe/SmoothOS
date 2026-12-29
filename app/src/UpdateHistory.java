@@ -163,6 +163,18 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.5.6: the separate label of a digest-disagree failure — the API digest and the published .sha256 asset are
+     * two different published values, not an expected and a downloaded file, so the line names which is which
+     * ("API 다이제스트 a1b2c3d4… · 체크섬 9f8e7d6c…", six languages, s_dl_detail_sha_api). Same masking and length
+     * rules as {@link #shaSummaryLine(String, String)}; "" when either side is missing.
+     */
+    static String shaApiSummaryLine(String apiDigest, String checksumAsset) {
+        final String e = shaPrefix(apiDigest), a = shaPrefix(checksumAsset);
+        if (e.isEmpty() || a.isEmpty()) return "";
+        return Lang.f("s_dl_detail_sha_api", e, a);
+    }
+
+    /**
      * v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): the full failure reason for the detail dialog — the same
      * cleaning and token masking as {@link #sanitizeError(String)}, clipped to MAX_DETAIL_CHARS (400, surrogate safe).
      */
@@ -481,8 +493,8 @@ final class UpdateHistory {
             case REASON_URL:
             case REASON_NO_URL: return Lang.s("s_upd_short_url");
             case REASON_CHECKSUM: return Lang.s("s_upd_short_checksum");
-            case REASON_MISMATCH:
-            case REASON_DIGEST: return Lang.s("s_upd_short_mismatch");
+            case REASON_MISMATCH: return Lang.s("s_upd_short_mismatch");
+            case REASON_DIGEST: return Lang.s("s_upd_short_digest");  // v0.5.6: API digest vs .sha256 asset, a separate word
             case REASON_TOO_LARGE: return Lang.s("s_upd_short_too_large");
             case REASON_SPACE: return Lang.s("s_upd_short_space");
             case REASON_EMPTY: return Lang.s("s_upd_short_empty");
@@ -859,6 +871,25 @@ final class UpdateHistory {
         return ms >= 0L && ms <= MAX_DURATION_MS ? ms : -1L;
     }
 
+    /**
+     * v0.5.6 (PadGuard v0.3.8 · PadCTS v1.3.16 parity): a stored elapsed time must be a plain JSON integer literal
+     * of ASCII digits — a fractional value ("1.9"), an exponent ("1e3" / "1e300"), a sign, a decimal point or any
+     * other text reads as unknown (-1) instead of being parsed loosely into a bogus duration. The JSON parser keeps
+     * the exact number text in Vrr.Node.num, so the literal itself is checked before any numeric conversion.
+     */
+    static long wholeElapsed(String rawNumber) {
+        if (rawNumber == null || rawNumber.isEmpty() || rawNumber.length() > 18) return -1L;
+        for (int i = 0; i < rawNumber.length(); ++i) {
+            final char c = rawNumber.charAt(i);
+            if (c < '0' || c > '9') return -1L;
+        }
+        try {
+            return validElapsed(Long.parseLong(rawNumber));
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
+    }
+
     /** v0.5.1: a try count accepted on the card — 0..MAX_ATTEMPTS, anything else none (0). */
     private static int validAttempts(int attempts) {
         return attempts >= 0 && attempts <= MAX_ATTEMPTS ? attempts : 0;
@@ -892,13 +923,8 @@ final class UpdateHistory {
                 // v0.5.3: a record written before the detail existed falls back to its 120-char error.
                 String detail = !ok && detailN != null && detailN.kind == 's' ? sanitizeDetail(detailN.str) : "";
                 if (!ok && detail.isEmpty()) detail = err;
-                long ms = -1L;
-                if (msN != null && msN.kind == 'n' && msN.num != null) {
-                    try {
-                        ms = validElapsed(Long.parseLong(msN.num));
-                    } catch (NumberFormatException ignored) {
-                    }
-                }
+                // v0.5.6: the stored number literal itself must be plain digits (1e3 / 1.9 rejected by wholeElapsed).
+                final long ms = msN != null && msN.kind == 'n' && msN.num != null ? wholeElapsed(msN.num) : -1L;
                 int tries = 0;
                 if (tryN != null && tryN.kind == 'n' && tryN.num != null) {
                     try {
@@ -1113,7 +1139,11 @@ final class UpdateHistory {
                 .append(reason.isEmpty() ? Lang.s("s_dl_detail_no_reason") : reason);
         // v0.5.5: a checksum mismatch adds one short line with the masked expected / actual SHA-256 prefixes.
         final String shaLine = shaSummaryLine(r.shaExpected, r.shaActual);
-        if (!shaLine.isEmpty()) b.append("\n\n").append(shaLine);
+        // v0.5.6: a digest-disagree failure says which published value is the API digest and which is the .sha256
+        // asset instead of reusing the expected/actual file label (s_dl_detail_sha_api).
+        final String shaShown = reasonKind(r.error) == REASON_DIGEST
+                ? shaApiSummaryLine(r.shaExpected, r.shaActual) : shaLine;
+        if (!shaShown.isEmpty()) b.append("\n\n").append(shaShown);
         final String next = downloadNextAction(r.error);
         if (!next.isEmpty()) b.append("\n\n").append(Lang.s("s_dl_detail_next")).append('\n').append(next);
         return b.toString();

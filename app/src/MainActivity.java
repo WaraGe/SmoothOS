@@ -2258,6 +2258,19 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.5.6: the download progress line of the update card and the home card. With a known Content-Length the
+     * percent text is used as before; without one (chunked) the real received size is shown in decimal KB/MB
+     * ("1.2 MB 받는 중 (시도 1)") instead of a fake 0%. 100% is always shown as 100% (the download finished).
+     */
+    private static String progressText(Update.Snapshot snap) {
+        if (snap == null) snap = Update.snapshot();
+        if (snap.total <= 0L && snap.percent < 100) {
+            return Lang.f("s_update_downloading_bytes", UpdateFeed.progressSize(Math.max(0L, snap.bytes)), Math.max(1, snap.attempt));
+        }
+        return Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt));
+    }
+
+    /**
      * v0.5.5 (PadCTS v1.3.15 parity): one download progress line of a polite live region. The visible text follows
      * every percent step, but the view's contentDescription — the text TalkBack reads when a live region changes —
      * is replaced only when the announcement bucket (10% with a known size, 1 MB without one) changes or `force` is
@@ -2871,7 +2884,7 @@ public class MainActivity extends Activity {
         // update status
         smoothUpdateCheck.setEnabled(!Update.checking && !Update.busy);
         final Update.Snapshot snap = Update.snapshot();  // v0.5.4: percent and try number from one immutable read
-        Ui.say(smoothUpdateCheck, Update.busy ? Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
+        Ui.say(smoothUpdateCheck, Update.busy ? progressText(snap)
                 : Update.checking ? Lang.s("s_reading") : Lang.s("s_update_check"));
         // v0.5.3: [다운로드 취소] shows only while a download (or its retry pause) runs; the label says it is canceling
         if (smoothDlCancel != null) {
@@ -2903,7 +2916,7 @@ public class MainActivity extends Activity {
             Ui.show(smoothUpdProgress, Update.busy);
             if (Update.busy) {
                 final String note = Update.cancelRequested ? Lang.s("s_dl_canceling") : Update.problem;
-                final String ptext = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt))
+                final String ptext = progressText(snap)
                         + (note.isEmpty() ? "" : "\n" + note);
                 final boolean force = !note.equals(updAnnounceNote);
                 updAnnounceNote = note;
@@ -3957,7 +3970,7 @@ public class MainActivity extends Activity {
         Ui.say(freshTitle, t("새 버전 ", "New version ") + v);
         final boolean waiting = Update.waiting();
         final Update.Snapshot snap = Update.snapshot();  // v0.5.4: percent and try number from one immutable read
-        final String downloading = Lang.f("s_update_downloading", Math.max(0, snap.percent), Math.max(1, snap.attempt));
+        final String downloading = progressText(snap);
         final String installLine = Update.installResultLine();  // v0.4.6: the last install result (success/cancel/refused/failure)
         final String downloadLine = Update.downloadHistoryBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend (home card has no filter chips)
         // v0.5.5: the progress line is its own polite live region; the note keeps the hint, history and install result.

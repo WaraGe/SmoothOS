@@ -433,11 +433,37 @@ final class UpdateFeed {
     static int announceBucket(long done, long total) {
         final long d = Math.max(0L, done);
         if (total > 0L) {
-            final long p = d >= total ? 100L : Math.min(100L, d * 100L / total);
-            return (int) Math.min(10L, p / ANNOUNCE_PERCENT_STEP);
+            // v0.5.6 audit: done * 100 can overflow a long for a huge `done` (Long.MAX_VALUE gave a negative bucket);
+            // the ratio falls back to floating point when the multiplication would wrap, and the result stays 0..10.
+            final long p = d >= total ? 100L
+                    : (d <= Long.MAX_VALUE / 100L ? d * 100L / total : (long) ((double) d * 100.0 / (double) total));
+            return (int) Math.max(0L, Math.min(10L, Math.max(0L, p) / ANNOUNCE_PERCENT_STEP));
         }
         final long mb = d / ANNOUNCE_BYTE_STEP;
         return (int) Math.max(0L, Math.min((long) ANNOUNCE_MAX_MB, mb));
+    }
+
+    /**
+     * v0.5.6: compact decimal download size for the chunked progress line (KB/MB/GB/TB, never binary units):
+     * "0 B", "999 B", "621 KB", "1.2 MB", "209.7 MB". Below 1 MB KB is a whole number (rounded; 999,500 B and up
+     * promote to "1.0 MB" instead of printing "1000 KB"), MB and above keep one decimal. A negative count (unknown)
+     * reads as 0 B so the card never shows a negative size.
+     */
+    static String progressSize(long bytes) {
+        final long b = Math.max(0L, bytes);
+        if (b < 1_000L) return b + " B";
+        if (b < 1_000_000L) {
+            final long kb = Math.round(b / 1000.0);
+            if (kb < 1000L) return kb + " KB";
+        }
+        double v = b / 1_000_000.0;
+        final String[] units = {"MB", "GB", "TB"};
+        int u = 0;
+        while (u < units.length - 1 && Math.round(v * 10.0) >= 10_000L) {
+            v /= 1000.0;
+            ++u;
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f %s", v, units[u]);
     }
 
     /** v0.5.4: end-of-body marker handed from the body reader helper to the download thread. */
@@ -626,6 +652,15 @@ final class UpdateFeed {
          */
         default void atBucket(int percent, int attempt, int bucket) {
             at(percent, attempt);
+        }
+
+        /**
+         * v0.5.6: every 64 KB chunk written, with the bytes written so far and the declared Content-Length
+         * (0 or negative when the server sent none — a chunked response), plus the current announcement bucket.
+         * Lets the card show the real received size instead of a fake 0% when the total is unknown. The default is
+         * a no-op so listeners written before v0.5.6 are unaffected.
+         */
+        default void atBytes(long done, long total, int attempt, int bucket) {
         }
     }
 
@@ -873,6 +908,9 @@ final class UpdateFeed {
                         final int bucket = announceBucket(n, declared);
                         final boolean pChanged = declared > 0L && p != last;
                         final boolean bucketChanged = bucket != lastBucket;
+                        // v0.5.6: every 64 KB chunk hands over the bytes received and the declared total, so a
+                        // chunked (no Content-Length) download can show its real decimal size instead of 0%.
+                        if (progress != null) progress.atBytes(n, declared, d.attempts, bucket);
                         if (pChanged || bucketChanged) {
                             if (pChanged) last = p;
                             if (bucketChanged) lastBucket = bucket;
@@ -1006,9 +1044,24 @@ final class UpdateFeed {
                     break;
                 }
                 final int attempt = t;
+                // v0.5.6 audit: the v0.5.5 wrapper only implemented at(), so atBucket / atBytes fell to the default
+                // methods and the TalkBack bucket and byte count were dropped on the real retry path. Forward all
+                // three callbacks with this try's attempt number.
+                final Progress attemptProgress = progress == null ? null : new Progress() {
+                    @Override public void at(int percent, int ignored) {
+                        progress.at(percent, attempt);
+                    }
+
+                    @Override public void atBucket(int percent, int ignored, int bucket) {
+                        progress.atBucket(percent, attempt, bucket);
+                    }
+
+                    @Override public void atBytes(long done, long total, int ignored, int bucket) {
+                        progress.atBytes(done, total, attempt, bucket);
+                    }
+                };
                 final Download one = downloadApk(url, part, maxBytes, wantSha, wait, maxHops, open, rule, refused,
-                        progress == null ? null : (percent, ignored) -> progress.at(percent, attempt), space,
-                        deadlineNanos, c);
+                        attemptProgress, space, deadlineNanos, c);
                 out.attempts = t;
                 if (one.ok) {
                     out.ok = true;

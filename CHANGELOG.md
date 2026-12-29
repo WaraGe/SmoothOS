@@ -1,5 +1,42 @@
 # 변경 내역
 
+## 0.5.6 (2026-12-29)
+
+`v0.5.5` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 56). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 크기 모름(chunked) 받기 진행 — 0% 대신 실제 받은 크기(십진 `1.2 MB 받는 중`) (`UpdateFeed`, `Update`, `MainActivity`, `Lang`)
+
+- **`Progress.atBytes(done, total, attempt, bucket)`:** 64 KB 조각을 쓸 때마다 받은 바이트 수와 선언된 `Content-Length`(없으면 0 이하)를 넘기는 default no-op 메서드를 더했고, `downloadApk`가 매 조각마다 부릅니다. `at` / `atBucket`과 v0.5.5의 버킷 규칙은 그대로입니다.
+- **`UpdateFeed.progressSize(bytes)`:** 십진 `KB`/`MB`/`GB`/`TB`만 쓰는 compact 표기 — `0 B`, `999 B`, `621 KB`, `999 KB`, `1.0 MB`(999,500 B 이상 승격), `1.2 MB`, `209.7 MB`, `1.0 GB`, `1.0 TB`. 음수는 `0 B`, `MiB`/`KiB` 없음.
+- **`Update.Snapshot`의 `bytes`·`total`:** `setProgress(percent, attempt, bucket, bytes, total)`로 한 번에 쓰고, 재시도 시작 시 `0 / 0` 초기화, 유휴(-1)면 지웁니다. `shownPercent(done, total)`은 `Long.MAX_VALUE / 100` 가드로 넘침 없는 0..99%.
+- **카드 문구(`MainActivity.progressText`):** 크기를 알면 `받는 중 N% (시도 M)`, 모르면 새 `s_update_downloading_bytes`(`%1$s 받는 중 (시도 %2$d)`)로 `1.2 MB 받는 중 (시도 1)`처럼 표시합니다. 100% 완료는 `받는 중 100%`. 업데이트 카드 진행 줄·확인 버튼 설명·홈 `freshBusy` 모두 같은 헬퍼.
+- **TalkBack:** contentDescription은 v0.5.5대로 새 버킷(10% / 1 MB)에서만 바뀌며, chunked에서도 그 문구가 실제 받은 크기를 담습니다.
+
+### ② `digest-disagree` vs `sha256 mismatch` 구분 라벨 (`UpdateHistory`, `Lang`)
+
+- **`shaApiSummaryLine(apiDigest, checksumAsset)` + `s_dl_detail_sha_api`:** API digest와 `.sha256` 자산이 어긋난 `digest-disagree` 상세에 `API 다이제스트 01234567… · 체크섬 fedcba98…`(6개 언어)을 붙입니다. `sha256 mismatch`는 기존 `SHA 기대 … · 실제 …`(`s_dl_detail_sha`) 그대로입니다. 마스킹(표시 8자·저장 16자)과 한쪽이 없으면 줄을 넣지 않는 규칙은 같습니다.
+- **`s_upd_short_digest`:** `reasonLabel("digest-disagree")`가 `API 다이제스트 불일치`를 돌려줘 상세 제목·요약이 `체크섬 불일치`와 구분됩니다. `reasonText`(카드 문장)는 그대로입니다.
+
+### ③ 교차 패치 (`PadGuard v0.3.8` · `PadCTS v1.3.16`)
+
+- **`UpdateHistory.wholeElapsed(String)`:** 저장된 경과 시간 `ms`는 숫자만의 JSON 정수 리터럴(`0`..`3600000`)만 인정합니다 — `1e3`·`1E3`·`1e300`·`1.9`·`+5`·문자열은 모두 `-1`. `parseDownloads`가 이 검사를 거치고 기록 자체는 유지합니다.
+- **받기 통계 한 줄:** `최근 받기 3건 중 성공 1건 (33%) · 평균 189 ms`(6개 언어) 회귀 검사 추가.
+- **아이콘·터치:** `ic_info_outline.xml` 원형 `ⓘ`/`ic_close.xml` `×`, 48 dp 아코디언 헤더 행 전체 탭·`ⓘ` 48 dp 버튼 유지(`v056` 소스 계약).
+- **실제 GitHub 302 `Location` 통과 라이브 검증 유지** (아래 검증 참고).
+
+### ④ 심층 감사
+
+- **TalkBack 버킷이 실제 경로에서 버려지던 버그 수정 (`UpdateFeed.downloadWithRetries`):** v0.5.5 래퍼 `(percent, ignored) -> progress.at(percent, attempt)`가 `atBucket`·`atBytes`를 기본 메서드로 떨어뜨려 실제 경로(`Update.install → prepareApk → downloadWithRetries → downloadApk`)에서 `Update.Snapshot.bucket`이 `-1`에 머물던 문제를 `attemptProgress` 익명 클래스(at·atBucket·atBytes 모두 포워딩, 시도 번호 부착)로 수정했습니다. `UpdateFeedTest` 회귀: `downloadWithRetries`를 거친 chunked 1.5 MB에서 버킷 `[0, 1]`, 마지막 `done=1,500,000`, 시도 번호 1.
+- **`announceBucket` 정수 넘침:** `d * 100L`이 `Long.MAX_VALUE` 근처에서 음수로 넘어가 음수 버킷이 되던 문제를 가드·double 비율·0..10 클램프로 수정(50% of 1e18 → 5).
+- **해외 ColorOS 17 / OPD2515 동향(2026-12-29 23:xx KST):** 상류 qoqoqi `2eb63c9`(2026-12-27)·PR #68·#66·#55·릴리스 `engine-ayn-5`/`engine-3`/`v0.25` 변동 없음. `xizt159/LTPO-X-COS` `7b0a167`(PR #44, 22:41 KST)·v1.0.5는 v0.5.5 확인 이후 그대로이며 나머지 저장소(tryptz `999feda`·OShin `252c35a` v17.1.3955·ColorX `35bc25f` v1.1·Macyear `162e84d`·dsk66625 `b76df70`·OneOS `9c8fb94` v0.5.79·SmoothNya `a6c1b30` v2.1.0·Framely `8c216c0` v1.0.12·LSFG4-Android `ac113a0` v0.1.6-dev15·Lkxuii `384270f` v2.5·Kangmori `7ba9b37` v1.3.2)도 변동 없습니다. OPD2515 전용 새 자료는 없었습니다.
+
+## 검증
+
+(검증 결과는 릴리스 후 이 절에 기록합니다.)
+
+
 ## 0.5.5 (2026-12-29)
 
 `v0.5.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 55). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

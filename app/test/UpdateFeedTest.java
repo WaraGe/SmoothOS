@@ -1742,6 +1742,106 @@ public class UpdateFeedTest {
                         "v0.5.5 the unknown-size buckets step at 1 MB with no percent: " + bucket55u);
                 is(at55u.size(), 0, "v0.5.5 an unknown-size body never reports a percent step");
             }
+
+            // 21) v0.5.6: chunked progress bytes (atBytes / progressSize), announceBucket overflow guard, and
+            // downloadWithRetries forwarding atBucket + atBytes (the v0.5.5 wrapper dropped both)
+            is(UpdateFeed.progressSize(-5L), "0 B", "v0.5.6 a negative byte count reads as 0 B");
+            is(UpdateFeed.progressSize(0L), "0 B", "v0.5.6 0 bytes");
+            is(UpdateFeed.progressSize(999L), "999 B", "v0.5.6 below 1 KB stays bytes");
+            is(UpdateFeed.progressSize(1000L), "1 KB", "v0.5.6 1,000 B is 1 KB (whole number)");
+            is(UpdateFeed.progressSize(999_499L), "999 KB", "v0.5.6 999,499 B is 999 KB");
+            is(UpdateFeed.progressSize(999_500L), "1.0 MB", "v0.5.6 999,500 B promotes to 1.0 MB instead of 1000 KB");
+            is(UpdateFeed.progressSize(1_000_000L), "1.0 MB", "v0.5.6 1 MB is decimal 1.0 MB");
+            is(UpdateFeed.progressSize(1_200_000L), "1.2 MB", "v0.5.6 1,200,000 B is 1.2 MB");
+            is(UpdateFeed.progressSize(1_048_576L), "1.0 MB", "v0.5.6 1 MiB is shown as decimal 1.0 MB, not 1.0 MiB");
+            is(UpdateFeed.progressSize(209_715_200L), "209.7 MB", "v0.5.6 the 200 MiB APK bound is 209.7 MB in decimal");
+            is(UpdateFeed.progressSize(999_950_000L), "1.0 GB", "v0.5.6 999.95 MB rounds up to 1.0 GB");
+            is(UpdateFeed.progressSize(1_000_000_000_000L), "1.0 TB", "v0.5.6 1e12 B is 1.0 TB");
+            for (long b : new long[]{0L, 999L, 1000L, 1_200_000L, 209_715_200L, 1_000_000_000_000L}) {
+                final String ps = UpdateFeed.progressSize(b);
+                yes(!ps.contains("iB") && !ps.contains("KiB") && !ps.contains("MiB"), "v0.5.6 progressSize never uses binary units: " + ps);
+            }
+            // overflow guard: Long.MAX_VALUE * 100 wrapped to a negative percent and a negative bucket before
+            is(UpdateFeed.announceBucket(Long.MAX_VALUE, 1_000_000L), 10, "v0.5.6 announceBucket: Long.MAX_VALUE of 1 MB is bucket 10");
+            is(UpdateFeed.announceBucket(500_000_000_000_000_000L, 1_000_000_000_000_000_000L), 5, "v0.5.6 announceBucket: 50% of a 1e18 total is bucket 5 even though done * 100 would overflow a long");
+            is(UpdateFeed.announceBucket(Long.MAX_VALUE, Long.MAX_VALUE), 10, "v0.5.6 announceBucket: done == total is bucket 10");
+            is(UpdateFeed.announceBucket(1L, 1_000_000L), 0, "v0.5.6 announceBucket: 1 byte of 1 MB is bucket 0");
+            yes(UpdateFeed.announceBucket(500_000_000_000_000_000L, 1_000_000_000_000_000_000L) >= 0, "v0.5.6 announceBucket never returns a negative bucket");
+            final int[] dflt56 = {0};
+            final UpdateFeed.Progress def56 = (percent, attempt) -> dflt56[0]++;
+            def56.atBytes(123_456L, 0L, 1, 0);
+            is(dflt56[0], 0, "v0.5.6 the default atBytes is a no-op so older listeners are unaffected");
+
+            try (Rig rig56 = new Rig()) {
+                final java.io.File part56 = rig56.fs.file("SmoothOS-9.9.9.apk.part");
+                // chunked 1.5 MB: atBytes on every 64 KB read with total <= 0; legacy atBucket still 0 and 1
+                final String huge56 = "A".repeat(1_500_000);
+                s.onChunked("/safe/apk/v56huge.apk", 200, huge56);
+                final List<String> bytes56 = new ArrayList<>(), bucket56 = new ArrayList<>(), pct56 = new ArrayList<>();
+                final UpdateFeed.Progress pr56 = new UpdateFeed.Progress() {
+                    @Override public void at(int percent, int attempt) { pct56.add(percent + "@" + attempt); }
+                    @Override public void atBucket(int percent, int attempt, int bucket) { bucket56.add(bucket + ":" + percent + "@" + attempt); }
+                    @Override public void atBytes(long done, long total, int attempt, int bucket) { bytes56.add(done + "/" + total + "@" + attempt + "#" + bucket); }
+                };
+                final UpdateFeed.Download chunk56 = UpdateFeed.downloadApk(base + "/safe/apk/v56huge.apk", part56, 2_000_000, null,
+                        15000, 5, UpdateFeedTest::open, rule, "refused", pr56);
+                is(chunk56.why, "integrity", "v0.5.6 the 1.5 MB chunked fixture downloads fully and is rejected as not an APK");
+                yes(bytes56.size() >= 20, "v0.5.6 atBytes is called on every 64 KB read (at least 20 for 1.5 MB): " + bytes56.size());
+                long prevDone = 0L;
+                boolean mono56 = true, total56 = true, att56 = true;
+                int lastB56 = -1;
+                boolean b56 = true;
+                for (String e : bytes56) {
+                    final long d = Long.parseLong(e.substring(0, e.indexOf('/')));
+                    if (d <= prevDone) mono56 = false;
+                    prevDone = d;
+                    if (!e.contains("/-1@1#")) total56 = false;
+                    final int b = Integer.parseInt(e.substring(e.indexOf('#') + 1));
+                    if (b < lastB56) b56 = false;
+                    lastB56 = b;
+                }
+                yes(mono56, "v0.5.6 atBytes done grows strictly on every chunk: " + bytes56.get(0) + " ... " + bytes56.get(bytes56.size() - 1));
+                yes(total56, "v0.5.6 a chunked response reports total <= 0 on every atBytes call");
+                is(prevDone, 1_500_000L, "v0.5.6 the last atBytes done is the whole 1,500,000 byte body");
+                yes(b56 && bytes56.get(0).endsWith("#0") && lastB56 == 1, "v0.5.6 atBytes buckets are non-decreasing 0..1: " + lastB56);
+                is(bucket56.size(), 2, "v0.5.6 legacy atBucket still fires only for the two 1 MB buckets: " + bucket56);
+                yes(bucket56.get(0).startsWith("0:0@1") && bucket56.get(1).startsWith("1:0@1"), "v0.5.6 legacy unknown-size buckets keep percent 0: " + bucket56);
+                is(pct56.size(), 0, "v0.5.6 a chunked body never reports a fake percent step");
+
+                // known Content-Length: atBytes carries the declared total and the final bucket 10
+                final String big56 = "A".repeat(1_048_576);
+                s.on("/safe/apk/v56big.apk", 200, null, big56);
+                final List<String> kb56 = new ArrayList<>();
+                final UpdateFeed.Progress pr56k = new UpdateFeed.Progress() {
+                    @Override public void at(int percent, int attempt) { }
+                    @Override public void atBytes(long done, long total, int attempt, int bucket) { kb56.add(done + "/" + total + "@" + attempt + "#" + bucket); }
+                };
+                UpdateFeed.downloadApk(base + "/safe/apk/v56big.apk", part56, 2_000_000, null, 15000, 5,
+                        UpdateFeedTest::open, rule, "refused", pr56k);
+                yes(kb56.size() >= 16, "v0.5.6 a known 1 MB body reports atBytes at least 16 times: " + kb56.size());
+                is(kb56.get(0), "65536/1048576@1#0", "v0.5.6 first known-size chunk carries the declared total and bucket 0: " + kb56.get(0));
+                is(kb56.get(kb56.size() - 1), "1048576/1048576@1#10", "v0.5.6 last known-size chunk is the total with bucket 10: " + kb56.get(kb56.size() - 1));
+
+                // downloadWithRetries must forward atBucket and atBytes with this try's attempt number
+                final List<Integer> rwBuckets56 = new ArrayList<>();
+                final List<Long> rwDone56 = new ArrayList<>();
+                final List<Integer> rwAtt56 = new ArrayList<>();
+                final UpdateFeed.Progress rw56 = new UpdateFeed.Progress() {
+                    @Override public void at(int percent, int attempt) { }
+                    @Override public void atBucket(int percent, int attempt, int bucket) { rwBuckets56.add(bucket); }
+                    @Override public void atBytes(long done, long total, int attempt, int bucket) { rwDone56.add(done); rwAtt56.add(attempt); }
+                };
+                final UpdateFeed.Download rwGot56 = UpdateFeed.downloadWithRetries(base + "/safe/apk/v56huge.apk", part56, 2_000_000,
+                        null, 1, 15000, 5, UpdateFeedTest::open, rule, "refused", rw56, null, ms -> { });
+                is(rwGot56.why, "integrity", "v0.5.6 the retry-path chunked fixture downloads and is rejected as not an APK");
+                is(rwBuckets56.size(), 2, "v0.5.6 downloadWithRetries forwards atBucket to the caller (was dropped in v0.5.5): " + rwBuckets56);
+                yes(rwBuckets56.size() == 2 && rwBuckets56.get(0) == 0 && rwBuckets56.get(1) == 1,
+                        "v0.5.6 forwarded buckets are 0 then 1: " + rwBuckets56);
+                yes(!rwDone56.isEmpty() && rwDone56.get(rwDone56.size() - 1) == 1_500_000L,
+                        "v0.5.6 downloadWithRetries forwards atBytes up to the whole body: " + (rwDone56.isEmpty() ? 0 : rwDone56.get(rwDone56.size() - 1)));
+                yes(!rwAtt56.isEmpty() && rwAtt56.get(rwAtt56.size() - 1) == 1 && rwAtt56.get(0) == 1,
+                        "v0.5.6 the forwarded callbacks carry the try number (1), not a stale attempt");
+            }
         }
         System.out.println("update feed ok (" + checks + " checks)");
     }

@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.5";
+    static final String VERSION = "0.5.6";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -60,11 +60,24 @@ public class Update extends JobService {
          * does not read out every percent step.
          */
         final int bucket;
+        /**
+         * v0.5.6: bytes written to the .part so far (0 when a download starts, -1 when idle) and the declared
+         * Content-Length (<= 0 when the server sent none — a chunked response). The card shows the decimal bytes
+         * received instead of 0% while the total is unknown.
+         */
+        final long bytes, total;
 
         Snapshot(int percent, int attempt, int bucket) {
+            this(percent, attempt, bucket, -1L, -1L);
+        }
+
+        /** v0.5.6: progress with the received byte count and the declared Content-Length in one immutable write. */
+        Snapshot(int percent, int attempt, int bucket, long bytes, long total) {
             this.percent = percent;
             this.attempt = attempt;
             this.bucket = bucket;
+            this.bytes = bytes;
+            this.total = total;
         }
     }
 
@@ -80,15 +93,44 @@ public class Update extends JobService {
      * v0.5.4: the only way the worker publishes progress — both fields change together.
      * v0.5.5: keeps the announcement bucket of the current snapshot while a download is active and resets it to -1
      * when the progress goes idle (percent < 0), so the next download announces from its first bucket again.
+     * v0.5.6: also keeps the received bytes / declared total while active and drops them when idle.
      */
     private static void setProgress(int percent, int attempt) {
         final Snapshot prev = snapshot();
-        snapshot = new Snapshot(percent, attempt, percent < 0 ? -1 : prev.bucket);
+        if (percent < 0) {
+            snapshot = new Snapshot(-1, attempt, -1);
+            return;
+        }
+        snapshot = new Snapshot(percent, attempt, prev.bucket, prev.bytes, prev.total);
     }
 
-    /** v0.5.5: progress and the TalkBack announcement bucket in one immutable write. */
+    /**
+     * v0.5.5: progress and the TalkBack announcement bucket in one immutable write.
+     * v0.5.6: going idle clears the bytes / total; the first active publish after idle starts a fresh count
+     * (0 bytes, unknown total until the first chunk says otherwise).
+     */
     private static void setProgress(int percent, int attempt, int bucket) {
-        snapshot = new Snapshot(percent, attempt, bucket);
+        if (percent < 0) {
+            snapshot = new Snapshot(-1, attempt, -1);
+            return;
+        }
+        final Snapshot prev = snapshot();
+        final boolean fresh = prev.percent < 0;
+        snapshot = new Snapshot(percent, attempt, bucket, fresh ? 0L : prev.bytes, fresh ? 0L : prev.total);
+    }
+
+    /** v0.5.6: progress with the received byte count and the declared Content-Length (<= 0 when unknown). */
+    private static void setProgress(int percent, int attempt, int bucket, long bytes, long total) {
+        snapshot = new Snapshot(percent, attempt, bucket, bytes, total);
+    }
+
+    /** v0.5.6: 0..99 percent of a known total, 0 when the total is unknown (a chunked response). Overflow-safe. */
+    private static int shownPercent(long done, long total) {
+        if (total <= 0L) return 0;
+        final long d = Math.max(0L, done);
+        final long p = d >= total ? 99L
+                : (d <= Long.MAX_VALUE / 100L ? d * 100L / total : (long) ((double) d * 100.0 / (double) total));
+        return (int) Math.max(0L, Math.min(99L, p));
     }
     /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
     static volatile Thread downloadWorker;
@@ -762,6 +804,12 @@ public class Update extends JobService {
                                 // v0.5.5: progress together with its TalkBack announcement bucket (10% / 1 MB)
                                 if (!cancelRequested) setProgress(p, a, bucket);
                             }
+
+                            @Override public void atBytes(long done, long total, int a, int bucket) {
+                                // v0.5.6: bytes received and the declared Content-Length on every 64 KB chunk; a
+                                // chunked response has total <= 0 and the card shows the decimal received size.
+                                if (!cancelRequested) setProgress(shownPercent(done, total), a, bucket, done, total);
+                            }
                         },
                         new UpdateFeed.Retry() {
                             @Override public void waiting(int a, String why, long pause) {
@@ -773,7 +821,7 @@ public class Update extends JobService {
 
                             @Override public void retrying(int retry, int total, String why, long pause) {
                                 if (!cancelRequested) {  // v0.5.3: the retry notice (retry 1/2) instead of the raw reason
-                                    setProgress(0, retry + 1);
+                                    setProgress(0, retry + 1, -1, 0L, 0L);  // v0.5.6: a retry starts again from 0 bytes
                                     problem = Lang.f("s_dl_retry_notice", retry, total);
                                 }
                             }

@@ -702,3 +702,15 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **해외 동향(2026-12-29 23시대 KST):** 상류 qoqoqi `2eb63c9`(2026-12-27)·PR #68·#66·#55·릴리스 변동 없음. **xizt159/LTPO-X-COS `7b0a167`(PR #44, 2026-12-29 22:41 KST, "optimize app, reduce background work, refactor UI and code")** 새 커밋, 릴리스는 v1.0.5 그대로. 나머지 저장소(tryptz `999feda`, OShin v17.1.3955, ColorX v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS v0.5.79, SmoothNya v2.1.0, Framely v1.0.12, LSFG4-Android v0.1.6-dev15, Lkxuii v2.5, Kangmori v1.3.2) 변동 없음. `Stefan-Atanasov/pipa-cos17-port` v13(2026-12-18)의 OPPO donor는 OPD2515 `17.0.1.201(CN01)` 그대로.
 - **회귀:** `VrrTest v055`(25,202검사), `UpdateFeedTest` 536검사, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204.
 - **v0.5.5 미검증:** JVM 검사·소스 계약·라이브 프로브 기준이며 OPD2515 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.6 (2026-12-29): chunked 받기 진행(십진 수신 크기)·digest-disagree 별도 라벨·wholeElapsed 검증·TalkBack 버킷 전달 누락 수정·심층 감사
+
+- **chunked 진행 (`UpdateFeed.Progress.atBytes`·`progressSize`·`Update.Snapshot` bytes/total·`MainActivity.progressText`):** `Content-Length` 없는 응답은 0% 대신 매 64 KB 조각의 십진 수신 크기(`1.2 MB 받는 중 (시도 1)`, `s_update_downloading_bytes`, 6개 언어)를 카드·확인 버튼·홈 줄에 표시하고, TalkBack contentDescription은 1 MB 버킷마다 그 크기로 갱신됩니다. `progressSize`는 `B`/`KB`(정수)/`MB` 이상(소수 1자리)의 십진 표기만 씁니다(`MiB`/`KiB` 없음, 999,500 B 이상은 `1.0 MB` 승격).
+- **`digest-disagree` 라벨 분리 (`UpdateHistory.shaApiSummaryLine`·`s_dl_detail_sha_api`·`s_upd_short_digest`):** API digest와 `.sha256` 자산이 어긋난 실패는 `API 다이제스트 01234567… · 체크섬 fedcba98…`로, `sha256 mismatch`는 기존 `SHA 기대 … · 실제 …`(`s_dl_detail_sha`)로 구분하고, 상세 제목·요약 라벨(`reasonLabel`)도 `API 다이제스트 불일치`와 `체크섬 불일치`로 나눴습니다.
+- **교차 패치 (`PadGuard v0.3.8`·`PadCTS v1.3.16`):** `wholeElapsed`가 저장된 `ms`를 숫자만의 정수 리터럴로만 인정(`1e3`·`1.9`·`+5`·문자열 → `-1`), `downloadStatsLine` 한 줄(`최근 받기 3건 중 성공 1건 (33%) · 평균 189 ms`) 고정, `ic_info_outline.xml` 원형 ⓘ/`×`·48dp 아코디언 헤더 행 전체 탭 유지.
+- **심층 감사:** `downloadWithRetries`의 v0.5.5 래퍼 람다가 `atBucket`·`atBytes`를 버려 실제 경로에서 TalkBack 버킷이 전달되지 않던 문제를 `attemptProgress` 익명 `Progress`로 수정. `announceBucket`의 `d*100` 넘침(음수 버킷)을 가드·double 비율·0..10 클램프로 수정. `Update.shownPercent`도 같은 가드.
+- **해외 동향(2026-12-29 23:xx KST 재확인 — 변동 없음):** 상류 qoqoqi `2eb63c9`(2026-12-27)·열린 PR 3개(#68·#66·#55)·릴리스 `engine-ayn-5`(프리릴리스)/`engine-3`/`v0.25`. `xizt159/LTPO-X-COS` `7b0a167`(PR #44, 22:41 KST, v1.0.5 유지). tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2. OPD2515 전용 새 자료 없음.
+- **회귀:** `VrrTest v056`(25,470검사 — 25,202 → +268), `UpdateFeedTest` 577검사(536 → +41), `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 13,997참조 · 157클래스), 6개 언어 448문장 · `44 plans equal`.
+- **v0.5.6 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.
