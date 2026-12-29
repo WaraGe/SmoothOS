@@ -14,7 +14,10 @@ import java.nio.charset.StandardCharsets;
  *  2. {@link #fetchSha} — the .sha256 asset request through the same loop and {@link #parseSha256}, a linear
  *     scan for a whole 64-hex SHA-256 token (never a regex);
  *  3. {@link #notesCollapsible} / {@link #notesSummary} / {@link #notesFull} — the collapsed one-line release-note
- *     summary and the expandable full notes (markdown stripped, controls escaped out, surrogate-safe caps).
+ *     summary and the expandable full notes (markdown stripped, controls escaped out, surrogate-safe caps);
+ *  4. v0.4.4: {@link #fetchEngine} — the engine DLL download shared with Packs.fetch: the same Redirects.follow
+ *     loop (302 to release-assets.githubusercontent.com), a bounded read (never more than maxBytes), the SHA-256
+ *     of the received bytes and the published .sha256 asset checked through {@link #fetchShaOrNull}.
  * Update (Android) keeps only the preferences, the connection opener and the download/install handoff.
  */
 final class UpdateFeed {
@@ -24,6 +27,8 @@ final class UpdateFeed {
     static final int NOTES_FULL_MAX_CHARS = Vrr.NOTES_FULL_MAX_CHARS;
     /** The release JSON body and the checksum text are read with these caps. */
     static final int MAX_JSON = 1 << 20, MAX_SHA = 4096;
+    /** v0.4.4: the largest APK / engine file accepted (200 MiB, the same bound Update.MAX_APK enforces on a download). */
+    static final long MAX_APK = Vrr.MAX_APK_BYTES;
 
     /**
      * What one release API answer says. `why` is "" on success, else the same short reason Update used to record
@@ -120,13 +125,17 @@ final class UpdateFeed {
         return r;
     }
 
-    /** The positive decimal `size` of one asset node, or 0 when missing, non-numeric or out of range. */
+    /**
+     * The positive decimal `size` of one asset node, or 0 when missing, non-numeric or out of range.
+     * v0.4.4 audit: a GitHub JSON size that is 0, negative, over Long.MAX_VALUE or larger than MAX_APK (200 MiB) is
+     * refused (0) — a release asset is never bigger than that, and the dialog must not print an absurd size.
+     */
     private static long sizeOf(Vrr.Node asset) {
         final Vrr.Node n = asset.obj.get("size");
         if (n == null || n.kind != 'n' || n.num == null || n.num.isEmpty()) return 0L;
         try {
             final long v = Long.parseLong(n.num);
-            return v > 0L ? v : 0L;
+            return v > 0L && v <= MAX_APK ? v : 0L;
         } catch (NumberFormatException e) {
             return 0L;
         }
@@ -179,6 +188,128 @@ final class UpdateFeed {
             return "";
         } finally {
             if (h != null) h.disconnect();
+        }
+    }
+
+    /**
+     * v0.4.4: what an engine DLL download gives back. `size` and `sha256` describe the bytes that were really
+     * received (when they arrived); `shaListed` is true when a published checksum was found and matched; `why` is ""
+     * on success, else a short reason ("url", "HTTP 404", "too large: N", "too large", "checksum",
+     * "sha256 mismatch", or an exception's class name with its message).
+     */
+    static final class Engine {
+        byte[] dll;
+        long size;
+        String sha256 = "", why = "";
+        boolean shaListed, shaMatched;
+
+        boolean ok() {
+            return why.isEmpty() && dll != null;
+        }
+    }
+
+    /**
+     * v0.4.4 (cross-patch with the engine-card size / signature summary): the engine DLL download through the same
+     * shared redirect loop as the APK download (first URL and every hop validated by `rule` — so the 302 to
+     * release-assets.githubusercontent.com is followed under Vrr.downloadUrl), read with a hard `maxBytes` cap
+     * before anything is kept, hashed locally, and compared with the published checksum when `shaUrl` answers with
+     * one (through {@link #fetchShaOrNull}: 404 means the release publishes none, any other failure or an unusable
+     * digest is refused as "checksum", a different digest as "sha256 mismatch").
+     */
+    static Engine fetchEngine(String dllUrl, String shaUrl, int maxBytes, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused) {
+        final Engine e = new Engine();
+        if (dllUrl == null || dllUrl.isEmpty() || maxBytes <= 0) {
+            e.why = "url";
+            return e;
+        }
+        HttpURLConnection h = null;
+        try {
+            h = Redirects.follow(dllUrl, wait, maxHops, open, rule, refused);
+            final int code = h.getResponseCode();
+            if (code != 200) {
+                e.why = "HTTP " + code;
+                return e;
+            }
+            final long declared = h.getContentLengthLong();
+            if (declared > maxBytes) {
+                e.why = "too large: " + declared;
+                return e;
+            }
+            final byte[] data;
+            try (InputStream in = h.getInputStream()) {
+                final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                final byte[] b = new byte[65536];
+                int k;
+                while ((k = in.read(b)) > 0) {
+                    if (out.size() + (long) k > maxBytes) {
+                        e.why = "too large";
+                        return e;
+                    }
+                    out.write(b, 0, k);
+                }
+                data = out.toByteArray();
+            }
+            e.size = data.length;
+            e.sha256 = sha256Hex(data);
+            if (shaUrl != null && !shaUrl.isEmpty()) {
+                final String listed = fetchShaOrNull(shaUrl, wait, maxHops, open, rule, refused);
+                if (listed != null) {
+                    if (listed.isEmpty()) {
+                        e.why = "checksum";
+                        return e;
+                    }
+                    e.shaListed = true;
+                    if (!listed.equals(e.sha256)) {
+                        e.why = "sha256 mismatch";
+                        return e;
+                    }
+                    e.shaMatched = true;
+                }
+            }
+            e.dll = data;
+            return e;
+        } catch (Exception ex) {
+            final String m = ex.getMessage();
+            e.why = m == null || m.isEmpty() ? ex.getClass().getSimpleName() : ex.getClass().getSimpleName() + ": " + m;
+            return e;
+        } finally {
+            if (h != null) h.disconnect();
+        }
+    }
+
+    /**
+     * v0.4.4: like {@link #fetchSha} but tells "no checksum published" apart from "checksum failed": null when the
+     * checksum URL answers HTTP 404 (nothing listed); "" when the reply is another error, unreadable or holds no
+     * whole 64-hex token; otherwise the lower-case digest.
+     */
+    static String fetchShaOrNull(String url, int wait, int maxHops, Redirects.Open open, Redirects.Rule rule, String refused) {
+        if (url == null || url.isEmpty()) return "";
+        HttpURLConnection h = null;
+        try {
+            h = Redirects.follow(url, wait, maxHops, open, rule, refused);
+            final int code = h.getResponseCode();
+            if (code == 404) return null;
+            if (code != 200) return "";
+            try (InputStream in = h.getInputStream()) {
+                return parseSha256(new String(read(in, MAX_SHA), StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (h != null) h.disconnect();
+        }
+    }
+
+    /** v0.4.4: lower-case hex SHA-256 of `data` ("" for null or when the algorithm is missing). Pure Java. */
+    static String sha256Hex(byte[] data) {
+        if (data == null) return "";
+        try {
+            final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            final StringBuilder s = new StringBuilder();
+            for (byte x : md.digest(data)) s.append(String.format(java.util.Locale.ROOT, "%02x", x));
+            return s.toString();
+        } catch (Exception e) {
+            return "";
         }
     }
 

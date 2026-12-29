@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
     private Button smoothDocCopy, smoothDocShare, smoothAppSearchClear, smoothPresetClear, smoothPresetPrune;
     private TextView smoothAppSearchNone;
     private TextView smoothAppDraftNote;  // v0.4.3: visible while a kept app-search/filter/sort condition is in effect
+    private TextView smoothAppPkgNote;    // v0.4.4: polite live-region note beside the kept package-name draft
     private Button smoothAppPkgClear;      // v0.4.3: [초안 지우기] beside the package-name box
     private EditText smoothAppSearch;
     private TextView smoothAppPkgBad;  // v0.4.1: inline error under the package-name box (same line as the numeric errors)
@@ -941,7 +942,10 @@ public class MainActivity extends Activity {
         smoothAppSearchNone = Ui.inlineError(this, f2b);
         Ui.gap(smoothAppSearchNone, 4);
         // v0.4.3: visual mark that a kept search/filter/sort draft is in effect (shown while any of them is active).
-        smoothAppDraftNote = Ui.note(this, f2b, Lang.s("s_app_draft_note"), 4);
+        // v0.4.4 audit: created empty with a polite live region — the text is set (and cleared) by updateAppDraftViews so
+        // TalkBack really announces the change (the old constant text made Ui.say a no-op).
+        smoothAppDraftNote = Ui.note(this, f2b, "", 4);
+        smoothAppDraftNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         smoothAppDraftNote.setVisibility(View.GONE);
         // v0.1.2: compact pill filter chips below the search box (전체 / 지정됨 / 미지정 with counts).
         // v0.4.3: the restored choice (from textDrafts) is used — no longer reset to 전체 on every rebuild.
@@ -1015,6 +1019,7 @@ public class MainActivity extends Activity {
         smoothAppPkgClear.setElevation(0);
         Ui.look(smoothAppPkgClear, false);
         smoothAppPkgClear.setContentDescription(Lang.s("s_app_pkg_clear") + " — " + Lang.s("s_app_input"));
+        smoothAppPkgClear.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);  // v0.4.4: state change is spoken
         smoothAppPkgClear.setOnClickListener(v -> {
             textDrafts.remove(TEXT_DRAFT_PKG);
             if (smoothAppPkg != null) smoothAppPkg.setText("");
@@ -1030,6 +1035,11 @@ public class MainActivity extends Activity {
         // error line as the numeric fields at once, and [적용] blocks (never a toast-only rejection).
         smoothAppPkgBad = Ui.inlineError(this, f2b);
         Ui.inlineError(smoothAppPkgBad, Vrr.packageProblem(pkgDraft == null ? "" : pkgDraft));  // v0.4.2: its error line rebuilds
+        // v0.4.4: a polite live-region note while a package-name draft is kept — the [초안 지우기] button appearing or
+        // disappearing is announced through this line (a visibility change alone is not read by TalkBack).
+        smoothAppPkgNote = Ui.note(this, f2b, "", 6);
+        smoothAppPkgNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        smoothAppPkgNote.setVisibility(View.GONE);
         smoothAppPkg.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -1758,14 +1768,20 @@ public class MainActivity extends Activity {
         final boolean query = !Vrr.foldSpaces(appQuery == null ? "" : appQuery).isEmpty();
         final boolean active = query || appFilterSel != Vrr.APP_FILTER_ALL || appSortSel != Vrr.SORT_NAME;
         if (smoothAppDraftNote != null) {
+            // v0.4.4 audit: clear the text while hidden and set it again when active, so the polite live region has a
+            // real text change to announce every time (Ui.say only touches the text when it differs).
             Ui.show(smoothAppDraftNote, active);
-            if (active) Ui.say(smoothAppDraftNote, Lang.s("s_app_draft_note"));
+            Ui.say(smoothAppDraftNote, active ? Lang.s("s_app_draft_note") : "");
         }
         if (smoothAppSearchClear != null) Ui.show(smoothAppSearchClear, active);
         if (smoothAppPkgClear != null) {
             final boolean draft = smoothAppPkg != null && smoothAppPkg.getText() != null
                     && !Vrr.textDraftClean(smoothAppPkg.getText().toString(), Vrr.TEXT_DRAFT_MAX).isEmpty();
             Ui.show(smoothAppPkgClear, draft);
+            if (smoothAppPkgNote != null) {
+                Ui.show(smoothAppPkgNote, draft);
+                Ui.say(smoothAppPkgNote, draft ? Lang.s("s_app_pkg_draft_note") : "");
+            }
         }
     }
 
@@ -2127,9 +2143,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * v0.4.4 audit: copying never crashes the screen — a missing ClipboardManager or a refused setPrimaryClip
+     * (RuntimeException, e.g. a transcript too large for the binder) shows the copy-failed toast instead of
+     * throwing out of the click handler.
+     */
     private void copy(String toast, String text) {
-        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SmoothOS", text));
-        Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+        if (copyToClipboard(text)) Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+        else Toast.makeText(this, Lang.s("s_copy_failed"), Toast.LENGTH_SHORT).show();
+    }
+
+    /** v0.4.4 audit: copies plain text to the system clipboard; false when the service is missing or refuses. */
+    private boolean copyToClipboard(String text) {
+        try {
+            final ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm == null) return false;
+            cm.setPrimaryClip(ClipData.newPlainText("SmoothOS", text == null ? "" : text));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /**
@@ -2795,8 +2828,16 @@ public class MainActivity extends Activity {
         final int state = Packs.stateSnapshot().kind;
         final boolean foreign = p != null && !p.maker.isEmpty();
         final String about = p == null ? "" : t(p.korean, p.english);
+        // v0.4.4: decimal size, locally computed SHA-256 and signature summary of the engine file in use (the digest
+        // is of the exact DLL bytes whose signature was verified; cached per Pack instance in Packs.engineSha()).
+        final String engineSizeText = p == null ? "" : Vrr.formatApkSize(Packs.engineSize());
+        final String engineSha = p == null ? "" : Packs.engineSha();
+        final String engineMeta = engineSizeText.isEmpty() || !Vrr.isSha256Hex(engineSha) ? ""
+                : "\n" + Lang.f("s_engine_meta", engineSizeText, Vrr.shortFingerprint(engineSha),
+                        foreign ? Lang.f("s_engine_sig_custom", Vrr.shortFingerprint(p.maker)) : Lang.s("s_engine_sig_official"));
         Ui.say(engineNow, (foreign ? t("직접 만든 엔진", "Custom engine") : "SmoothEngine " + (p == null ? Packs.builtinNumber() : p.number)) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
                 + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (foreign ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
+                + engineMeta
                 + (recovered.isEmpty() ? "" : "\n" + recovered)
                 + (problem.isEmpty() ? "" : "\n" + problem));
         engineNow.setTextColor(problem.isEmpty() && recovered.isEmpty() && state == Vrr.ENGINE_OK ? Ui.DIM : Ui.WARN);
@@ -3130,8 +3171,13 @@ public class MainActivity extends Activity {
     /**
      * v0.4.3: the new-version dialog. Long release notes collapse to a one-line summary (UpdateFeed.notesSummary)
      * and expand on request (UpdateFeed.notesFull; the open state stays in prefs); short notes never show a toggle.
-     * The APK size in decimal KB/MB (Vrr.formatBytes) and the short signing-key fingerprints of the installed app
+     * The APK size in decimal KB/MB (Vrr.formatApkSize) and the short signing-key fingerprints of the installed app
      * and of a downloaded APK (Vrr.shortFingerprint) sit under the notes.
+     * v0.4.4 (cross-patch with PadCTS v1.3.4 / PayCal v0.4.8 / PadFont v1.3.2): [Open release page], [Copy address]
+     * and [Share] sit in two action rows on wide screens (three buttons in one 600 dp row cut long labels), the
+     * downloaded APK's SHA-256 (Update.pendingApkSha, strict 64-hex through Vrr.isSha256Hex) is shown short with a
+     * collapsible full-digest toggle, and the size line only prints a plausible value (Vrr.formatApkSize: 0,
+     * negative or over MAX_APK_BYTES is hidden).
      */
     private void showUpdateDialog(final String v) {
         final String raw = Link.prefs.getString("latestNotes", "");
@@ -3140,34 +3186,90 @@ public class MainActivity extends Activity {
         final String notes = expanded ? UpdateFeed.notesFull(raw) : UpdateFeed.notesSummary(raw);
         final StringBuilder msg = new StringBuilder(Lang.f("s_update_new", v));
         if (!notes.isEmpty()) msg.append("\n\n").append(notes);
-        final long size = Update.latestApkSize(this);
-        if (size > 0) msg.append("\n").append(Lang.f("s_update_apk_size", Vrr.formatBytes(size)));
+        final String sizeText = Vrr.formatApkSize(Update.latestApkSize(this));
+        if (!sizeText.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_size", sizeText));
         final String fp = Update.installedSigner(this);
         if (!fp.isEmpty()) msg.append("\n").append(Lang.f("s_update_signer", fp));
         final String pendingFp = Update.pendingApkSigner(this, v);
         if (!pendingFp.isEmpty()) msg.append("\n").append(Lang.f("s_update_pending_signer", pendingFp));
+        final String pendingSha = Update.pendingApkSha(this, v);
+        final boolean shaOpen = !pendingSha.isEmpty() && Link.prefs.getBoolean("updateShaOpen", false);
+        if (!pendingSha.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_sha", shaOpen ? pendingSha : Vrr.shortSha(pendingSha)));
+        // v0.4.4: the verified release page of this repository — releasePageUrl falls back to the fixed tag URL, and
+        // every open / copy / share re-checks Vrr.isAllowedReleasePageUrl before touching the browser, clipboard or
+        // share sheet.
+        final String page = Vrr.releasePageUrl(Link.prefs.getString("latestPage", ""), v);
         LinearLayout extra = null;
-        if (collapsible) {
+        final Dialog[] self = new Dialog[1];
+        if (collapsible || !pendingSha.isEmpty() || Vrr.isAllowedReleasePageUrl(page)) {
             extra = Ui.column(this);
-            final Button toggle = Ui.button(this, extra, Lang.s(expanded ? "s_update_notes_less" : "s_update_notes_more"), false);
-            final Dialog[] self = new Dialog[1];
-            toggle.setOnClickListener(w -> {
-                Link.prefs.edit().putBoolean("updateNotesOpen", !expanded).apply();
-                if (self[0] != null) self[0].dismiss();
-                showUpdateDialog(v);
-            });
-            self[0] = Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), extra, Lang.s("s_update_now"), () -> {
-                Link.prefs.edit().putString("popupSeen", v).apply();
-                Update.install(getApplicationContext());
-                refresh();
-            }, Lang.s("s_update_later"));
-            return;
+            if (collapsible) {
+                final Button toggle = Ui.button(this, extra, Lang.s(expanded ? "s_update_notes_less" : "s_update_notes_more"), false);
+                toggle.setOnClickListener(w -> {
+                    Link.prefs.edit().putBoolean("updateNotesOpen", !expanded).apply();
+                    if (self[0] != null) self[0].dismiss();
+                    showUpdateDialog(v);
+                });
+            }
+            if (!pendingSha.isEmpty()) {
+                final Button shaToggle = Ui.button(this, extra, Lang.s(shaOpen ? "s_update_sha_less" : "s_update_sha_more"), false);
+                shaToggle.setOnClickListener(w -> {
+                    Link.prefs.edit().putBoolean("updateShaOpen", !shaOpen).apply();
+                    if (self[0] != null) self[0].dismiss();
+                    showUpdateDialog(v);
+                });
+            }
+            if (Vrr.isAllowedReleasePageUrl(page)) {
+                // v0.4.4: two action rows — [릴리스 페이지 열기] full width above [주소 복사] · [공유]. Three buttons in
+                // one 600 dp tablet row left about 130 dp of text each and cut long labels; two-up keeps about
+                // 216 dp and the full-width row holds the longest label in every language.
+                final LinearLayout openRow = Ui.actions(this, extra);
+                Ui.gap(openRow, Glass.GAP_GROUP);
+                final Button open = Ui.button(this, openRow, Lang.s("s_update_open_page"), false);
+                open.setOnClickListener(w -> openReleasePage(page));
+                final LinearLayout linkRow = Ui.actions(this, extra);
+                Ui.gap(linkRow, Glass.GAP_IN);
+                final Button copy = Ui.button(this, linkRow, Lang.s("s_update_copy_url"), false);
+                copy.setOnClickListener(w -> {
+                    if (Vrr.isAllowedReleasePageUrl(page)) copy(Lang.s("s_update_url_copied"), page);
+                });
+                final Button share = Ui.button(this, linkRow, Lang.s("s_update_share"), false);
+                Ui.sep(share, 8);
+                share.setOnClickListener(w -> shareReleasePage(page));
+            }
         }
-        Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), null, Lang.s("s_update_now"), () -> {
+        self[0] = Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), extra, Lang.s("s_update_now"), () -> {
             Link.prefs.edit().putString("popupSeen", v).apply();
             Update.install(getApplicationContext());
             refresh();
         }, Lang.s("s_update_later"));
+    }
+
+    /**
+     * v0.4.4 (PadCTS v1.3.4 / PayCal v0.4.8 / PadFont v1.3.2 cross-patch): opens the verified release page in the
+     * browser — only a URL passing Vrr.isAllowedReleasePageUrl is opened. With no browser the address is copied to the
+     * clipboard with the copied toast; never throws out of the dialog.
+     */
+    private void openReleasePage(final String url) {
+        if (!Vrr.isAllowedReleasePageUrl(url)) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            copy(Lang.s("s_update_url_copied"), url);
+        }
+    }
+
+    /** v0.4.4: shares the verified release page address (ACTION_SEND chooser); no share target copies it instead. */
+    private void shareReleasePage(final String url) {
+        if (!Vrr.isAllowedReleasePageUrl(url)) return;
+        final Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, url);
+        try {
+            startActivity(Intent.createChooser(send, Lang.s("s_update_share_chooser")));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            copy(Lang.s("s_update_url_copied"), url);
+        }
     }
 
     @Override

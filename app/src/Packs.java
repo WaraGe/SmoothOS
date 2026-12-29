@@ -8,7 +8,6 @@ import android.content.SharedPreferences;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
@@ -581,6 +580,42 @@ final class Packs {
         }
     }
 
+    /**
+     * v0.4.4: the engine card's size and SHA-256 summary of the engine DLL in use, derived from the Pack object
+     * itself and cached for that instance (the card is refreshed once a second; hashing a 16 MiB engine every tick
+     * would be waste). Empty / 0 for the built-in engine in the app. The digest is computed locally from the exact
+     * bytes whose signature was verified in {@link #open(Context, byte[])}.
+     */
+    private static volatile Pack metaPack;
+    private static volatile String metaSha = "";
+    private static volatile long metaSize;
+
+    private static void syncMeta() {
+        final Pack p = pack;
+        if (p == metaPack) return;
+        if (p == null || p.dll == null) {
+            metaPack = p;
+            metaSha = "";
+            metaSize = 0L;
+            return;
+        }
+        metaSha = UpdateFeed.sha256Hex(p.dll);
+        metaSize = p.dll.length;
+        metaPack = p;
+    }
+
+    /** v0.4.4: 64-hex SHA-256 of the whole engine DLL file in use, or "" for the built-in engine / on failure. */
+    static String engineSha() {
+        syncMeta();
+        return metaSha;
+    }
+
+    /** v0.4.4: byte size of the whole engine DLL file in use, or 0 for the built-in engine. */
+    static long engineSize() {
+        syncMeta();
+        return metaSize;
+    }
+
     /** The number of the engine in use. */
     static int number() {
         final Pack p = pack;
@@ -633,23 +668,27 @@ final class Packs {
         return "engine-" + (Which.EDITION.equals("general") ? "" : Which.EDITION + "-") + number;
     }
 
-    /** From the button: the engine offered. Not on the main thread. */
+    /**
+     * From the button: the engine offered. Not on the main thread.
+     * v0.4.4: the DLL download now shares the pure-Java UpdateFeed.fetchEngine with the APK download — the same
+     * Redirects.follow loop (the asset URL answers 302 to release-assets.githubusercontent.com, every hop checked by
+     * Vrr.downloadUrl's exact-host allowlist), a bounded read (Pack.MAX), and the published
+     * frame-interpolation.dll.sha256 compared when it exists (HTTP 404 = none published; any other checksum failure
+     * refuses the engine).
+     */
     static void fetch(Context c) {
         final News.Engine e = offer();
         if (e != null) take(c, e.number, () -> {
-            // v0.2.2 audit: follow GitHub's redirects through Update.follow (allowlisted hosts only). Update.open
-            // never follows one, and a release asset URL answers 302, so every engine download ended in "응답 302".
-            final HttpURLConnection h = Update.follow(Update.RELEASES + "download/" + tag(e.number) + "/frame-interpolation.dll", 15000);
-            try {
-                if (h.getResponseCode() != 200) throw new IOException(t("엔진을 받지 못했습니다. 응답 ", "Could not download the engine. Response ") + h.getResponseCode());
-                try (InputStream in = h.getInputStream()) {
-                    return Pack.read(in, Pack.MAX);
-                }
-            } catch (java.net.SocketException | java.net.UnknownHostException | java.net.SocketTimeoutException | javax.net.ssl.SSLException x) {
-                throw new IOException(t("엔진을 받지 못했습니다. 인터넷 연결을 확인하고 다시 누르세요.", "Could not download the engine. Check the internet connection and press again."));
-            } finally {
-                h.disconnect();
+            final UpdateFeed.Engine got = Update.fetchEngine(tag(e.number));
+            if (!got.ok()) {
+                final String why = got.why == null ? "" : got.why;
+                if ("sha256 mismatch".equals(why) || "checksum".equals(why))
+                    throw new IOException(t("엔진 체크섬이 맞지 않아 넣지 않았습니다.", "The engine checksum did not match, so it was not put in.") + " (" + why + ")");
+                if (why.startsWith("HTTP "))
+                    throw new IOException(t("엔진을 받지 못했습니다. 응답 ", "Could not download the engine. Response ") + why.substring(5));
+                throw new IOException(t("엔진을 받지 못했습니다. 인터넷 연결을 확인하고 다시 누르세요.", "Could not download the engine. Check the internet connection and press again.") + " (" + why + ")");
             }
+            return got.dll;
         });
     }
 

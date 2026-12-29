@@ -33,6 +33,9 @@ import java.util.Map;
  *     whole-token SHA-256 rule (65 hex, attached letter, two tokens), 404 and empty URL;
  *  4. the release-note summary helpers: notesCollapsible / notesSummary / notesFull (markdown stripped, escapes
  *     removed, surrogate-safe caps) and the shared cut().
+ * v0.4.4 adds: the asset size bound (0 / negative / huge / over MAX_APK refused), fetchEngine (DLL 302 round trip
+ * with a published .sha256 through a redirect, no checksum published = 404, mismatch, unusable checksum, size cap,
+ * refusal by the real rule before connecting, redirect loop), fetchShaOrNull and sha256Hex.
  */
 public class UpdateFeedTest {
     private static int checks;
@@ -346,6 +349,122 @@ public class UpdateFeedTest {
             is(UpdateFeed.cut("abcd\u2026ef", 5), "abcd\u2026", "cut never doubles an ellipsis");
             is(UpdateFeed.cut(null, 5), "", "cut(null) is empty");
             is(UpdateFeed.cut("abcdef", 0), "", "cut with max 0 is empty");
+
+            // 8) v0.4.4: the asset size bound — 0, negative, huge and over MAX_APK (200 MiB) are refused (0)
+            is(UpdateFeed.MAX_APK, Vrr.MAX_APK_BYTES);
+            is(Vrr.MAX_APK_BYTES, 200L * 1024 * 1024);
+            final String apk44 = "https://github.com/WaraGe/SmoothOS/releases/download/v0.4.4/SmoothOS-0.4.4.apk";
+            final String page44 = "https://github.com/WaraGe/SmoothOS/releases/tag/v0.4.4";
+            is(UpdateFeed.parse(releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", 0L, "x", page44)).apkSize, 0L,
+                    "a size of 0 is refused");
+            is(UpdateFeed.parse(releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", -5L, "x", page44)).apkSize, 0L,
+                    "a negative size is refused");
+            is(UpdateFeed.parse(releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", Vrr.MAX_APK_BYTES + 1L, "x", page44)).apkSize, 0L,
+                    "a size one byte over MAX_APK is refused");
+            is(UpdateFeed.parse(releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", Vrr.MAX_APK_BYTES, "x", page44)).apkSize,
+                    Vrr.MAX_APK_BYTES, "a size at MAX_APK is kept");
+            final String hugeSizeJson = releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", 0L, "x", page44)
+                    .replace("\"size\":0", "\"size\":999999999999999999999");
+            final UpdateFeed.Release hugeSize = UpdateFeed.parse(hugeSizeJson);
+            yes(hugeSize.ok() && hugeSize.apkSize == 0L, "a size that overflows a long is refused (0), not an error: " + hugeSize.why);
+            is(UpdateFeed.parse(releaseJson("v0.4.4", apk44, apk44 + ".sha256", "SmoothOS-0.4.4.apk.sha256", 994996L, "x", page44)).apkSize, 994996L);
+            is(Vrr.formatApkSize(0L), "", "formatApkSize hides a 0 size");
+            is(Vrr.formatApkSize(Vrr.MAX_APK_BYTES + 1L), "", "formatApkSize hides an over-bound size");
+            is(Vrr.formatApkSize(994996L), "995.00 KB");
+
+            // 9) v0.4.4: fetchEngine round trips on the local fake server
+            is(UpdateFeed.sha256Hex("abc".getBytes(StandardCharsets.UTF_8)),
+                    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256Hex matches the known abc vector");
+            is(UpdateFeed.sha256Hex(null), "", "sha256Hex(null) is empty");
+            final String dllText = "FGE1-engine-dll-bytes-0123456789";
+            final byte[] dllBytes = dllText.getBytes(StandardCharsets.UTF_8);
+            final String dllHex = UpdateFeed.sha256Hex(dllBytes);
+            final StringBuilder mdHex = new StringBuilder();
+            try {
+                for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(dllBytes))
+                    mdHex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            yes(dllHex.length() == 64 && dllHex.equals(mdHex.toString()), "sha256Hex agrees with MessageDigest directly");
+            final String dllPath = "/safe/engine/frame-interpolation.dll";
+            final String shaPath = dllPath + ".sha256";
+            s.seen.clear();
+            s.on(dllPath, 302, "/safe/engine/out.bin", null);
+            s.on("/safe/engine/out.bin", 200, null, dllText);
+            s.on(shaPath, 302, "/safe/engine/sha.out", null);
+            s.on("/safe/engine/sha.out", 200, null, dllHex.toUpperCase(java.util.Locale.ROOT) + "  frame-interpolation.dll\n");
+            UpdateFeed.Engine eng = UpdateFeed.fetchEngine(base + dllPath, base + shaPath, 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            yes(eng.ok(), "engine DLL round trip with 302 redirects and a published checksum passes: " + eng.why);
+            is(new String(eng.dll, StandardCharsets.UTF_8), dllText, "the received DLL bytes are returned");
+            is(eng.size, (long) dllBytes.length);
+            is(eng.sha256, dllHex, "the SHA-256 is computed locally");
+            yes(eng.shaListed && eng.shaMatched, "the published checksum (through its own 302, upper case) matched");
+            is(String.join(",", s.seen), "/safe/engine/frame-interpolation.dll,/safe/engine/out.bin,/safe/engine/frame-interpolation.dll.sha256,/safe/engine/sha.out",
+                    "the DLL and checksum redirects were each followed once");
+
+            // no checksum published: the .sha256 URL answers 404 -> accepted with the locally computed digest
+            s.on("/safe/engine/nosha.dll", 200, null, dllText);
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/nosha.dll", base + "/safe/engine/nosha.dll.sha256", 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            yes(eng.ok(), "a 404 checksum means none published and the DLL is accepted: " + eng.why);
+            no(eng.shaListed, "no checksum was listed");
+            is(eng.sha256, dllHex, "the local SHA-256 is still recorded");
+            is(eng.size, (long) dllBytes.length);
+
+            // published checksum differs -> refused, no bytes handed back
+            s.on("/safe/engine/mismatch.dll", 200, null, dllText);
+            s.on("/safe/engine/mismatch.dll.sha256", 200, null, "00".repeat(32) + "  frame-interpolation.dll\n");
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/mismatch.dll", base + "/safe/engine/mismatch.dll.sha256", 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a different published checksum refuses the engine");
+            is(eng.why, "sha256 mismatch");
+            yes(eng.dll == null, "no bytes are handed back on a checksum mismatch");
+            yes(eng.shaListed && !eng.shaMatched, "the mismatch is recorded");
+            is(eng.sha256, dllHex);
+
+            // checksum answers 200 without a digest, or 500 -> refused as "checksum"
+            s.on("/safe/engine/badsha.dll", 200, null, dllText);
+            s.on("/safe/engine/badsha.dll.sha256", 200, null, "not a digest\n");
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/badsha.dll", base + "/safe/engine/badsha.dll.sha256", 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a checksum reply without a 64-hex token refuses the engine");
+            is(eng.why, "checksum");
+            s.on("/safe/engine/errsha.dll", 200, null, dllText);
+            s.on("/safe/engine/errsha.dll.sha256", 500, null, dllHex);
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/errsha.dll", base + "/safe/engine/errsha.dll.sha256", 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a 500 checksum reply refuses the engine");
+            is(eng.why, "checksum");
+
+            // DLL 404, size caps, empty URL, redirect loop, and the real rule refusing before connecting
+            s.on("/safe/engine/missing.dll", 404, null, "no");
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/missing.dll", null, 1024, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a 404 DLL is a failed download");
+            is(eng.why, "HTTP 404");
+            s.on("/safe/engine/big.dll", 200, null, "0123456789abcdefghij");
+            eng = UpdateFeed.fetchEngine(base + "/safe/engine/big.dll", null, 10, 3000, 5, UpdateFeedTest::open, rule, "refused");
+            no(eng.ok(), "a DLL larger than the cap is refused");
+            is(eng.why, "too large: 20", "the declared Content-Length over the cap is reported");
+            yes(eng.dll == null, "no bytes are kept over the cap");
+            is(UpdateFeed.fetchEngine(base + dllPath, null, 0, 3000, 5, UpdateFeedTest::open, rule, "refused").why, "url", "maxBytes 0 is refused");
+            is(UpdateFeed.fetchEngine(null, null, 1024, 3000, 5, UpdateFeedTest::open, rule, "refused").why, "url", "a null DLL URL is refused");
+            is(UpdateFeed.fetchEngine("", null, 1024, 3000, 5, UpdateFeedTest::open, rule, "refused").why, "url", "an empty DLL URL is refused");
+            s.on("/safe/engine/loop", 302, "/safe/engine/loop", null);
+            is(UpdateFeed.fetchEngine(base + "/safe/engine/loop", null, 1024, 3000, 2, UpdateFeedTest::open, rule, "refused").why, "IOException: redirect-loop",
+                    "a redirect loop runs out of hops honestly");
+            s.seen.clear();
+            eng = UpdateFeed.fetchEngine(base + dllPath, base + shaPath, 1024, 3000, 5, UpdateFeedTest::open, REAL_DOWNLOAD, "download-url");
+            no(eng.ok(), "the real download rule refuses the local engine URL");
+            is(eng.why, "IOException: download-url", "the refusal reason names download-url");
+            is(s.seen.size(), 0, "no connection was made for the refused engine URL");
+
+            // 10) v0.4.4: fetchShaOrNull — null only on 404, "" on any other failure
+            is(UpdateFeed.fetchShaOrNull(base + shaPath, 3000, 5, UpdateFeedTest::open, rule, "refused"), dllHex, "valid checksum returns the digest");
+            s.on("/safe/sha/f404.sha256", 404, null, dllHex);
+            is(UpdateFeed.fetchShaOrNull(base + "/safe/sha/f404.sha256", 3000, 5, UpdateFeedTest::open, rule, "refused"), null, "HTTP 404 means no checksum published");
+            s.on("/safe/sha/f500.sha256", 500, null, dllHex);
+            is(UpdateFeed.fetchShaOrNull(base + "/safe/sha/f500.sha256", 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "HTTP 500 is a checksum failure");
+            s.on("/safe/sha/garbage.sha256", 200, null, "nothing here");
+            is(UpdateFeed.fetchShaOrNull(base + "/safe/sha/garbage.sha256", 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "a 200 without a digest is a failure");
+            is(UpdateFeed.fetchShaOrNull("", 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "an empty URL is a failure, not 404");
+            is(UpdateFeed.fetchShaOrNull(null, 3000, 5, UpdateFeedTest::open, rule, "refused"), "", "a null URL is a failure, not 404");
         }
         System.out.println("update feed ok (" + checks + " checks)");
     }

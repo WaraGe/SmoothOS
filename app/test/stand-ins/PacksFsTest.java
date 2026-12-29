@@ -796,6 +796,24 @@ public class PacksFsTest {
         is(Packs.stateSnapshot().kind, Vrr.ENGINE_OK, "a new take clears the leftover state");
         yes(Packs.pack != null && Packs.pack.number == num2 && r.fs.exists("engine.dll"), "the new engine is in use after the leftover");
 
+        // 31) v0.4.4 engine card metadata: size and SHA-256 of the engine DLL in use, cleared for the built-in engine
+        r = new Rig(ctx);
+        Packs.take(ctx, 0, () -> dllOk);
+        is(Packs.engineSize(), (long) dllOk.length, "engineSize reports the whole engine DLL in use");
+        is(Packs.engineSha(), UpdateFeed.sha256Hex(dllOk), "engineSha is the SHA-256 of the engine DLL in use");
+        yes(Vrr.isSha256Hex(Packs.engineSha()), "the engine digest is a 64-hex SHA-256");
+        Packs.take(ctx, 0, () -> dllOk2);
+        is(Packs.engineSha(), UpdateFeed.sha256Hex(dllOk2), "a new engine replaces the cached digest");
+        is(Packs.engineSize(), (long) dllOk2.length, "a new engine replaces the cached size");
+        Packs.drop(ctx, "");
+        yes(Packs.pack != null, "dropping the second engine goes back to the first");
+        is(Packs.engineSha(), UpdateFeed.sha256Hex(dllOk), "going back to the previous engine shows its digest");
+        is(Packs.engineSize(), (long) dllOk.length, "going back to the previous engine shows its size");
+        Packs.drop(ctx, "");
+        yes(Packs.pack == null, "the built-in engine is in use after dropping the only replacement");
+        is(Packs.engineSize(), 0L, "the built-in engine reports no size");
+        is(Packs.engineSha(), "", "the built-in engine reports no digest");
+
         if (failed > 0) throw new AssertionError(failed + " of " + checks + " checks failed");
         System.out.println("PacksFsTest ok (" + checks + " checks on the real Packs code over FakeFs)");
     }

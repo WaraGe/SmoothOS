@@ -18,6 +18,13 @@ final class Update {
         throw new IOException("offline: " + url);
     }
 
+    /** v0.4.4: Packs.fetch downloads the engine through this (never called by the fake-disk test). */
+    static UpdateFeed.Engine fetchEngine(String tag) {
+        final UpdateFeed.Engine e = new UpdateFeed.Engine();
+        e.why = "offline";
+        return e;
+    }
+
     private Update() {
     }
 }

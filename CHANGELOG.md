@@ -1,5 +1,47 @@
 # 변경 내역
 
+## 0.4.4 (2026-12-29)
+
+`v0.4.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 44). **엔진 다운로드 `UpdateFeed` 통합·엔진 카드 크기/SHA-256/서명 요약**, **업데이트 창 `[릴리스 페이지 열기]`·`[주소 복사]`·`[공유]` 2줄 분리와 대기 APK `SHA-256` 접이식 토글**, **다운로드 호스트 정확 일치(`objects.githubusercontent.com`·`release-assets.githubusercontent.com`)와 자산 `size` 상한**, **초안 표시 TalkBack 라이브 리전**, **`Lang.f` 단일 패스·`Lang.row` 색인** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.
+
+### ① 엔진 다운로드 `UpdateFeed` 통합 + 엔진 카드 메타 (`UpdateFeed.fetchEngine`, `Update.fetchEngine`, `Packs.fetch`, `Packs.engineSha`/`engineSize`)
+
+- **엔진 DLL도 공용 리다이렉트 루프·체크섬 경로로:** `Packs.fetch`가 `Update.follow`를 직접 부르던 경로를 순수 Java `UpdateFeed.fetchEngine`으로 옮겼습니다. APK 다운로드와 같은 `Redirects.follow`(첫 주소와 모든 홉을 `Vrr.downloadUrl`로 검증 — 302의 `release-assets.githubusercontent.com` 통과), `Pack.MAX`(16 MiB) 상한 읽기(선언된 Content-Length 초과도 연결 전 거부), 수신 바이트의 SHA-256(`UpdateFeed.sha256Hex`) 계산, 공개된 `frame-interpolation.dll.sha256` 비교(`fetchShaOrNull` — 404는 미게시로 통과, 다른 64-hex는 `sha256 mismatch`, 그 밖의 실패·미해시 응답은 `checksum`으로 거부)까지 한 곳에서 처리합니다.
+- **엔진 카드 메타:** 엔진이 파일에서 동작 중일 때 `Packs.engineSize()`·`Packs.engineSha()`가 `Pack.dll`에서 한 번만 계산해(초당 갱신에서 16 MiB 해시 반복 없음) 십진 크기(`Vrr.formatBytes`)·SHA-256 앞 8…끝 6 hex(`Vrr.shortFingerprint`)·서명 요약(이 앱 서명 키 또는 직접 만든 엔진 서명 지문)을 카드에 표시합니다. 앱에 든 내장 엔진이면 표시하지 않습니다.
+- **`UpdateFeedTest` 확대(72 → 123검사):** 로컬 가짜 서버로 ① 자산 `size`가 0·음수·`MAX_APK` 초과·long 오버플로면 0으로 거부되고 `MAX_APK` 이하는 유지 ② 엔진 DLL 302 왕복 + 체크섬 302 왕복(대문자→소문자) 통과·수신 바이트/크기/로컬 SHA-256 ③ 체크섬 404는 미게시로 통과(로컬 해시만 기록) ④ 다른 체크섬은 `sha256 mismatch`(바이트 미반환) ⑤ 200 무해시·500은 `checksum` 거부 ⑥ DLL 404·`too large: 20`(선언 길이 초과)·`url` ⑦ 실제 `downloadUrl` 규칙의 연결 전 거부(요청 0건)·리다이렉트 루프 ⑧ `fetchShaOrNull`(404만 null, 그 밖의 실패는 빈 문자열)·`sha256Hex`(알려진 `abc` 벡터).
+
+### ② 업데이트 창 교차 패치 (PadCTS v1.3.4 · PayCal v0.4.8 · PadFont v1.3.2)
+
+- **두 줄 버튼:** `[릴리스 페이지 열기]`를 위 전체 줄에, `[주소 복사]`·`[공유]`를 아래 반씩 두는 두 `Ui.actions` 줄로 나눴습니다(600 dp 태블릿에서 세 버튼을 한 줄에 두면 글자 폭이 약 130 dp로 줄어 긴 라벨이 잘리는 문제 방지; 360 dp 휴대폰에서는 세 버튼이 전체 폭으로 쌓임). 세 동작 모두 `Vrr.isAllowedReleasePageUrl`로 다시 확인하며, 브라우저·공유 대상이 없으면 주소를 클립보드에 복사하고 안내 토스트를 띄웁니다.
+- **대기 APK SHA-256 접이식 토글:** 이미 받아 캐시에 남은 APK(`Update.downloadedApk`)의 SHA-256을 `Update.pendingApkSha`가 64-hex(`Vrr.isSha256Hex`)일 때만 돌려주고, 창에는 짧은 형태(`Vrr.shortSha`, 앞 12 hex + `…`)를 보여 주며 `[SHA-256 전문 보기]/[SHA-256 접기]`(`updateShaOpen` 보존)로 64-hex 전문을 펼칩니다.
+- **다운로드 호스트 정확 일치:** `Vrr.downloadUrl`이 `*.githubusercontent.com` 와일드카드를 버리고 `objects.githubusercontent.com`·`release-assets.githubusercontent.com`만 정확히 일치시킵니다(서명 쿼리는 그대로 허용, 경로는 `hasSafePath`). `github.com`은 `/WaraGe/SmoothOS/releases/download/...`, `api.github.com`은 `/repos/WaraGe/SmoothOS/...`만 허용합니다. `Update.download`·`fetchSha`·`Packs.fetch`·`UpdateFeed.fetchRelease/fetchEngine` 모두 이 규칙을 쓰는 `DOWNLOAD_RULE`·`CHECK_RULE`을 통과합니다.
+- **자산 `size` 상한·안전 표시:** GitHub JSON `size`가 0·음수·`Long` 오버플로·`MAX_APK_BYTES`(200 MiB) 초과면 `UpdateFeed.sizeOf`가 0으로 거부하고, 표시는 `Vrr.formatApkSize`(0·음수·상한 초과는 빈 문자열)로 걸러 이상한 크기 줄이 나오지 않습니다. `Update.MAX_APK`·`UpdateFeed.MAX_APK`는 `Vrr.MAX_APK_BYTES` 한 곳을 씁니다.
+
+### ③ 초안 표시 접근성 + 360 dp·1.15× 예산 검사
+
+- **`smoothAppDraftNote` 라이브 리전:** 안내 줄을 빈 문자열로 만들고 `ACCESSIBILITY_LIVE_REGION_POLITE`를 붙여, 활성/비활성에 따라 `updateAppDraftViews`가 글자를 넣고 비웁니다(처음부터 상수 글자가 들어 있어 `Ui.say`가 아무 일도 하지 않던 문제 수정 → TalkBack이 조건 변화를 실제로 읽음).
+- **[초안 지우기] 상태 변화 안내:** 패키지명 칸 아래에 같은 문양의 polite 라이브 리전 줄(`smoothAppPkgNote`, `s_app_pkg_draft_note`)을 두어 버튼이 보이거나 사라질 때 읽히게 했고, 버튼 자체에도 라이브 리전을 붙였습니다.
+- **예산 검사:** `Vrr.estimatedTextDp`(보수적 폭 추정 — 한글·CJK 1.0 em, 태국어 0.65/결합 0, 키릴 0.58, ASCII 0.55~0.75)로 360 dp 휴대폰의 `[초안 지우기]` 옆 120 dp 입력칸, 업데이트 창 버튼 3종의 360/480/600 dp 배치, 600 dp 한 줄 3버튼(영어·러시아어 잘림)과 두 줄 분리의 필요성을 `VrrTest v044`로 고정했습니다.
+
+### ④ 심층 감사 수정 (참고 스킬 5종)
+
+1. **`Lang.f` 연속 치환·`String.format` 이중 해석** — `%1$s` 등을 차례로 `replace`한 뒤 `String.format`을 다시 돌려 인자 안의 자리표시자·`%`가 다시 치환되거나(숫자 자리 `%2$s`가 인자 값으로 바뀜) `%` 포함 인자에서 `%d`가 포맷되지 않고 남던 경로 → 왼쪽에서 오른쪽으로 **한 번만** 훑는 치환(`%%`, `%N$s`, `%N$d`)으로 교체. `VrrTest v044`.
+2. **`Lang.row` 선형 스캔** — 모든 문장 조회가 `SIX` 전체를 앞에서부터 비교하던 O(n) 경로 → 첫 조회 때 만든 `HashMap` 색인으로 O(1)(중복 키는 첫 행 우선, 기존 동작과 동일). `VrrTest v044`.
+3. **릴리스 페이지 점 세그먼트** — `Vrr.releasePageUrl`이 `/WaraGe/SmoothOS/releases/` 접두만 확인해 `/releases/../../Other/Repo` 같은 경로가 통과하던 틈 → `Vrr.isAllowedReleasePageUrl`로 분리하고 `hasSafePath` 적용. `VrrTest v044`.
+4. **클립보드 복사 크래시** — `MainActivity.copy`가 `ClipboardManager` null·`setPrimaryClip` RuntimeException(큰 텍스트의 바인더 한도 등)에서 클릭 핸들러 밖으로 예외를 던지던 경로 → `copyToClipboard`가 boolean으로 닫고 실패 토스트(`s_copy_failed`). `VrrTest v044` 소스 계약.
+5. **와일드카드 다운로드 호스트** — `*.githubusercontent.com`이 raw·gist·user-images 호스트까지 허용하던 문제(②의 정확 일치 규칙). `VrrTest v044`.
+6. **초안 안내 줄 무음** — 처음부터 같은 글자라 라이브 리전이 울리지 않던 문제(③). `VrrTest v044`.
+
+### ⑤ 해외 ColorOS 17 동향 (2026-12-29 17시경 `gh api` 재확인 — 변동 없음)
+
+상류 qoqoqi `2eb63c9`(engine-3 헤드 `6f69420`)·PR #68·PR #66 열림 유지, tryptz v1.1.6+GPL-3.0(PR #53)·LTPO-X-COS `e4eaa58`·v1.0.5·OShin v17.1.3955·ColorX v1.1·Macyear·dsk66625·Kangmori v1.3.2·OneOS `9c8fb94`·SmoothNya v2.1.0 변동 없음.
+
+### ⑥ 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **20,616검사**(v0.4.3 20,260 → +356), `UpdateFeedTest` **123검사**(72 → +51), `RedirectTest` 34검사, `PacksFsTest` **204검사**(193 → +11), `api_check` ok — minSdk 31 초과 0개(12,422참조 · 132클래스), 6개 언어 461문장 OK.
+- 서명: 기존 키 v3-only(`ecbb201c…0d9cd2`), `zipalign -c 4` OK, 권한 9개 그대로.
+- **실기기 미검증:** OPD2515 ColorOS 17 실기기에서 직접 확인하지 않았습니다(엔진 카드 메타 표시, 업데이트 창의 두 줄 버튼·SHA-256 토글, TalkBack 라이브 리전).
+
 ## 0.4.3 (2026-12-29)
 
 `v0.4.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 43). **앱 검색 필터·정렬 칩 선택까지 초안 보존 + 초안 표시**, **`UpdateFeed` 순수 Java 분리(자산 선택·체크섬 파싱·노트 요약) + 로컬 가짜 API 서버 왕복 테스트 `UpdateFeedTest`**, **업데이트 창 릴리스 노트 접기/펼치기·십진 APK 크기·`shortFingerprint` 서명 지문**, **`LiquidGlassTabBar` `wasDragging`·경계 햅틱·NaN/무한대 방어** — 감사·회귀 테스트·빌드·서명·문서까지 마쳤습니다. 새 권한 없음(9개 유지), 기존 키 v3-only, `AIHub`·`AutoScreenTranslate`·`PadLink` 미접촉.

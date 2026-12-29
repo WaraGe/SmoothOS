@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 43;
+    static final int VERSION_CODE = 44;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -3178,12 +3178,17 @@ final class Vrr {
     }
 
     /**
-     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): a download URL we are willing to fetch — https
-     * on GitHub's own hosts only (github.com or a subdomain, githubusercontent.com or a subdomain), no userinfo,
-     * only the default https port, no backslash, no control or space characters, at most DOWNLOAD_URL_MAX characters
-     * (v0.4.2: a real GitHub release redirect URL with its signed query is about 950 characters — the old 500 cap
-     * refused every real redirect).
-     * Anything else (another scheme or host, a port, credentials) is null.
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5), tightened in v0.4.4 (PadCTS v1.3.3 / PadFont
+     * v1.3.2 / PayCal v0.4.8 parity): a download URL we are willing to fetch — https only, on GitHub's own release
+     * hosts EXACTLY: github.com under this repository's /WaraGe/SmoothOS/releases/download/ path, api.github.com
+     * under /repos/WaraGe/SmoothOS/..., or the two hosts GitHub redirects release assets to
+     * (objects.githubusercontent.com and release-assets.githubusercontent.com). The old *.githubusercontent.com
+     * suffix also admitted raw / user-images / gist hosts, which a release asset never comes from. No userinfo,
+     * only the default https port, no backslash, no control or space characters, at most DOWNLOAD_URL_MAX
+     * characters (v0.4.2: the real GitHub redirect URL with its signed query is about 950 characters), and the
+     * path must stay literal (hasSafePath — no dot segment, %2e%2e or unsafe character). The signed query string
+     * on a githubusercontent redirect is not part of the path and stays allowed.
+     * Anything else (another scheme, host, port, credentials or path) is null.
      */
     static String downloadUrl(Object raw) {
         if (!(raw instanceof String)) return null;
@@ -3201,42 +3206,51 @@ final class Vrr {
             if (port != -1 && port != 443) return null;  // v0.0.7 audit: only the default https port
             final String h = host.toLowerCase(java.util.Locale.ROOT);
             if (h.endsWith(".")) return null;  // "github.com." is not GitHub
-            if (!(h.equals("github.com") || h.endsWith(".github.com") || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com"))) return null;
-            // v0.4.2: the path must stay literal once a server normalises it — a dot segment (/a/../b), an encoded
-            // dot segment (%2e%2e) or any character outside [A-Za-z0-9-_.~/] is refused. The query is left as is:
-            // GitHub's own release redirect carries a signed query on release-assets.githubusercontent.com.
-            if (!hasSafePath(u.getRawPath())) return null;
-            return s;
+            final String path = u.getRawPath();
+            if (!hasSafePath(path)) return null;
+            if (h.equals("github.com")) return path.startsWith("/WaraGe/SmoothOS/releases/download/") ? s : null;
+            if (h.equals("api.github.com"))
+                return path.equals("/repos/WaraGe/SmoothOS") || path.startsWith("/repos/WaraGe/SmoothOS/") ? s : null;
+            return h.equals("objects.githubusercontent.com") || h.equals("release-assets.githubusercontent.com") ? s : null;
         } catch (java.net.URISyntaxException e) {
             return null;
         }
     }
 
     /**
-     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5): the GitHub release web page from the API's
-     * html_url. Only https on github.com (exact host, no port, no credentials, no query/fragment/backslash) under
-     * this repository's /WaraGe/SmoothOS/releases/ path is kept; anything else (another host such as
-     * github.com.evil.test, another repository, a non-string) falls back to the repository's own release URL.
+     * v0.4.4: true only for an https github.com page under this repository's /WaraGe/SmoothOS/releases/ path —
+     * exact host, no port, credentials, query, fragment, backslash or at-sign, at most 300 characters, and a
+     * literal path (hasSafePath: a dot segment such as /releases/../../Other/Repo is refused).
+     */
+    static boolean isAllowedReleasePageUrl(String url) {
+        if (url == null || url.length() > 300 || !url.startsWith("https://github.com/")) return false;
+        if (url.indexOf('?') >= 0 || url.indexOf('#') >= 0) return false;
+        for (int i = 0; i < url.length(); ++i) {
+            final char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\' || c == '@') return false;
+        }
+        try {
+            final java.net.URI u = new java.net.URI(url);
+            if (u.getHost() == null || !"github.com".equals(u.getHost().toLowerCase(java.util.Locale.ROOT))) return false;
+            if (u.getUserInfo() != null || u.getPort() != -1) return false;
+            final String path = u.getRawPath();
+            return hasSafePath(path) && path.regionMatches(true, 0, "/WaraGe/SmoothOS/releases/", 0, "/WaraGe/SmoothOS/releases/".length());
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /**
+     * v0.3.9 (cross-patch with PadCTS v1.2.8 / PadGuard v0.2.5), hardened in v0.4.4: the GitHub release web page
+     * from the API's html_url. Only a URL that passes {@link #isAllowedReleasePageUrl} (https github.com, exact
+     * host, no port/credentials/query/fragment/backslash, this repository's /WaraGe/SmoothOS/releases/ path, safe
+     * literal path) is kept; anything else (another host such as github.com.evil.test, another repository, a dot
+     * segment, a non-string) falls back to the repository's own release URL.
      */
     static String releasePageUrl(String raw, String tag) {
         final String fallback = "https://github.com/WaraGe/SmoothOS/releases/" + (tag != null && tag.matches("[0-9]+(\\.[0-9]+){1,3}") ? "tag/v" + tag : "");
-        if (!(raw instanceof String)) return fallback;
-        final String s = (String) raw;
-        if (!s.startsWith("https://github.com/") || s.length() > 300 || s.indexOf('?') >= 0 || s.indexOf('#') >= 0) return fallback;
-        for (int i = 0; i < s.length(); ++i) {
-            final char c = s.charAt(i);
-            if (c <= 0x20 || c == 0x7f || c == '\\' || c == '@') return fallback;
-        }
-        try {
-            final java.net.URI u = new java.net.URI(s);
-            if (u.getHost() == null || !"github.com".equals(u.getHost().toLowerCase(java.util.Locale.ROOT))) return fallback;
-            if (u.getUserInfo() != null || u.getPort() != -1) return fallback;
-            final String path = u.getPath() == null ? "" : u.getPath();
-            if (!path.regionMatches(true, 0, "/WaraGe/SmoothOS/releases/", 0, "/WaraGe/SmoothOS/releases/".length())) return fallback;
-            return s;
-        } catch (java.net.URISyntaxException e) {
-            return fallback;
-        }
+        if (raw instanceof String && isAllowedReleasePageUrl((String) raw)) return (String) raw;
+        return fallback;
     }
 
     /**
@@ -3960,6 +3974,48 @@ final class Vrr {
         if (!isSha256Hex(sha256)) return "";
         final String s = sha256.toLowerCase(java.util.Locale.ROOT);
         return s.substring(0, 8) + "\u2026" + s.substring(s.length() - 6);
+    }
+
+    /** v0.4.4: largest APK / engine file an update or engine download accepts (200 MiB; Update.MAX_APK uses it too). */
+    static final long MAX_APK_BYTES = 200L * 1024 * 1024;
+
+    /**
+     * v0.4.4: the APK size label for the update dialog — decimal KB/MB (formatBytes) only for a plausible positive
+     * size up to MAX_APK_BYTES; 0, a negative value or an absurdly large one (a tampered preference or a hostile
+     * JSON "size") returns "" so the dialog shows no size line instead of an enormous number.
+     */
+    static String formatApkSize(long bytes) {
+        return bytes > 0L && bytes <= MAX_APK_BYTES ? formatBytes(bytes) : "";
+    }
+
+    /** v0.4.4 (PadCTS v1.3.4 / PayCal v0.4.8 parity): the first 12 hex characters of a 64-hex SHA-256 and "…", or "". */
+    static String shortSha(String sha) {
+        if (!isSha256Hex(sha)) return "";
+        return sha.toLowerCase(java.util.Locale.ROOT).substring(0, 12) + "\u2026";
+    }
+
+    /**
+     * v0.4.4: a conservative on-screen width estimate in dp of `text` at `sp` scaled by `fontScale` — 1.0 em for
+     * CJK/Hangul/Kana/Thai/full-width characters, 0.62 em for ASCII digits and capitals, 0.55 em for lowercase,
+     * 0.34 em for a space, 0.75 em for other ASCII punctuation, 0.58 em for Cyrillic and other alphabets. Used only by the
+     * layout-budget tests (360 dp phone, 480/600 dp dialog rows) to pin that a label fits its button row with
+     * margin; not real font metrics. Non-finite or non-positive sizes return 0.
+     */
+    static float estimatedTextDp(String text, float sp, float fontScale) {
+        if (text == null || text.isEmpty() || !Float.isFinite(sp) || !Float.isFinite(fontScale) || sp <= 0f || fontScale <= 0f) return 0f;
+        final double em = (double) sp * (double) fontScale;
+        double w = 0;
+        for (int i = 0; i < text.length(); ) {
+            final int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == ' ') w += 0.34;
+            else if (cp < 0x80) w += (cp >= '0' && cp <= '9' || cp >= 'A' && cp <= 'Z') ? 0.62 : (cp >= 'a' && cp <= 'z') ? 0.55 : 0.75;
+            else if (cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E3A) || (cp >= 0x0E47 && cp <= 0x0E4E)) w += 0.0;  // Thai combining marks
+            else if (cp >= 0x0E00 && cp <= 0x0E7F) w += 0.65;  // Thai base characters and vowels
+            else if (cp >= 0x2E80) w += 1.0;  // CJK, Hangul, Kana, full-width forms
+            else w += 0.58;  // Cyrillic and other alphabets
+        }
+        return (float) (w * em);
     }
 
     /**

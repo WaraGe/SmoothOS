@@ -37,12 +37,12 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.4.3";
+    static final String VERSION = "0.4.4";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
     private static final int ID = 2;
-    private static final long MAX_APK = 200L * 1024 * 1024;
+    private static final long MAX_APK = Vrr.MAX_APK_BYTES;  // v0.4.4: one shared bound (UpdateFeed.MAX_APK too)
     private static final String SESSION = "updateSession";
     private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
     private static volatile long waitingUntil;
@@ -227,8 +227,11 @@ public class Update extends JobService {
     }
 
     /**
-     * A download URL we are willing to fetch: https on GitHub's own hosts only (github.com, api.github.com,
-     * objects.githubusercontent.com). Anything else, including another scheme or host, is null.
+     * A download URL we are willing to fetch: https on GitHub's own release hosts only — github.com under this
+     * repository's /WaraGe/SmoothOS/releases/download/ path, api.github.com under /repos/WaraGe/SmoothOS/..., or
+     * EXACTLY objects.githubusercontent.com / release-assets.githubusercontent.com (v0.4.4: the old
+     * *.githubusercontent.com suffix admitted raw / user-images / gist hosts; Update.download and every redirect hop
+     * go through this rule via DOWNLOAD_RULE). Anything else, including another scheme or host, is null.
      * v0.3.9: the rule lives in Vrr.downloadUrl so VrrTest covers it on the JVM (also refuses spaces, controls,
      * backslashes and a trailing-dot host).
      */
@@ -314,9 +317,33 @@ public class Update extends JobService {
         return apkSigner(c, downloadedApk(c, version));
     }
 
+    /**
+     * v0.4.4 (PadCTS v1.3.4 / PayCal v0.4.8 parity): the 64-hex SHA-256 of the downloaded APK of this version in the
+     * cache directory, or "" when it is not there or cannot be read. Only a strict 64-hex digest
+     * (Vrr.isSha256Hex) is returned, so a missing, failed or damaged value is never shown as a verified hash.
+     */
+    static String pendingApkSha(Context c, String version) {
+        final File apk = downloadedApk(c, version);
+        if (apk == null || !apk.isFile()) return "";
+        final String sha = sha256(apk);
+        return Vrr.isSha256Hex(sha) ? sha : "";
+    }
+
     /** The latest APK size from the release JSON in bytes (0 when unknown). */
     static long latestApkSize(Context c) {
         return c == null ? 0L : prefs(c).getLong("latestApkSize", 0L);
+    }
+
+    /**
+     * v0.4.4: downloads the engine DLL of `tag` (e.g. "engine-3") through the shared pure-Java UpdateFeed.fetchEngine —
+     * the same Redirects.follow loop and downloadUrl allowlist as the APK download (302 to
+     * release-assets.githubusercontent.com allowed, every hop checked, host matched exactly), bounded to Pack.MAX
+     * bytes, hashed and compared with frame-interpolation.dll.sha256 when that asset is published (HTTP 404 = none
+     * published, any other checksum failure refuses the engine).
+     */
+    static UpdateFeed.Engine fetchEngine(String tag) {
+        final String dll = RELEASES + "download/" + tag + "/frame-interpolation.dll";
+        return UpdateFeed.fetchEngine(dll, dll + ".sha256", Pack.MAX, 15000, Vrr.MAX_REDIRECT_HOPS, Update::open, DOWNLOAD_RULE, "download-url");
     }
 
     /** Downloads (with progress, retries, kept previous APK and sha check) and hands it to the system. */
