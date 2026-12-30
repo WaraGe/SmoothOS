@@ -1295,6 +1295,16 @@ final class Ui {
      */
     static Dialog dialogButtons(Activity a, String title, CharSequence message, String[] labels, Runnable[] actions,
             int primaryIndex, boolean selectable) {
+        return dialogButtons(a, title, message, labels, actions, primaryIndex, selectable, null);
+    }
+
+    /**
+     * v0.6.4: the same ordered button list with an optional TalkBack description per button (descriptions[i] for
+     * labels[i]; null keeps the button label itself). The [기록 요약] failure-class shortcuts use it so the spoken
+     * text says it applies a filter and carries the count badge.
+     */
+    static Dialog dialogButtons(Activity a, String title, CharSequence message, String[] labels, Runnable[] actions,
+            int primaryIndex, boolean selectable, String[] descriptions) {
         final LinearLayout body = column(a);
         if (message != null && message.length() > 0) {
             final TextView m = text(a, message.toString(), 16, TEXT);
@@ -1302,7 +1312,7 @@ final class Ui {
             if (selectable) m.setTextIsSelectable(true);
             body.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        return showButtons(a, title, body, labels, actions, primaryIndex, false);
+        return showButtons(a, title, body, labels, actions, primaryIndex, false, descriptions, true);
     }
 
     /** A dialog with a message and/or a custom view in the scrolling body. */
@@ -1327,7 +1337,20 @@ final class Ui {
                 extra == null ? null : new String[]{extra}, onExtra == null ? null : new Runnable[]{onExtra}, false);
     }
 
+    /**
+     * v0.6.4: like dialogView, but the primary button is shown disabled (dimmed, no click action) — the update dialog
+     * uses it when the pre-install check already knows the waiting APK cannot be installed (signer · downgrade ·
+     * package · minSdk above the device · same versionCode), with the reason in the body.
+     */
+    static Dialog dialogViewPrimaryDisabled(Activity a, String title, CharSequence message, View content, String positive, String negative) {
+        return dialogViewCore(a, title, message, content, positive, null, negative, false, null, null, false, false);
+    }
+
     private static Dialog dialogViewCore(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live, String[] extras, Runnable[] extraActions, boolean selectable) {
+        return dialogViewCore(a, title, message, content, positive, onPositive, negative, live, extras, extraActions, selectable, true);
+    }
+
+    private static Dialog dialogViewCore(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live, String[] extras, Runnable[] extraActions, boolean selectable, boolean primaryEnabled) {
         final LinearLayout body = column(a);
         if (message != null && message.length() > 0) {
             final TextView m = text(a, message.toString(), 16, TEXT);
@@ -1344,7 +1367,7 @@ final class Ui {
             if (body.getChildCount() > 0) cl.topMargin = dp(a, 12);
             body.addView(content, cl);
         }
-        return show(a, title, body, positive, onPositive, negative, extras, extraActions);
+        return show(a, title, body, positive, onPositive, negative, extras, extraActions, primaryEnabled);
     }
 
     /** A list of choices in the same dialog shell (licence texts, etc.). */
@@ -1367,11 +1390,11 @@ final class Ui {
     }
 
     private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative) {
-        return show(a, title, body, positive, onPositive, negative, null, null);
+        return show(a, title, body, positive, onPositive, negative, null, null, true);
     }
 
     private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative,
-            String[] extras, Runnable[] extraActions) {
+            String[] extras, Runnable[] extraActions, boolean primaryEnabled) {
         final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         final java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
         if (extras != null) {
@@ -1391,12 +1414,22 @@ final class Ui {
             labels.add(positive);
             actions.add(onPositive);
         }
-        return showButtons(a, title, body, labels.toArray(new String[0]), actions.toArray(new Runnable[0]), primary, false);
+        return showButtons(a, title, body, labels.toArray(new String[0]), actions.toArray(new Runnable[0]), primary, false,
+                null, primaryEnabled);
     }
 
     /** v0.5.9: one dialog shell for every ordered button list (2, 3 or 4+ buttons). */
     private static Dialog showButtons(Activity a, String title, LinearLayout body, String[] labels, Runnable[] actions,
             int primaryIndex, boolean forceStacked) {
+        return showButtons(a, title, body, labels, actions, primaryIndex, forceStacked, null, true);
+    }
+
+    /**
+     * v0.6.4: the same shell with optional per-button TalkBack descriptions and a disabled primary button
+     * (dimmed, no click listener) for a dialog whose action is already known to be unavailable.
+     */
+    private static Dialog showButtons(Activity a, String title, LinearLayout body, String[] labels, Runnable[] actions,
+            int primaryIndex, boolean forceStacked, String[] descriptions, boolean primaryEnabled) {
         final Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final int pad = dp(a, 18);
@@ -1435,12 +1468,22 @@ final class Ui {
             buttons.setTag(stacked ? "stack" : "row");
             for (int i = 0; i < n; ++i) {
                 final Runnable run = actions != null && i < actions.length ? actions[i] : null;
+                final boolean disabled = i == primaryIndex && !primaryEnabled;
                 final Button b = button(a, buttons, labels[i], i == primaryIndex);
                 if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(b, 8);
-                b.setOnClickListener(v -> {
-                    if (self[0] != null) self[0].dismiss();
-                    if (run != null) run.run();
-                });
+                if (descriptions != null && i < descriptions.length && descriptions[i] != null
+                        && !descriptions[i].isEmpty()) {
+                    b.setContentDescription(descriptions[i]);
+                }
+                if (disabled) {
+                    b.setEnabled(false);
+                    b.setAlpha(.45f);
+                } else {
+                    b.setOnClickListener(v -> {
+                        if (self[0] != null) self[0].dismiss();
+                        if (run != null) run.run();
+                    });
+                }
             }
             root.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             gap(buttons, 12);

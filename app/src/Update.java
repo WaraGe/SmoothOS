@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.3";
+    static final String VERSION = "0.6.4";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -711,7 +711,9 @@ public class Update extends JobService {
             if (stash == null || (stash.isEmpty() && !legacy)) return false;
             try {
                 final android.content.SharedPreferences p = prefs(c);
-                if (!SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, "").isEmpty()) return false;
+                // v0.6.4 (canUndoDownload parity): a stored value with no valid record (empty or "[]") never blocks.
+                final String stored = SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
+                if (!UpdateHistory.canUndoDownload(stash, legacy, 1, stored)) return false;
                 final android.content.SharedPreferences.Editor ed = p.edit();
                 if (!stash.isEmpty()) ed.putString(UpdateHistory.KEY_DOWNLOAD_HISTORY, stash);
                 if (legacy) ed.putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, lastClearedDownloadOk)
@@ -730,6 +732,28 @@ public class Update extends JobService {
     /** v0.6.1: how many download records the last [기록 지우기] removed (for the one-time undo dialog); 0 when none. */
     static int clearedDownloadHistoryCount() {
         return lastClearedDownloadCount;
+    }
+
+    /**
+     * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 parity): the cleared download-record count when the [되돌리기]
+     * confirmation may be shown again after recreation — a stash (history array or legacy single result), count > 0
+     * and no new download record stored in the meantime ({@link UpdateHistory#canUndoDownload}). Under
+     * DOWNLOAD_HISTORY_LOCK. 0 when nothing can be restored.
+     */
+    static int undoableDownloadHistoryCount(Context c) {
+        if (c == null) return 0;
+        synchronized (DOWNLOAD_HISTORY_LOCK) {
+            try {
+                final android.content.SharedPreferences p = prefs(c);
+                if (!UpdateHistory.canUndoDownload(lastClearedDownloadRaw, lastClearedDownloadLegacy,
+                        lastClearedDownloadCount, SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, ""))) {
+                    return 0;
+                }
+                return lastClearedDownloadCount;
+            } catch (RuntimeException e) {
+                return 0;
+            }
+        }
     }
 
     /**
@@ -1631,7 +1655,9 @@ public class Update extends JobService {
             if (stash == null || stash.isEmpty()) return false;
             try {
                 final android.content.SharedPreferences p = prefs(c);
-                if (!SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, "").isEmpty()) return false;
+                // v0.6.4 (canUndo parity): a stored value with no valid record (empty or "[]") never blocks.
+                final String stored = SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, "");
+                if (!UpdateHistory.canUndo(stash, 1, stored)) return false;
                 p.edit().putString(UpdateHistory.KEY_HISTORY, stash).apply();
                 historyParsed = java.util.Collections.emptyList();
                 historyRaw = "\u0000";
@@ -1645,6 +1671,26 @@ public class Update extends JobService {
     /** v0.6.1: how many check records the last [기록 비우기] removed (for the one-time undo dialog); 0 when none. */
     static int clearedCheckHistoryCount() {
         return lastClearedCheckCount;
+    }
+
+    /**
+     * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 parity): the cleared check-record count when the [되돌리기] confirmation
+     * may be shown again after the screen was recreated — the stash is present, count > 0 and no new check record was
+     * stored in the meantime ({@link UpdateHistory#canUndo}). Checked under the same CHECK_HISTORY_LOCK as
+     * clearCheckHistory / undoClearCheckHistory. 0 when nothing can be restored.
+     */
+    static int undoableCheckHistoryCount(Context c) {
+        if (c == null) return 0;
+        synchronized (CHECK_HISTORY_LOCK) {
+            try {
+                final android.content.SharedPreferences p = prefs(c);
+                if (!UpdateHistory.canUndo(lastClearedCheckRaw, lastClearedCheckCount,
+                        SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, ""))) return 0;
+                return lastClearedCheckCount;
+            } catch (RuntimeException e) {
+                return 0;
+            }
+        }
     }
 
     /** v0.4.6: the persisted last update check (last_check / last_ok / last_error) for the diagnostics and report. */

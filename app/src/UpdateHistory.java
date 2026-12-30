@@ -30,7 +30,7 @@ final class UpdateHistory {
      * card label still picks the right class, chip and next step.
      */
     static final int MAX_CLASSIFY_CHARS = MAX_DETAIL_CHARS;
-    /** v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): longest stored filter value accepted (the longest real key is "10"). */
+    /** v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): longest stored filter value accepted (the longest real key is "11"). */
     static final int MAX_FILTER_CHARS = 16;
     /** v0.5.5: how many leading hex digits of an expected / actual SHA-256 the failure detail shows. */
     static final int SHA_PREFIX_CHARS = 8;
@@ -57,14 +57,19 @@ final class UpdateHistory {
             FILTER_HTTP_5XX = 8, FILTER_OTHER = 9;
     /** v0.6.1 (PayCal v0.6.6 parity): the offline failure class of the check history (stored "10"). */
     static final int FILTER_OFFLINE = 10;
-    static final int[] DOWNLOAD_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_HTTP_5XX, FILTER_TIMEOUT, FILTER_CHECKSUM,
-            FILTER_SHA_ASSET, FILTER_SPACE, FILTER_OTHER};
     /**
-     * v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class filters — HTTP 403, HTTP 5xx, timeout, offline
-     * and every other failure. Every failed check belongs to exactly one of the five classes.
+     * v0.6.4 (PayCal v0.6.9 parity): the TLS (security connection) failure class gets its own chip and count
+     * (stored "11") instead of hiding in 그 밖의 실패 — both the check and the download history use it.
+     */
+    static final int FILTER_TLS = 11;
+    static final int[] DOWNLOAD_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_HTTP_5XX, FILTER_TIMEOUT, FILTER_CHECKSUM,
+            FILTER_SHA_ASSET, FILTER_SPACE, FILTER_TLS, FILTER_OTHER};
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class filters — HTTP 403, HTTP 5xx, timeout, offline,
+     * TLS (v0.6.4) and every other failure. Every failed check belongs to exactly one of the six classes.
      */
     static final int[] CHECK_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_HTTP_5XX, FILTER_TIMEOUT, FILTER_OFFLINE,
-            FILTER_OTHER};
+            FILTER_TLS, FILTER_OTHER};
     /**
      * v0.5.9: how the waiting APK's signing key compares with the installed app — none (no readable key), match
      * (서명 일치), differ (서명 불일치) or unknown (the installed key could not be read).
@@ -248,6 +253,37 @@ final class UpdateHistory {
             return Lang.f("s_pending_warn_same", Math.min(versionCode, 9_999_999_999L));
         }
         return "";
+    }
+
+    /**
+     * v0.6.4 (PayCal v0.6.9 parity): the reason the waiting APK cannot be installed, decided before the installer
+     * opens — a blocking {@link InstallCheck} reason (signer_mismatch · downgrade · package_mismatch), a minSdk above
+     * this device's API ("minsdk"), or the same versionCode as the installed app ("same", installing changes
+     * nothing). "" when installing can proceed or the values are unknown (0), so a missing value never blocks.
+     * The card waiting line and the update dialog's install button state both read this one decision.
+     */
+    static String pendingInstallBlock(String blockReason, int minSdk, long archiveVersionCode, int deviceSdk,
+            long installedVersionCode) {
+        if (InstallCheck.SIGNER_MISMATCH.equals(blockReason) || InstallCheck.DOWNGRADE.equals(blockReason)
+                || InstallCheck.PACKAGE_MISMATCH.equals(blockReason)) return blockReason;
+        if (minSdk > 0 && deviceSdk > 0 && minSdk > deviceSdk) return "minsdk";
+        if (archiveVersionCode > 0L && installedVersionCode > 0L && archiveVersionCode == installedVersionCode) return "same";
+        return "";
+    }
+
+    /**
+     * v0.6.4: the card/popup line naming a blocking InstallCheck reason — "이 파일은 설치할 수 없어요 · 서명 불일치."
+     * (six languages, s_pending_warn_block with the short reason label). "" for OK, "", "minsdk" or "same" (the
+     * compatibility notice already names those).
+     */
+    static String pendingInstallBlockNotice(String blockReason) {
+        final String key = InstallCheck.shortKey(blockReason);
+        return key.isEmpty() ? "" : Lang.f("s_pending_warn_block", Lang.s(key));
+    }
+
+    /** v0.6.4: the [파일 지우기] hint under a blocked waiting APK — "…[파일 지우기]로 지우고 공식 릴리스를 다시 확인해 주세요." */
+    static String pendingDeleteHint() {
+        return Lang.s("s_pending_delete_hint");
     }
 
     /**
@@ -951,6 +987,7 @@ final class UpdateHistory {
         if ("8".equals(t)) return FILTER_HTTP_5XX;
         if ("4".equals(t)) return FILTER_TIMEOUT;
         if ("10".equals(t)) return FILTER_OFFLINE;
+        if ("11".equals(t)) return FILTER_TLS;
         if ("9".equals(t)) return FILTER_OTHER;
         return FILTER_ALL;
     }
@@ -965,7 +1002,7 @@ final class UpdateHistory {
 
     /**
      * v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): true when raw is
-     * exactly one stored check-filter value within the length cap — "1"·"2"·"3"·"4"·"8"·"9"·"10" (the values
+     * exactly one stored check-filter value within the length cap — "1"·"2"·"3"·"4"·"8"·"9"·"10"·"11" (the values
      * filterStored writes). "" (전체, no key), "0" or anything else is not a stored value.
      */
     static boolean isValidCheckFilter(String raw) {
@@ -1030,6 +1067,7 @@ final class UpdateHistory {
             case REASON_SERVER: return FILTER_HTTP_5XX;
             case REASON_TIMEOUT: return FILTER_TIMEOUT;
             case REASON_OFFLINE: return FILTER_OFFLINE;
+            case REASON_TLS: return FILTER_TLS;  // v0.6.4: TLS has its own chip and count
             default: return FILTER_OTHER;
         }
     }
@@ -1053,6 +1091,7 @@ final class UpdateHistory {
             case FILTER_HTTP_5XX: return "HTTP 5xx";
             case FILTER_TIMEOUT: return Lang.s("s_upd_short_timeout");
             case FILTER_OFFLINE: return Lang.s("s_upd_short_offline");
+            case FILTER_TLS: return "TLS";  // v0.6.4 (PayCal v0.6.9 parity)
             case FILTER_OTHER: return Lang.s("s_dl_cat_other");
             default: return "";
         }
@@ -1144,6 +1183,7 @@ final class UpdateHistory {
             case REASON_INTEGRITY: return FILTER_CHECKSUM;
             case REASON_SHA_ASSET: return FILTER_SHA_ASSET;
             case REASON_SPACE: return FILTER_SPACE;
+            case REASON_TLS: return FILTER_TLS;  // v0.6.4: TLS has its own chip and count
             default: return FILTER_OTHER;
         }
     }
@@ -1177,6 +1217,7 @@ final class UpdateHistory {
         if ("7".equals(t)) return FILTER_SPACE;
         if ("8".equals(t)) return FILTER_HTTP_5XX;
         if ("9".equals(t)) return FILTER_OTHER;
+        if ("11".equals(t)) return FILTER_TLS;
         return FILTER_ALL;
     }
 
@@ -1190,8 +1231,8 @@ final class UpdateHistory {
 
     /**
      * v0.6.3 (PadCTS v1.3.23 parity): true when raw is exactly one stored download-filter value within the length
-     * cap — "1".."9" (the values downloadFilterStored writes). "" (전체, no key), "10" (a check-only class), "0" or
-     * anything else is not a stored value.
+     * cap — "1".."9" and "11" (the values downloadFilterStored writes, v0.6.4 adds TLS). "" (전체, no key), "10" (a
+     * check-only class), "0" or anything else is not a stored value.
      */
     static boolean isValidDownloadFilter(String raw) {
         if (!validFilterDigits(raw)) return false;
@@ -1225,6 +1266,7 @@ final class UpdateHistory {
             case FILTER_CHECKSUM: return Lang.s("s_upd_short_checksum");
             case FILTER_SHA_ASSET: return Lang.s("s_upd_short_sha_asset");
             case FILTER_SPACE: return Lang.s("s_dl_cat_space");
+            case FILTER_TLS: return "TLS";  // v0.6.4 (PayCal v0.6.9 parity)
             case FILTER_OTHER: return Lang.s("s_dl_cat_other");
             default: return "";
         }
@@ -2597,5 +2639,25 @@ final class UpdateHistory {
     static String undoDoneToast(int count, boolean downloads) {
         if (count > 0) return Lang.f(downloads ? "s_dl_undo_done" : "s_upd_undo_done", Math.min(MAX_RECORDS, count));
         return Lang.s(downloads ? "s_dl_undo_none" : "s_upd_undo_none");
+    }
+
+    /**
+     * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 · PadGuard v0.3.14 parity): whether the [되돌리기] confirmation may be
+     * shown again after the screen was recreated — a non-empty stash, count > 0, and no check record stored in the
+     * meantime (the stored value is empty or holds no valid record). Same guard as Update.undoClearCheckHistory.
+     */
+    static boolean canUndo(String stashRaw, int count, String storedRaw) {
+        if (stashRaw == null || stashRaw.isEmpty() || count <= 0) return false;
+        return storedRaw == null || parse(storedRaw).isEmpty();
+    }
+
+    /**
+     * v0.6.4: the download counterpart of {@link #canUndo(String, int, String)} — a legacy single-result stash
+     * (no history array, downloaded before v0.5.1) counts as a stash as well, just like Update.undoClearDownloadHistory.
+     */
+    static boolean canUndoDownload(String stashRaw, boolean legacy, int count, String storedRaw) {
+        if ((stashRaw == null || stashRaw.isEmpty()) && !legacy) return false;
+        if (count <= 0) return false;
+        return storedRaw == null || parseDownloads(storedRaw).isEmpty();
     }
 }

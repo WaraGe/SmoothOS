@@ -226,6 +226,13 @@ public class MainActivity extends Activity {
     private boolean smoothFilling, smoothStarted;
     private volatile String smoothMessage = "";
     private static final boolean[] smoothOnce = {false};
+    /**
+     * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 · PadGuard v0.3.14 parity): the [되돌리기] confirmation survives a
+     * recreated screen — its kind ("check" / "download") is saved in the instance state and shown again after
+     * build() while the stash is still valid; any dismissal clears it through dialogDismissHook.
+     */
+    private String undoDialogKind = "";
+    private Runnable dialogDismissHook;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -237,7 +244,12 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Starter.prepareFolder(this);
         applyWindowTheme();
-        if (b != null) page = b.getInt("page");
+        if (b != null) {
+            page = b.getInt("page");
+            // v0.6.4: only "check" / "download" are accepted from the saved state.
+            final String undoKind = b.getString("undoDialog", "");
+            undoDialogKind = "check".equals(undoKind) || "download".equals(undoKind) ? undoKind : "";
+        }
         // v0.3.6: open accordions come back after a process restart as well (in-process rebuilds keep them in Ui).
         Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
         loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
@@ -247,6 +259,8 @@ public class MainActivity extends Activity {
         dlFilterSel = Update.downloadFilter();  // v0.5.2: the chosen download-history filter survives a process restart
         build();
         wake(getIntent());
+        // v0.6.4: a [되돌리기] confirmation that was open when the screen was recreated comes back after the build.
+        restoreUndoDialogAfterRecreate();
     }
 
     /**
@@ -271,6 +285,7 @@ public class MainActivity extends Activity {
         captureNumDrafts();  // v0.4.0: typed numeric drafts and their inline errors survive recreation and process death
         captureTextDrafts();  // v0.4.2: package-name and app-search texts survive recreation and process death too
         captureUpdateFilter();  // v0.5.1: the chosen update-history filter chip survives recreation and process death
+        b.putString("undoDialog", undoDialogKind);  // v0.6.4: an open [되돌리기] confirmation comes back after recreation
     }
 
     @Override
@@ -2149,8 +2164,37 @@ public class MainActivity extends Activity {
     private void showClearUndoDialog(boolean downloads, int count) {
         final String body = UpdateHistory.clearUndoBody(count, downloads);
         if (body.isEmpty()) return;
-        Ui.dialog(this, UpdateHistory.clearUndoTitle(downloads), body, Lang.s("s_undo_btn"),
+        // v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 · PadGuard v0.3.14 parity): the dismissal hook is armed before the
+        // dialog shows and the kind is remembered right after, so a recreated screen (rotation · theme · process
+        // death) shows the same [되돌리기] confirmation again while the cleared stash is still valid.
+        dialogDismissHook = () -> undoDialogKind = "";
+        final Dialog d = Ui.dialog(this, UpdateHistory.clearUndoTitle(downloads), body, Lang.s("s_undo_btn"),
                 downloads ? this::undoClearDownloadHistory : this::undoClearUpdateHistory, Lang.s("s_close"));
+        undoDialogKind = downloads ? "download" : "check";
+        if (d != null) {
+            d.setOnDismissListener(v -> {
+                final Runnable onDismissed = dialogDismissHook;
+                dialogDismissHook = null;
+                if (onDismissed != null) onDismissed.run();
+            });
+        }
+    }
+
+    /**
+     * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 parity): after a recreated screen was built, re-show the [되돌리기]
+     * confirmation that was open. Each side's stash is checked under its history lock through canUndo — a record
+     * written in the meantime or a cleared stash means no dialog is shown.
+     */
+    private void restoreUndoDialogAfterRecreate() {
+        final String kind = undoDialogKind;
+        undoDialogKind = "";
+        if ("check".equals(kind)) {
+            final int count = Update.undoableCheckHistoryCount(this);
+            if (count > 0) showClearUndoDialog(false, count);
+        } else if ("download".equals(kind)) {
+            final int count = Update.undoableDownloadHistoryCount(this);
+            if (count > 0) showClearUndoDialog(true, count);
+        }
     }
 
     /** v0.6.1: restores the check history cleared a moment ago (once) with an honest toast. */
@@ -2494,13 +2538,18 @@ public class MainActivity extends Activity {
      */
     private void applyDownloadFilterToggle(int filter) {
         final int f = UpdateHistory.normalizeDownloadFilter(filter);
-        dlFilterSel = f == dlFilterSel ? UpdateHistory.FILTER_ALL : f;
+        final boolean cleared = f == dlFilterSel;
+        dlFilterSel = cleared ? UpdateHistory.FILTER_ALL : f;
         Update.saveDownloadFilter(dlFilterSel);
         if (smoothDlFilter != null) {
             smoothDlFilter.clearCheck();
             if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
         }
         refreshSmooth();
+        // v0.6.4: clearing a class chip hands TalkBack focus back to the 전체 chip of the basic row; picking one
+        // focuses the freshly rebuilt class chip.
+        if (cleared) focusBasicChip(smoothDlFilter, DL_FILTER + UpdateHistory.FILTER_ALL);
+        else focusCategoryChip(dlCatChipFilter, smoothDlCatFilters, dlFilterSel);
     }
 
     /**
@@ -2566,13 +2615,17 @@ public class MainActivity extends Activity {
      */
     private void applyCheckFilterToggle(int filter) {
         final int f = UpdateHistory.normalizeCheckFilter(filter);
-        updFilterSel = f == updFilterSel ? UpdateHistory.FILTER_ALL : f;
+        final boolean cleared = f == updFilterSel;
+        updFilterSel = cleared ? UpdateHistory.FILTER_ALL : f;
         Update.saveHistoryFilter(updFilterSel);
         if (smoothUpdFilter != null) {
             smoothUpdFilter.clearCheck();
             if (updFilterSel <= UpdateHistory.FILTER_FAIL) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         }
         refreshSmooth();
+        // v0.6.4: clearing a class chip hands TalkBack focus back to the 전체 chip of the basic row.
+        if (cleared) focusBasicChip(smoothUpdFilter, UPD_FILTER + UpdateHistory.FILTER_ALL);
+        else focusCategoryChip(updCatChipFilter, smoothUpdCatFilters, updFilterSel);
     }
 
     /**
@@ -2827,6 +2880,8 @@ public class MainActivity extends Activity {
         if (smoothUpdFilter != null) smoothUpdFilter.clearCheck();
         Link.prefs.edit().putBoolean("updateRecordsOpen", true).apply();
         refreshSmooth();
+        // v0.6.4: after the shortcut turns the filter on, move focus and scroll to the rebuilt chip row.
+        focusCategoryChip(updCatChipFilter, smoothUpdCatFilters, updFilterSel);
     }
 
     /**
@@ -2839,6 +2894,44 @@ public class MainActivity extends Activity {
         if (smoothDlFilter != null) smoothDlFilter.clearCheck();
         Link.prefs.edit().putBoolean("updateRecordsOpen", true).apply();
         refreshSmooth();
+        // v0.6.4: after the shortcut turns the filter on, move focus and scroll to the rebuilt chip row.
+        focusCategoryChip(dlCatChipFilter, smoothDlCatFilters, dlFilterSel);
+    }
+
+    /**
+     * v0.6.4: gives TalkBack/accessibility focus to the class chip of one filter in a freshly rebuilt category row
+     * and asks the scrolling page to bring it on screen. No-op for a basic filter (전체/성공/실패) or a hidden row.
+     */
+    private void focusCategoryChip(final Map<Integer, Integer> chips, final View row, final int filter) {
+        if (row == null || chips == null || filter <= UpdateHistory.FILTER_FAIL) return;
+        row.post(() -> {
+            for (Map.Entry<Integer, Integer> e : chips.entrySet()) {
+                if (e.getValue() == null || e.getValue() != filter) continue;
+                final View chip = row.findViewById(e.getKey());
+                if (chip != null) {
+                    focusChip(chip);
+                    return;
+                }
+            }
+        });
+    }
+
+    /** v0.6.4: gives focus back to the 전체 chip (basic row, id first) after a class filter was cleared. */
+    private void focusBasicChip(final RadioGroup row, final int id) {
+        if (row == null) return;
+        row.post(() -> {
+            final View chip = row.findViewById(id);
+            if (chip != null) focusChip(chip);
+        });
+    }
+
+    /** v0.6.4: focuses one chip and lets its scrolling ancestors bring it into view (TalkBack follows the focus). */
+    private static void focusChip(final View chip) {
+        chip.setFocusableInTouchMode(true);
+        chip.requestFocus();
+        final android.graphics.Rect r = new android.graphics.Rect();
+        chip.getDrawingRect(r);
+        chip.requestRectangleOnScreen(r, false);
     }
 
     /** v0.6.3: the waiting APK's metadata line ("versionCode 62 · minSdk 31") from the cached archive read; "" when none. */
@@ -2866,13 +2959,16 @@ public class MainActivity extends Activity {
         final Runnable copyBody = () -> copy(Lang.s("s_dl_summary_copied"), body);
         final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         final java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        final java.util.ArrayList<String> descs = new java.util.ArrayList<>();  // v0.6.4: per-button TalkBack text
         if (!checks.isEmpty()) {
             labels.add(Lang.s("s_dl_summary_clear_checks"));
             actions.add(this::confirmClearUpdateHistory);
+            descs.add(null);
         }
         if (!downloads.isEmpty()) {
             labels.add(Lang.s("s_dl_summary_clear_downloads"));
             actions.add(this::confirmClearDownloadHistory);
+            descs.add(null);
         }
         // v0.6.2: failure-class shortcuts (1+ record only, chip order), capped so the whole column stays within
         // six buttons — copy · close · share still follow.
@@ -2885,21 +2981,27 @@ public class MainActivity extends Activity {
             if (sc.downloads) {
                 labels.add(UpdateHistory.downloadFilterShortcutLabel(pick, downloads));
                 actions.add(() -> applyDownloadFilterShortcut(pick));
+                // v0.6.4: the spoken text says it applies a filter and keeps the count badge (받기 · HTTP 5xx 1).
+                descs.add(Lang.f("s_filter_shortcut_a11y", labels.get(labels.size() - 1)));
             } else {
                 labels.add(UpdateHistory.checkFilterShortcutLabel(pick, checks));
                 actions.add(() -> applyCheckFilterShortcut(pick));
+                descs.add(Lang.f("s_filter_shortcut_a11y", labels.get(labels.size() - 1)));
             }
         }
         labels.add(Lang.s("s_dl_detail_copy"));
         actions.add(copyBody);
+        descs.add(null);
         labels.add(Lang.s("s_close"));
         actions.add(null);
+        descs.add(null);
         final int shareIndex = labels.size();
         labels.add(Lang.s("s_dl_summary_share"));
         actions.add(share);
+        descs.add(null);
         // v0.6.0: one ordered button list (2..6) — four or more stack in one column; the body stays selectable.
         Ui.dialogButtons(this, Lang.s("s_dl_summary_title"), body, labels.toArray(new String[0]),
-                actions.toArray(new Runnable[0]), shareIndex, true);
+                actions.toArray(new Runnable[0]), shareIndex, true, descs.toArray(new String[0]));
     }
 
     /**
@@ -3547,6 +3649,18 @@ public class MainActivity extends Activity {
             final String notice = pmeta == null ? "" : UpdateHistory.pendingCompatNotice(pmeta.minSdk, pmeta.versionCode,
                     Build.VERSION.SDK_INT, Update.installedVersionCode(this));
             if (!notice.isEmpty()) pendSummary += "\n" + notice;
+            // v0.6.4: the pre-install compatibility check and the update dialog's install button share one
+            // decision — a blocking reason (signer · downgrade · package) is named on the waiting line, and an APK
+            // that cannot be installed (InstallCheck block · minSdk above this device · same versionCode) points
+            // at [파일 지우기].
+            final String pendingVersion = Update.pendingApkVersion(this);
+            final String blockReason = Update.installBlockedReason(this, pendingVersion);
+            final String installBlock = UpdateHistory.pendingInstallBlock(blockReason,
+                    pmeta == null ? 0 : pmeta.minSdk, pmeta == null ? 0L : pmeta.versionCode,
+                    Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+            final String blockNotice = UpdateHistory.pendingInstallBlockNotice(blockReason);
+            if (!blockNotice.isEmpty()) pendSummary += "\n" + blockNotice;
+            if (!installBlock.isEmpty()) pendSummary += "\n" + UpdateHistory.pendingDeleteHint();
         }
         if (smoothPendingNote != null) {
             final boolean show = !pendSummary.isEmpty();
@@ -4320,6 +4434,20 @@ public class MainActivity extends Activity {
         final String pnotice = pmeta == null ? "" : UpdateHistory.pendingCompatNotice(pmeta.minSdk, pmeta.versionCode,
                 Build.VERSION.SDK_INT, Update.installedVersionCode(this));
         if (!pnotice.isEmpty()) msg.append("\n").append(pnotice);
+        // v0.6.4 (PayCal v0.6.9 parity): the install button state shares the pre-install decision — a blocked
+        // waiting APK (InstallCheck reason · minSdk above this device · same versionCode) names the reason, points
+        // at [파일 지우기] and disables [받아서 설치] instead of starting a download/install that cannot work.
+        final String pendingVersion = Update.pendingApkVersion(this);
+        final String blockReason = Update.installBlockedReason(this, pendingVersion);
+        // v0.6.4 audit: read the metadata of the waiting APK itself (pendingVersion), not of the latest tag v, so a
+        // waiting file that differs from v is judged by its own manifest values.
+        final Update.PendingMeta pblockMeta = Update.pendingApkMeta(this, pendingVersion);
+        final String installBlock = UpdateHistory.pendingInstallBlock(blockReason,
+                pblockMeta == null ? 0 : pblockMeta.minSdk, pblockMeta == null ? 0L : pblockMeta.versionCode,
+                Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+        final String pblock = UpdateHistory.pendingInstallBlockNotice(blockReason);
+        if (!pblock.isEmpty()) msg.append("\n").append(pblock);
+        if (!installBlock.isEmpty()) msg.append("\n").append(UpdateHistory.pendingDeleteHint());
         // v0.4.4: the verified release page of this repository — releasePageUrl falls back to the fixed tag URL, and
         // every open / copy / share re-checks Vrr.isAllowedReleasePageUrl before touching the browser, clipboard or
         // share sheet.
@@ -4362,6 +4490,12 @@ public class MainActivity extends Activity {
                 Ui.sep(share, 8);
                 share.setOnClickListener(w -> shareReleasePage(page));
             }
+        }
+        if (!installBlock.isEmpty()) {
+            // v0.6.4: the waiting APK cannot be installed on this device — the primary button stays visibly disabled.
+            self[0] = Ui.dialogViewPrimaryDisabled(this, Lang.s("s_update_q"), msg.toString(), extra,
+                    Lang.s("s_update_blocked_btn"), Lang.s("s_update_later"));
+            return;
         }
         self[0] = Ui.dialogView(this, Lang.s("s_update_q"), msg.toString(), extra, Lang.s("s_update_now"), () -> {
             Link.prefs.edit().putString("popupSeen", v).apply();
