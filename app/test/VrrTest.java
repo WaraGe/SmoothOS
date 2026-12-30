@@ -9901,6 +9901,7 @@ public class VrrTest {
                     && main.contains("Ui.dialogActionSelectable(this, title, msg, copyLabel, copyDetail, close, Lang.s(\"s_dl_retry_btn\"), retry);")
                     && main.contains("Ui.dialogButtons(this, title, msg,")
                     && main.contains("Ui.dialogSelectable(this, title, msg, copyLabel, copyDetail, close);")
+                    && main.contains("dlRowsKey = \"\";\n        dlCatChipKey = \"\";\n        updCatChipKey = \"\";")
                     && main.contains("smoothDlRows = Ui.column(this);")
                     && main.contains("final int effUpd = UpdateHistory.effectiveFilter(updRecords, updFilterSel);\n        if (effUpd != updFilterSel) {\n            updFilterSel = effUpd;")
                     && main.contains("final int effDl = UpdateHistory.downloadEffectiveFilter(dlRecords, dlFilterSel);")

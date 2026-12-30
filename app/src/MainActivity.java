@@ -290,6 +290,13 @@ public class MainActivity extends Activity {
 
     private void build() {
         updFilterReady = false;  // v0.5.0: the filter listener must not refresh the screen while it is being built
+        // v0.6.1 audit: build() recreates the record views (rotation, width change, system light/dark toggle), so the
+        // cached render signatures of the old views must start over — otherwise the rebuilt download rows and the
+        // download/check failure-class chip columns stayed empty until the records, filter or language changed.
+        dlRowsKey = "";
+        dlCatChipKey = "";
+        updCatChipKey = "";
+        recordsCompressedNow = false;
         // v0.5.5: the views are recreated, so the last TalkBack bucket starts over
         freshAnnounceBucket = updAnnounceBucket = -1;
         freshAnnounceNote = updAnnounceNote = "";
