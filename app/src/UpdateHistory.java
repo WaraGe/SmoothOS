@@ -240,6 +240,16 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.6 (NextStop v0.1.43 parity): the localized waiting-APK info line of the diagnostic report —
+     * "대기 APK 정보 · versionCode 66 · minSdk 31" (six languages, s_pending_meta_info); "" when both fields are
+     * unknown (0), so a missing archive never prints an invented line.
+     */
+    static String pendingMetaInfoLine(long versionCode, int minSdk) {
+        final String meta = pendingMetaLine(versionCode, minSdk);
+        return meta.isEmpty() ? "" : Lang.f("s_pending_meta_info", meta);
+    }
+
+    /**
      * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 parity): the advance notice for the waiting APK when its manifest metadata
      * says the install cannot help or cannot run on this device — the APK's minSdk is higher than the device SDK, or
      * its versionCode equals the installed app's (installing changes nothing). "" when both are fine or unknown
@@ -2530,6 +2540,37 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.6 (PadGuard v0.3.16 · PadRemote v0.1.43 parity): the compact [기록 요약] check counts line — only the totals
+     * over the recent ten records, "성공 3 · 실패 2" (s_update_summary), without the per-reason listing (the class line
+     * under it names every failure class). The detailed {@link #summaryLine} keeps the per-reason breakdown for the
+     * card, the share header and the report. "" with no valid record.
+     */
+    static String summaryCountsLine(List<Record> records) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        int ok = 0;
+        for (Record r : all) if (r.ok) ++ok;
+        return Lang.f("s_update_summary", ok, all.size() - ok);
+    }
+
+    /**
+     * v0.6.6 (PadGuard v0.3.16 · PadRemote v0.1.43 parity): the compact [기록 요약] download counts line —
+     * "성공 1 · 취소 1 · 실패 2" (s_dl_counts) over the recent ten records, without the per-reason listing that
+     * {@link #downloadCountsLine} keeps for the report. "" with no valid record.
+     */
+    static String downloadSummaryCountsLine(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        int ok = 0, canceled = 0, failed = 0;
+        for (DownloadRecord r : all) {
+            if (r.ok) ++ok;
+            else if (downloadCanceled(r)) ++canceled;
+            else ++failed;
+        }
+        return Lang.f("s_dl_counts", ok, canceled, failed);
+    }
+
+    /**
      * v0.5.8 (PadCTS v1.3.18 parity): the per-outcome counts line of the stored download records —
      * "성공 1 · 취소 1 · 실패 1 · 체크섬 불일치 ×1" — plus each failure reason with its count in first-seen order.
      * Success is ok; canceled is the interrupted record; every other result counts as a failure. "" when none.
@@ -2626,6 +2667,9 @@ final class UpdateHistory {
      * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): adds the success-rate trend lines ("성공률 추세 · 이전 N건 P%
      * → 최신 1건 Q% (방향)" and the check equivalent) under each statistics line and the failure-class counts line
      * under the download statistics.
+     * v0.6.6 (PadGuard v0.3.16 · PadRemote v0.1.43 parity): the counts lines are compact — the check statistics line
+     * drops the per-reason listing (summaryCountsLine) and the download side gets a "건수 · 성공 · 취소 · 실패" line
+     * (downloadSummaryCountsLine) instead of per-reason labels; the class lines carry the failure classes.
      */
     static String summaryDialogBody(List<Record> checks, List<DownloadRecord> downloads) {
         final List<Record> c = kept(checks);
@@ -2633,7 +2677,7 @@ final class UpdateHistory {
         if (c.isEmpty() && d.isEmpty()) return "";
         final String none = Lang.s("s_dl_summary_none");
         final StringBuilder b = new StringBuilder();
-        final String checkSum = summaryLine(c);
+        final String checkSum = summaryCountsLine(c);  // v0.6.6: compact totals, no per-reason listing
         b.append(Lang.s("s_dl_summary_checks")).append(" \u00b7 ").append(checkSum.isEmpty() ? none : checkSum);
         final String cTrend = checkTrendLine(c);
         if (!cTrend.isEmpty()) b.append('\n').append(cTrend);
@@ -2650,6 +2694,12 @@ final class UpdateHistory {
         b.append(Lang.s("s_dl_summary_downloads")).append(" \u00b7 ").append(dlSum.isEmpty() ? none : dlSum);
         final String dTrend = downloadTrendLine(d);
         if (!dTrend.isEmpty()) b.append('\n').append(dTrend);
+        // v0.6.6 (PadGuard v0.3.16 · PadRemote v0.1.43 parity): compact download counts line — no per-reason breakdown
+        // in the summary dialog (the failure-class line right below names every class).
+        if (!d.isEmpty()) {
+            final String dlCounts = downloadSummaryCountsLine(d);
+            if (!dlCounts.isEmpty()) b.append('\n').append(Lang.f("s_upd_summary_counts", dlCounts));
+        }
         // v0.6.5 (PadGuard v0.3.15 · PadFont v1.3.23 parity): the summary lists only the classes that actually have
         // records, and only when a download failed (a success-only history reads no failure-class line).
         if (downloadFailureCount(d) > 0) {

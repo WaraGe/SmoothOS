@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 65;
+    static final int VERSION_CODE = 66;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2909,6 +2909,12 @@ final class Vrr {
         String downloadHistoryLine = "";
         /** v0.5.0: the shown check history block (UpdateHistory.reportBlock: records + summary + next action), "" omits. */
         String checkHistoryLine = "";
+        /** v0.6.6 (NextStop v0.1.43 parity): waiting APK info line (UpdateHistory.pendingMetaInfoLine) — "" omits. */
+        String pendingApkInfo = "";
+        /** v0.6.6: waiting APK pre-install compatibility notice (UpdateHistory.pendingCompatNotice) — "" omits. */
+        String pendingCompat = "";
+        /** v0.6.6: storage cleanup line (UpdateStorage.spaceLine: leftovers count + decimal size) — "" omits. */
+        String updateStorage = "";
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3029,6 +3035,15 @@ final class Vrr {
         // check state used to live only in the process and vanished from the report after a restart.
         b.append(Lang.f("s_report_update_check", in.updateCheckLine == null || in.updateCheckLine.trim().isEmpty()
                 ? Lang.s("s_report_update_none") : clip(clean(in.updateCheckLine), 200))).append('\n');
+        // v0.6.6 (NextStop v0.1.43 parity): the waiting APK's own info · pre-install compatibility notice · storage
+        // cleanup line — each omitted when empty (no waiting APK / no notice / nothing to clean). All three values are
+        // already localized one-line strings; clean · clip keeps them a single bounded line like every report line.
+        if (in.pendingApkInfo != null && !in.pendingApkInfo.trim().isEmpty())
+            b.append(clip(clean(in.pendingApkInfo), 200)).append('\n');
+        if (in.pendingCompat != null && !in.pendingCompat.trim().isEmpty())
+            b.append(Lang.f("s_report_pending_notice", clip(clean(in.pendingCompat), 200))).append('\n');
+        if (in.updateStorage != null && !in.updateStorage.trim().isEmpty())
+            b.append(clip(clean(in.updateStorage), 200)).append('\n');
         // v0.5.0: the check history (up to five records, summary, next action) is part of the unified report so the
         // update card's [진단 복사]/[진단 공유] carries the check records, the download result and the install result
         // together. UpdateHistory.reportBlock already cleans and clips every line; blank means nothing to add.

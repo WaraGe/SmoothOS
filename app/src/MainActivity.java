@@ -186,6 +186,7 @@ public class MainActivity extends Activity {
     private Button smoothPendingDelete;
     private TextView smoothStorageNote;  // v0.6.5: 저장 공간 정리 안내 한 줄 (받아 둔 파일 · 오래된 .idsig/.part)
     private Button smoothStorageClean;   // v0.6.5: [오래된 파일 정리] — cache/updates NOFOLLOW 원탭 정리
+    private final UpdateStorage.ScanCache storageScanCache = new UpdateStorage.ScanCache();  // v0.6.6: 1초 스로틀·디렉터리 mtime 캐시
     // v0.5.8: compressed record-area summary, [기록 펼치기]/[기록 접기] toggle and the unified [기록 요약] dialog button
     private TextView smoothRecordsSummary;
     private Button smoothRecordsToggle, smoothRecordsSummaryBtn;
@@ -2354,6 +2355,24 @@ public class MainActivity extends Activity {
         in.checkHistoryLine = UpdateHistory.reportBlock(repChecks, UpdateHistory.effectiveFilter(repChecks, updFilterSel));  // v0.5.1 · v0.6.3: the filter really in effect
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
+        // v0.6.6 (NextStop v0.1.43 parity): the waiting APK's own info · pre-install compatibility notice · storage
+        // cleanup line join the unified report. The card's ScanCache keeps this scan throttled; without a waiting APK
+        // the info and notice lines stay empty and the storage line appears only while leftovers exist.
+        final File diagDir = new File(getCacheDir(), "updates");
+        final String diagPendingName = Update.pendingApkName(this);
+        if (!diagPendingName.isEmpty()) {
+            final Update.PendingMeta diagMeta = Update.pendingApkMeta(this, Update.pendingApkVersion(this));
+            in.pendingApkInfo = diagMeta == null ? "" : UpdateHistory.pendingMetaInfoLine(diagMeta.versionCode, diagMeta.minSdk);
+            in.pendingCompat = diagMeta == null ? "" : UpdateHistory.pendingCompatNotice(diagMeta.minSdk,
+                    diagMeta.versionCode, Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+            final java.util.List<UpdateStorage.Leftover> diagStale = storageScanCache.scan(diagDir, diagPendingName, in.now);
+            in.updateStorage = UpdateStorage.spaceLine(true, Update.pendingApkSize(this), diagStale.size(),
+                    UpdateStorage.totalBytes(diagStale));
+        } else {
+            final java.util.List<UpdateStorage.Leftover> diagStale = storageScanCache.scan(diagDir, "", in.now);
+            in.updateStorage = UpdateStorage.spaceLine(false, 0L, diagStale.size(),
+                    UpdateStorage.totalBytes(diagStale));
+        }
         in.voteOn = ColorOs.voteOn(this);
         final Vrr.ActiveMode am = ColorOs.activeMode;
         in.activeText = am != null && am.parsed ? am.text() : "";
@@ -3029,6 +3048,7 @@ public class MainActivity extends Activity {
             return;
         }
         final boolean deleted = Update.deletePendingApk(this);
+        storageScanCache.invalidate();  // v0.6.6: the deleted waiting APK and its .idsig must not wait one second in the cache
         Toast.makeText(this, Lang.s(deleted ? "s_dl_deleted_toast" : "s_dl_delete_failed_toast"), Toast.LENGTH_SHORT).show();
         refresh();
     }
@@ -3044,6 +3064,7 @@ public class MainActivity extends Activity {
         final File dir = new File(getCacheDir(), "updates");
         final String pendingName = Update.pendingApkName(this);
         final UpdateStorage.CleanResult res = UpdateStorage.clean(dir, pendingName, System.currentTimeMillis());
+        storageScanCache.invalidate();  // v0.6.6: show the cleaned directory on the very next refresh
         Toast.makeText(this, UpdateStorage.cleanToast(res.removedCount, res.freedBytes, res.failedCount), Toast.LENGTH_LONG).show();
         refresh();
     }
@@ -3712,7 +3733,7 @@ public class MainActivity extends Activity {
         final boolean storageHasPending = !storagePendingName.isEmpty();
         final long storagePendingBytes = storageHasPending ? Update.pendingApkSize(this) : 0L;
         final java.util.List<UpdateStorage.Leftover> storageLeftovers =
-                UpdateStorage.scan(storageDir, storagePendingName, System.currentTimeMillis());
+                storageScanCache.scan(storageDir, storagePendingName, System.currentTimeMillis());  // v0.6.6: 스로틀 캐시
         final int storageLeftoverCount = storageLeftovers.size();
         final long storageLeftoverBytes = UpdateStorage.totalBytes(storageLeftovers);
         final String storageLine = UpdateStorage.spaceLine(storageHasPending, storagePendingBytes,

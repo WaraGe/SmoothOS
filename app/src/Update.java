@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.5";
+    static final String VERSION = "0.6.6";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -256,14 +256,22 @@ public class Update extends JobService {
     }
 
     static String installed(Context c) {
+        final String known = installedNameCache;  // v0.6.6 audit: the once-a-second refresh reads it many times over
+        if (!known.isEmpty()) return known;
+        if (c == null) return VERSION;
         try {
             final String v = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
-            return News.isValidVersion(v) ? v : VERSION;  // v0.4.9: only a plain numeric version is shown
+            if (!News.isValidVersion(v)) return VERSION;  // v0.4.9: only a plain numeric version is shown
+            installedNameCache = v;
+            return v;
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             // v0.0.7 audit: never throw from the once-a-second UI refresh; v0.1.2: a restricted package can throw SecurityException too.
             return VERSION;
         }
     }
+
+    /** v0.6.6 audit: the installed app's versionName read once, dropped together with the installed-state caches. */
+    private static volatile String installedNameCache = "";
 
     static String page(Context c) {
         final String v = newest(c);
@@ -1242,6 +1250,7 @@ public class Update extends JobService {
         signerCache = null;
         installedSignersCache = "";
         installedVersionCodeCache = 0L;
+        installedNameCache = "";
         pendingSignerKey = "";
         pendingSignerValue = new PendingSigner("", UpdateHistory.SIGNER_NONE);
         pendingMetaCache.clear();
@@ -1331,6 +1340,9 @@ public class Update extends JobService {
      * while a download is running (false). A symbolic link is deleted as the link itself (its target is never
      * followed), a real directory or special file is left untouched (false), and a missing entry still clears the
      * prefs and returns true. Never throws.
+     * v0.6.6 (candidate 1): once the APK itself is gone, its own companion `.idsig` is removed with it (own-only ·
+     * NOFOLLOW, `UpdateStorage.deletePendingIdsig`) so [오래된 파일 정리] is not needed afterwards; another version's
+     * `.idsig` stays for the cleanup button.
      */
     static boolean deletePendingApk(Context c) {
         if (c == null) return false;
@@ -1343,6 +1355,9 @@ public class Update extends JobService {
                 final File apk = v.isEmpty() ? null : downloadedApk(c, v);
                 boolean gone = true;
                 if (apk != null) gone = UpdateFeed.deletePendingFile(apk);
+                // v0.6.6 (candidate 1): the waiting APK's own companion .idsig goes with the deleted APK (own-only ·
+                // NOFOLLOW). When the APK itself is still there, the companion stays with it.
+                if (apk != null && !UpdateFeed.entryExists(apk)) UpdateStorage.deletePendingIdsig(apk);
                 // v0.5.9 audit: the waiting-file SHA-256, signer, metadata and install-compatibility caches never outlive a delete.
                 pendingShaKey = "";
                 pendingShaValue = "";

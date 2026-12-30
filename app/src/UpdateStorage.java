@@ -19,7 +19,9 @@ import java.util.List;
  *   <li>{@link #scan(File, String, long)} — leftover entries ordered by name. Only {@code SmoothOS-*.apk.idsig} and
  *       {@code SmoothOS-*.apk.part} are targets. The companions of the waiting APK ({@code <pending>.idsig} ·
  *       {@code <pending>.part}) and a recent (younger than six hours, {@link #STALE_PART_AGE_MS}) {@code .part} are
- *       left alone so a running download or a pending install never races the cleanup.</li>
+ *       left alone so a running download or a pending install never races the cleanup.
+ *       v0.6.6: {@link ScanCache} reuses a scan for one second while the pending name and the directory's own mtime
+ *       are unchanged; {@link #deletePendingIdsig(File)} removes the waiting APK's own companion `.idsig` with it.</li>
  *   <li>Symbolic links are never followed (NOFOLLOW) — a link counts as 0 bytes and only the link itself is removed.
  *       Real directories and special files are neither counted nor deleted (directory safe). A directory that is
  *       itself a link or not a directory is never touched.</li>
@@ -42,6 +44,9 @@ final class UpdateStorage {
     static final long STALE_PART_AGE_MS = 6L * 60L * 60L * 1000L;
     /** Upper bound of directory entries inspected in one scan — a huge directory never stalls a render. */
     static final int MAX_SCAN_FILES = 512;
+    /** v0.6.6: the throttled scan cache reuses a scan for at most this long (one second) while the directory mtime
+     *  and the pending name are unchanged. */
+    static final long SCAN_THROTTLE_MS = 1000L;
 
     /** One leftover entry. {@code symlink} means the link itself (size 0); {@code part} marks `.part`. */
     static final class Leftover {
@@ -97,16 +102,19 @@ final class UpdateStorage {
         int seen = 0;
         for (File f : files) {
             if (f == null) continue;
-            if (++seen > MAX_SCAN_FILES) break;
-            final boolean link = isSymlink(f);
-            // Directories and special files (FIFO etc.) are neither counted nor deleted. A link is seen only as the
-            // link itself (NOFOLLOW).
-            if (!link && !isRegularNoFollow(f)) continue;
+            // v0.6.6 audit: check the name before any filesystem stat, and count only candidate entries toward
+            // MAX_SCAN_FILES — before, every unrelated entry paid a NOFOLLOW stat call and counted toward the cap,
+            // so a directory with many other files could stop the scan before reaching its .idsig/.part files.
             final String n = f.getName();
             if (!n.startsWith(PREFIX)) continue;
             final boolean idsig = n.endsWith(SUFFIX + ".idsig");
             final boolean part = n.endsWith(SUFFIX + ".part");
             if (!idsig && !part) continue;
+            if (++seen > MAX_SCAN_FILES) break;
+            final boolean link = isSymlink(f);
+            // Directories and special files (FIFO etc.) are neither counted nor deleted. A link is seen only as the
+            // link itself (NOFOLLOW).
+            if (!link && !isRegularNoFollow(f)) continue;
             // A waiting APK's companion may be used by the pending install right now — keep it.
             if (!keep.isEmpty() && (n.equals(keep + ".idsig") || n.equals(keep + ".part"))) continue;
             if (part && !link) {
@@ -194,6 +202,93 @@ final class UpdateStorage {
             return a.isRegularFile() ? Math.max(0L, a.size()) : 0L;
         } catch (IOException | RuntimeException e) {
             return 0L;
+        }
+    }
+
+    /**
+     * v0.6.6: the directory's own last-modified time (ms) read without following links — -1 when the path is missing,
+     * a symbolic link, not a directory or unreadable. Entries added, removed or renamed change it, so a cached scan
+     * keyed on this value is stale at once.
+     */
+    static long dirMtimeNoFollow(File dir) {
+        try {
+            if (dir == null) return -1L;
+            final BasicFileAttributes a = Files.readAttributes(dir.toPath(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (a.isSymbolicLink() || !a.isDirectory()) return -1L;
+            return Math.max(0L, a.lastModifiedTime().toMillis());
+        } catch (IOException | RuntimeException e) {
+            return -1L;
+        }
+    }
+
+    /**
+     * v0.6.6 (candidate 3): a one-second throttle cache for the card's once-a-second storage scan. A scan runs again
+     * only when the pending name or the directory's own mtime changed, or when at least {@link #SCAN_THROTTLE_MS}
+     * elapsed since the last scan (so a growing .part size still refreshes about once a second). A clock that moved
+     * backwards rescans at once instead of holding a stale list. Thread-safe; the cached list is immutable.
+     */
+    static final class ScanCache {
+        private String dirPath = "";
+        private String pending = "";
+        private long mtime = Long.MIN_VALUE;
+        private long lastScanMs = Long.MIN_VALUE;
+        private List<Leftover> cached = Collections.emptyList();
+
+        synchronized List<Leftover> scan(File dir, String pendingFileName, long nowMs) {
+            if (dir == null) return Collections.emptyList();
+            final String p = dir.getPath();
+            final String pend = pendingFileName == null ? "" : pendingFileName;
+            final long nowMtime = dirMtimeNoFollow(dir);
+            final boolean sameKey = p.equals(dirPath) && pend.equals(pending) && nowMtime == mtime;
+            final boolean fresh = lastScanMs != Long.MIN_VALUE && nowMs >= lastScanMs
+                    && nowMs - lastScanMs < SCAN_THROTTLE_MS;
+            if (sameKey && fresh && cached != null) return cached;
+            final List<Leftover> found = UpdateStorage.scan(dir, pendingFileName, nowMs);
+            dirPath = p;
+            pending = pend;
+            mtime = nowMtime;
+            lastScanMs = nowMs;
+            cached = found;
+            return found;
+        }
+
+        synchronized void invalidate() {
+            dirPath = "";
+            pending = "";
+            mtime = Long.MIN_VALUE;
+            lastScanMs = Long.MIN_VALUE;
+            cached = Collections.emptyList();
+        }
+    }
+
+    /**
+     * v0.6.6 (candidate 1): removes only the deleted waiting APK's own companion {@code <name>.idsig} in the same
+     * directory, so [파일 지우기] never leaves it behind for [오래된 파일 정리]. Own-only: the name must pass
+     * {@link #safePendingName} and have a parent directory. NOFOLLOW: a link is removed as the link itself, a real
+     * directory or special file is left untouched. True when no `.idsig` remains at the path (missing counts as
+     * gone); false for an unsafe name or a failed delete.
+     */
+    static boolean deletePendingIdsig(File apk) {
+        if (apk == null) return false;
+        final String name = apk.getName();
+        final File dir = apk.getParentFile();
+        if (dir == null || !safePendingName(name)) return false;
+        final File idsig = new File(dir, name + ".idsig");
+        if (isSymlink(idsig) || isRegularNoFollow(idsig)) {
+            try {
+                idsig.delete();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return !existsNoFollow(idsig);
+    }
+
+    /** True when anything (a file, a link itself, a directory, a special file) exists at the path. */
+    private static boolean existsNoFollow(File f) {
+        try {
+            return f != null && Files.exists(f.toPath(), LinkOption.NOFOLLOW_LINKS);
+        } catch (RuntimeException e) {
+            return true;
         }
     }
 
