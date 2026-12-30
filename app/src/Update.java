@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.8";
+    static final String VERSION = "0.5.9";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -586,14 +586,25 @@ public class Update extends JobService {
     }
 
     /**
-     * v0.5.2: the persisted download-history filter chip (All / Success / Failed) — always All when there is no valid
-     * download history (an empty or cleared history resets the choice). Never throws.
+     * v0.5.2: the persisted download-history filter chip (All / Success / Failed and the v0.5.9 failure classes) —
+     * always All when there is no valid download history (an empty or cleared history resets the choice).
+     * v0.5.9 audit: a remembered failure-class filter whose matching records have rotated out of the last three is
+     * reset to 전체 in prefs too, so it cannot silently revive and hide new records later. Never throws.
      */
     static int downloadFilter() {
         if (Link.prefs == null) return UpdateHistory.FILTER_ALL;
         try {
-            final int f = UpdateHistory.filterFromStored(Link.prefs.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, ""));
-            return UpdateHistory.downloadEffectiveFilter(downloadHistory(), f);
+            final int f = UpdateHistory.downloadFilterFromStored(Link.prefs.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, ""));
+            final java.util.List<UpdateHistory.DownloadRecord> records = downloadHistory();
+            final int eff = UpdateHistory.downloadEffectiveFilter(records, f);
+            // v0.5.9 audit: reset a remembered failure class only when records exist that no longer match it — an
+            // empty render still keeps the persisted choice, as in v0.5.3.
+            if (eff != f && !records.isEmpty()) {
+                final String v = UpdateHistory.downloadFilterStored(eff);
+                if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER).apply();
+                else Link.prefs.edit().putString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, v).apply();
+            }
+            return eff;
         } catch (RuntimeException e) {
             return UpdateHistory.FILTER_ALL;
         }
@@ -603,7 +614,7 @@ public class Update extends JobService {
     static void saveDownloadFilter(int filter) {
         if (Link.prefs == null) return;
         try {
-            final String v = UpdateHistory.filterStored(filter);
+            final String v = UpdateHistory.downloadFilterStored(filter);
             if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER).apply();
             else Link.prefs.edit().putString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, v).apply();
         } catch (RuntimeException ignored) {
@@ -715,9 +726,68 @@ public class Update extends JobService {
         return new File(new File(c.getCacheDir(), "updates"), "SmoothOS-" + version + ".apk");
     }
 
+    /**
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): the waiting APK's signing-key fingerprint (first 8…last 6
+     * hex) and whether it matches the installed app's signer. SIGNER_NONE when there is no readable key (or the
+     * file is a symbolic link), SIGNER_UNKNOWN when the installed signer itself could not be read.
+     */
+    static final class PendingSigner {
+        final String fingerprint;
+        final int state;
+
+        PendingSigner(String fingerprint, int state) {
+            this.fingerprint = fingerprint == null ? "" : fingerprint;
+            this.state = state;
+        }
+    }
+
+    /** v0.5.9: cache key and value of the last read waiting-APK signer (path · size · mtime), like pendingApkSha. */
+    private static volatile String pendingSignerKey = "";
+    private static volatile PendingSigner pendingSignerValue = new PendingSigner("", UpdateHistory.SIGNER_NONE);
+
+    /**
+     * v0.5.9: reads the waiting APK's signer once per path · size · mtime — the once-a-second card refresh and
+     * the success detail must not parse the APK archive again on every tick. Only a regular file read without
+     * following links is inspected; a changed/deleted file misses the key at once.
+     */
+    static PendingSigner pendingApkSignerInfo(Context c, String version) {
+        final File apk = downloadedApk(c, version);
+        if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) {
+            return new PendingSigner("", UpdateHistory.SIGNER_NONE);
+        }
+        final String key = apk.getAbsolutePath() + "|" + UpdateFeed.regularFileSizeNoFollow(apk) + "|"
+                + UpdateFeed.regularFileMtimeNoFollow(apk);
+        final PendingSigner cached = pendingSignerValue;
+        if (key.equals(pendingSignerKey) && cached != null) return cached;
+        final String fp = apkSigner(c, apk);
+        if (fp.isEmpty()) {
+            // v0.5.9: an unreadable archive is remembered for this path · size · mtime too (no re-parse every tick);
+            // a changed file gets a new key at once.
+            final PendingSigner none = new PendingSigner("", UpdateHistory.SIGNER_NONE);
+            pendingSignerKey = key;
+            pendingSignerValue = none;
+            return none;
+        }
+        final String installed = installedSigner(c);
+        final int state = installed.isEmpty() ? UpdateHistory.SIGNER_UNKNOWN
+                : installed.equals(fp) ? UpdateHistory.SIGNER_MATCH : UpdateHistory.SIGNER_DIFFER;
+        final PendingSigner fresh = new PendingSigner(fp, state);
+        if (state != UpdateHistory.SIGNER_UNKNOWN) {
+            // an unreadable installed signing key is retried next call instead of pinning 확인 불가 forever
+            pendingSignerKey = key;
+            pendingSignerValue = fresh;
+        }
+        return fresh;
+    }
+
     /** v0.4.3: short fingerprint of the downloaded APK of this version, or "" when it was not downloaded yet. */
     static String pendingApkSigner(Context c, String version) {
-        return apkSigner(c, downloadedApk(c, version));
+        return pendingApkSignerInfo(c, version).fingerprint;
+    }
+
+    /** v0.5.9: how the waiting APK's signing key compares with the installed app (UpdateHistory.SIGNER_*). */
+    static int pendingApkSignerState(Context c, String version) {
+        return pendingApkSignerInfo(c, version).state;
     }
 
     /** v0.5.7: cache key and value of the last hashed pending APK (the once-a-second refresh must not re-hash it). */
@@ -789,6 +859,11 @@ public class Update extends JobService {
                 final File apk = v.isEmpty() ? null : downloadedApk(c, v);
                 boolean gone = true;
                 if (apk != null) gone = UpdateFeed.deletePendingFile(apk);
+                // v0.5.9 audit: the waiting-file SHA-256 and signer caches never outlive a delete.
+                pendingShaKey = "";
+                pendingShaValue = "";
+                pendingSignerKey = "";
+                pendingSignerValue = new PendingSigner("", UpdateHistory.SIGNER_NONE);
                 try {
                     // pending prefs of the waiting file: the dialog's expand / SHA states do not outlive the file.
                     prefs(c).edit().remove("updateNotesOpen").remove("updateShaOpen").apply();

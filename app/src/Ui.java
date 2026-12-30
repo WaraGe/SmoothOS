@@ -1272,6 +1272,39 @@ final class Ui {
         return dialogView(a, title, message, null, positive, onPositive, negative, false, extra, onExtra);
     }
 
+    /** v0.5.9: a message dialog whose body can be hand-selected (setTextIsSelectable) in addition to [positive]. */
+    static Dialog dialogSelectable(Activity a, String title, CharSequence message, String positive, Runnable onPositive,
+            String negative) {
+        return dialogViewCore(a, title, message, null, positive, onPositive, negative, false, null, null, true);
+    }
+
+    /**
+     * v0.5.9: like dialogAction with a selectable body — the download detail bodies can be selected by hand as well
+     * as copied with [복사]. Button order stays [extra] · [negative] · [positive].
+     */
+    static Dialog dialogActionSelectable(Activity a, String title, CharSequence message, String positive, Runnable onPositive,
+            String negative, String extra, Runnable onExtra) {
+        return dialogViewCore(a, title, message, null, positive, onPositive, negative, false,
+                extra == null ? null : new String[]{extra}, onExtra == null ? null : new Runnable[]{onExtra}, true);
+    }
+
+    /**
+     * v0.5.9: a message dialog with its buttons in the given order — labels[i] runs actions[i] (a null action only
+     * closes), primaryIndex gets the primary style. Four or more buttons always stack in one column; three stack on a
+     * narrow phone. The message body is selectable when asked.
+     */
+    static Dialog dialogButtons(Activity a, String title, CharSequence message, String[] labels, Runnable[] actions,
+            int primaryIndex, boolean selectable) {
+        final LinearLayout body = column(a);
+        if (message != null && message.length() > 0) {
+            final TextView m = text(a, message.toString(), 16, TEXT);
+            m.setLineSpacing(0, 1.15f);
+            if (selectable) m.setTextIsSelectable(true);
+            body.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return showButtons(a, title, body, labels, actions, primaryIndex, false);
+    }
+
     /** A dialog with a message and/or a custom view in the scrolling body. */
     static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative) {
         return dialogView(a, title, message, content, positive, onPositive, negative, false);
@@ -1290,10 +1323,16 @@ final class Ui {
     }
 
     static Dialog dialogView(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live, String extra, Runnable onExtra) {
+        return dialogViewCore(a, title, message, content, positive, onPositive, negative, live,
+                extra == null ? null : new String[]{extra}, onExtra == null ? null : new Runnable[]{onExtra}, false);
+    }
+
+    private static Dialog dialogViewCore(Activity a, String title, CharSequence message, View content, String positive, Runnable onPositive, String negative, boolean live, String[] extras, Runnable[] extraActions, boolean selectable) {
         final LinearLayout body = column(a);
         if (message != null && message.length() > 0) {
             final TextView m = text(a, message.toString(), 16, TEXT);
             m.setLineSpacing(0, 1.15f);
+            if (selectable) m.setTextIsSelectable(true);  // v0.5.9: the detail body can be selected by hand
             if (live) {
                 m.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 m.setFocusable(true);
@@ -1305,7 +1344,7 @@ final class Ui {
             if (body.getChildCount() > 0) cl.topMargin = dp(a, 12);
             body.addView(content, cl);
         }
-        return show(a, title, body, positive, onPositive, negative, extra, onExtra);
+        return show(a, title, body, positive, onPositive, negative, extras, extraActions);
     }
 
     /** A list of choices in the same dialog shell (licence texts, etc.). */
@@ -1332,7 +1371,32 @@ final class Ui {
     }
 
     private static Dialog show(Activity a, String title, LinearLayout body, String positive, Runnable onPositive, String negative,
-            String extra, Runnable onExtra) {
+            String[] extras, Runnable[] extraActions) {
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        if (extras != null) {
+            for (int i = 0; i < extras.length; ++i) {
+                if (extras[i] == null) continue;
+                labels.add(extras[i]);
+                actions.add(extraActions != null && i < extraActions.length ? extraActions[i] : null);
+            }
+        }
+        if (negative != null) {
+            labels.add(negative);
+            actions.add(null);
+        }
+        int primary = -1;
+        if (positive != null) {
+            primary = labels.size();
+            labels.add(positive);
+            actions.add(onPositive);
+        }
+        return showButtons(a, title, body, labels.toArray(new String[0]), actions.toArray(new Runnable[0]), primary, false);
+    }
+
+    /** v0.5.9: one dialog shell for every ordered button list (2, 3 or 4+ buttons). */
+    private static Dialog showButtons(Activity a, String title, LinearLayout body, String[] labels, Runnable[] actions,
+            int primaryIndex, boolean forceStacked) {
         final Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final int pad = dp(a, 18);
@@ -1359,33 +1423,23 @@ final class Ui {
         buttons.setTag("row");
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         final Dialog[] self = new Dialog[1];
-        if (extra != null) {
+        final int n = labels == null ? 0 : labels.length;
+        if (n > 0) {
             // v0.5.4: three buttons — stacked full width on a narrow phone, one equal row on a wider screen.
-            final boolean stacked = a.getResources().getConfiguration().screenWidthDp < 480;
+            // v0.5.9: four or more buttons always stay in one stacked column — never a cramped row.
+            final boolean stacked = n >= 4 || forceStacked
+                    || (n >= 3 && a.getResources().getConfiguration().screenWidthDp < 480);
             buttons.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             buttons.setTag(stacked ? "stack" : "row");
-            final Button x = button(a, buttons, extra, false);
-            x.setOnClickListener(v -> {
-                if (self[0] != null) self[0].dismiss();
-                if (onExtra != null) onExtra.run();
-            });
-        }
-        if (negative != null) {
-            final Button n = button(a, buttons, negative, false);
-            if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(n, 8);
-            n.setOnClickListener(v -> {
-                if (self[0] != null) self[0].dismiss();
-            });
-        }
-        if (positive != null) {
-            final Button p = button(a, buttons, positive, true);
-            if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(p, 8);
-            p.setOnClickListener(v -> {
-                if (self[0] != null) self[0].dismiss();
-                if (onPositive != null) onPositive.run();
-            });
-        }
-        if (buttons.getChildCount() > 0) {
+            for (int i = 0; i < n; ++i) {
+                final Runnable run = actions != null && i < actions.length ? actions[i] : null;
+                final Button b = button(a, buttons, labels[i], i == primaryIndex);
+                if (buttons.getChildCount() > 0 && buttons.getOrientation() == LinearLayout.HORIZONTAL) sep(b, 8);
+                b.setOnClickListener(v -> {
+                    if (self[0] != null) self[0].dismiss();
+                    if (run != null) run.run();
+                });
+            }
             root.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             gap(buttons, 12);
         }

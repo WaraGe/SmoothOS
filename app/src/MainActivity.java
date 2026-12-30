@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400, DL_FILTER = 410;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400, DL_FILTER = 410, DL_CAT = 420;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -166,6 +166,12 @@ public class MainActivity extends Activity {
     private Button smoothDlHistClear;
     // v0.5.3: update-card download history rows (failed rows tap open the detail dialog) and [다운로드 취소]
     private LinearLayout smoothDlRows;
+    // v0.5.9: failure-class filter chips (HTTP 403 · 시간 초과 · 체크섬 · 체크섬 파일 손상 · 저장 공간 부족) under the
+    // 전체/성공/실패 row, two chips per row, rebuilt only when the visible set, counts, selection or language changes.
+    private LinearLayout smoothDlCatFilters;
+    private String dlCatChipKey = "";
+    private final Map<Integer, Integer> dlCatChipFilter = new HashMap<>();
+    private boolean dlCatBuilding;
     private Button smoothDlCancel, updateCancel;
     private String dlRowsKey = "";
     private Button smoothUpdDiagCopy, smoothUpdDiagShare;
@@ -1393,6 +1399,11 @@ public class MainActivity extends Activity {
                 refreshSmooth();
             }
         });
+        // v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): the failure-class filter chips (visible only with a
+        // matching record, plus the selected one) go under the three chips — two chips per row, 48 dp targets.
+        smoothDlCatFilters = Ui.column(this);
+        f7.addView(smoothDlCatFilters, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        smoothDlCatFilters.setVisibility(View.GONE);
         smoothDlHistClear = Ui.button(this, f7, Lang.f("s_dl_hist_clear", 0), false);
         Ui.gap(smoothDlHistClear, 4);
         smoothDlHistClear.setVisibility(View.GONE);
@@ -1460,7 +1471,7 @@ public class MainActivity extends Activity {
         // v0.5.0: restore the chosen filter chip without a refresh during the build, then arm the listener.
         if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         updFilterReady = true;
-        if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);  // v0.5.2
+        if (smoothDlFilter != null && dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);  // v0.5.2
         dlFilterReady = true;
     }
 
@@ -2054,6 +2065,7 @@ public class MainActivity extends Activity {
         Ui.dialog(this, Lang.s("s_dl_hist_clear_q"), Lang.f("s_dl_hist_clear_msg", n), Lang.s("s_hist_clear_btn"), () -> {
             final int removed = Update.clearDownloadHistory(getApplicationContext());
             dlFilterSel = UpdateHistory.FILTER_ALL;
+            dlCatChipKey = "";
             Update.saveDownloadFilter(dlFilterSel);
             if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
             Toast.makeText(this, Lang.f("s_dl_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
@@ -2295,6 +2307,69 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): draws the download-history failure-class filter chips
+     * (HTTP 403 · 시간 초과 · 체크섬 · 체크섬 파일 손상 · 저장 공간 부족) with count badges under the 전체/성공/실패
+     * row — only classes with a matching record plus the selected one, two chips per row, 48 dp targets. Rebuilt
+     * only when the visible set, counts, selection or language changes; hidden with no history or while the record
+     * area is compressed.
+     */
+    private void renderDlCategoryChips(java.util.List<UpdateHistory.DownloadRecord> records) {
+        if (smoothDlCatFilters == null) return;
+        final java.util.List<Integer> cats = new java.util.ArrayList<>();
+        if (records != null) {
+            for (int f : UpdateHistory.visibleFilters(records, dlFilterSel)) {
+                if (f > UpdateHistory.FILTER_FAIL) cats.add(f);
+            }
+        }
+        final StringBuilder sig = new StringBuilder(recordsCompressedNow ? "c|" : "e|")
+                .append(Lang.resolved()).append('|').append(dlFilterSel);
+        for (int f : cats) sig.append(',').append(f).append(':').append(UpdateHistory.downloadFilterCount(records, f));
+        if (sig.toString().equals(dlCatChipKey)) return;
+        dlCatChipKey = sig.toString();
+        smoothDlCatFilters.removeAllViews();
+        dlCatChipFilter.clear();
+        if (recordsCompressedNow || cats.isEmpty()) {
+            Ui.show(smoothDlCatFilters, false);
+            return;
+        }
+        Ui.show(smoothDlCatFilters, true);
+        dlCatBuilding = true;
+        for (int row = 0; row * 2 < cats.size(); ++row) {
+            final int first = cats.get(row * 2);
+            final int second = row * 2 + 1 < cats.size() ? cats.get(row * 2 + 1) : -1;
+            final int base = DL_CAT + row * 10;
+            final String l1 = UpdateHistory.downloadFilterLabel(first, UpdateHistory.downloadFilterCount(records, first));
+            final String l2 = second >= 0
+                    ? UpdateHistory.downloadFilterLabel(second, UpdateHistory.downloadFilterCount(records, second)) : null;
+            final RadioGroup g = l2 == null ? Ui.choice(this, smoothDlCatFilters, base, 13f, l1)
+                    : Ui.choice(this, smoothDlCatFilters, base, 13f, l1, l2);
+            dlCatChipFilter.put(base, first);
+            if (second >= 0) dlCatChipFilter.put(base + 1, second);
+            g.setOnCheckedChangeListener((grp, id) -> {
+                if (dlCatBuilding) return;
+                final Integer f = dlCatChipFilter.get(id);
+                if (f == null || f == dlFilterSel) return;
+                dlFilterSel = f;
+                Update.saveDownloadFilter(dlFilterSel);
+                if (smoothDlFilter != null) smoothDlFilter.clearCheck();
+                refreshSmooth();
+            });
+            for (int k = 0; k < g.getChildCount(); ++k) {
+                final android.view.View v = g.getChildAt(k);
+                if (!(v instanceof TextView)) continue;
+                final int f = k == 0 ? first : second;
+                if (f < 0) continue;
+                final String label = k == 0 ? l1 : l2;
+                v.setContentDescription(Lang.s("s_dl_filter_a11y") + ", "
+                        + UpdateHistory.filterDescription(f, label, dlFilterSel == f));
+            }
+            if (first == dlFilterSel) g.check(base);
+            else if (second >= 0 && second == dlFilterSel) g.check(base + 1);
+        }
+        dlCatBuilding = false;
+    }
+
+    /**
      * v0.5.6: the download progress line of the update card and the home card. With a known Content-Length the
      * percent text is used as before; without one (chunked) the real received size is shown in decimal KB/MB
      * ("1.2 MB 받는 중 (시도 1)") instead of a fake 0%. 100% is always shown as 100% (the download finished).
@@ -2365,11 +2440,16 @@ public class MainActivity extends Activity {
     private void renderDownloadRows(java.util.List<UpdateHistory.DownloadRecord> records) {
         if (smoothDlRows == null) return;
         // v0.5.7: the waiting APK (name · decimal size · SHA-256 prefix) joins the signature and the success rows.
+        // v0.5.9: the waiting APK's signing-key fingerprint and match state join the success detail and the key.
         final String[] pend = pendingApkInfo();
         final boolean hasPending = !pend[0].isEmpty();
         final long pendSize = parsePendingSize(pend[1]);
         final String pendSha = pend[2];
-        final String key = (recordsCompressedNow ? "c|" : "e|") + dlRowsSignature(records, dlFilterSel, hasPending ? pend[0] + "," + pend[1] + "," + pend[2] : "");
+        final Update.PendingSigner pendSigner = hasPending
+                ? Update.pendingApkSignerInfo(this, Update.pendingApkVersion(this))
+                : new Update.PendingSigner("", UpdateHistory.SIGNER_NONE);
+        final String key = (recordsCompressedNow ? "c|" : "e|") + dlRowsSignature(records, dlFilterSel,
+                hasPending ? pend[0] + "," + pend[1] + "," + pend[2] + "," + pendSigner.fingerprint + "," + pendSigner.state : "");
         if (key.equals(dlRowsKey)) return;
         dlRowsKey = key;
         smoothDlRows.removeAllViews();
@@ -2385,13 +2465,16 @@ public class MainActivity extends Activity {
             smoothDlRows.addView(t);
             Ui.gap(t, 4);
         }
-        for (final UpdateHistory.DownloadRecord r : UpdateHistory.downloadShown(records, dlFilterSel)) {
+        final java.util.List<UpdateHistory.DownloadRecord> shown = UpdateHistory.downloadShown(records, dlFilterSel);
+        for (final UpdateHistory.DownloadRecord r : shown) {
             final String line = UpdateHistory.downloadRowText(r);
             if (line.isEmpty()) continue;
             if (r.ok) {
                 if (hasPending) {
                     // v0.5.7: while the verified APK still waits on disk a success row opens its detail with [파일 지우기].
-                    final String sMsg = UpdateHistory.downloadSuccessDetailMessage(r, pend[0], pendSize, pendSha);
+                    // v0.5.9: the detail and long-press copy also name the waiting APK's signing key.
+                    final String sMsg = UpdateHistory.downloadSuccessDetailMessage(r, pend[0], pendSize, pendSha,
+                            pendSigner.fingerprint, pendSigner.state);
                     Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r, true), () -> showDownloadDetail(r),
                             () -> copy(Lang.s("s_dl_success_copied"), sMsg));
                 } else {
@@ -2400,8 +2483,11 @@ public class MainActivity extends Activity {
                     Ui.gap(t, 4);
                 }
             } else {
+                // v0.5.9 audit: the long-press copy carries the same waiting-file block the dialog shows.
+                final String fMsg = hasPending
+                        ? UpdateHistory.downloadDetailMessage(r, pend[0], pendSize, pendSha) : UpdateHistory.downloadDetailMessage(r);
                 Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r), () -> showDownloadDetail(r),
-                        () -> copy(Lang.s("s_dl_detail_copied"), UpdateHistory.downloadDetailMessage(r)));  // v0.5.4: long-press copies the masked detail
+                        () -> copy(Lang.s("s_dl_detail_copied"), fMsg));
             }
         }
         final String trend = UpdateHistory.rateLimitTrend(records);
@@ -2410,14 +2496,16 @@ public class MainActivity extends Activity {
             smoothDlRows.addView(t);
             Ui.gap(t, 4);
         }
-        final String stats = UpdateHistory.downloadStatsLine(records);
+        // v0.5.9: with a failure-class filter chosen the statistics and counts describe the filtered records.
+        final java.util.List<UpdateHistory.DownloadRecord> statsBase = UpdateHistory.isCategoryFilter(dlFilterSel) ? shown : records;
+        final String stats = UpdateHistory.downloadStatsLine(statsBase);
         if (!stats.isEmpty()) {
             final TextView t = Ui.text(this, stats, 14, Ui.DIM);
             smoothDlRows.addView(t);
             Ui.gap(t, 4);
         }
         // v0.5.8 (PadCTS v1.3.18 parity): per-outcome counts line — 성공 1 · 취소 1 · 실패 1 · <reason> ×N.
-        final String counts = UpdateHistory.downloadCountsLine(records);
+        final String counts = UpdateHistory.downloadCountsLine(statsBase);
         if (!counts.isEmpty()) {
             final TextView t = Ui.text(this, counts, 14, Ui.DIM);
             smoothDlRows.addView(t);
@@ -2433,7 +2521,8 @@ public class MainActivity extends Activity {
             for (UpdateHistory.DownloadRecord r : records) {
                 if (r == null) continue;
                 b.append('|').append(r.ok).append(',').append(r.atMs).append(',').append(r.error).append(',')
-                        .append(r.detail).append(',').append(r.elapsedMs).append(',').append(r.attempts);
+                        .append(r.detail).append(',').append(r.elapsedMs).append(',').append(r.attempts)
+                        .append(',').append(r.shaExpected).append(',').append(r.shaActual);
             }
         }
         return b.toString();
@@ -2443,6 +2532,10 @@ public class MainActivity extends Activity {
      * v0.5.3: the token-masked failure detail dialog of one download row — time, result, full reason (400 chars) and next step — with [복사]/[닫기].
      * v0.5.4: a checksum / integrity / timeout failure also gets [다시 받기], which starts the same release download again
      * right from the dialog (only while a newer release is known and no download is running).
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): [다시 받기] is offered only on the newest failed record; a waiting
+     * APK adds [파일 지우기]; a retryable failure with a waiting file gets the four stacked buttons
+     * [다시 받기] · [닫기] · [복사] · [파일 지우기]; the body can be selected by hand (setTextIsSelectable); the
+     * success detail adds the waiting APK signing-key line from the cached signer.
      */
     private void showDownloadDetail(UpdateHistory.DownloadRecord rec) {
         if (rec == null) return;
@@ -2452,12 +2545,14 @@ public class MainActivity extends Activity {
         final String pendName = pend[0];
         final long pendSize = parsePendingSize(pend[1]);
         final String pendSha = pend[2];
+        final boolean hasPending = !pendName.isEmpty();
         if (rec.ok) {
-            if (pendName.isEmpty()) return;
-            final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha);
+            if (!hasPending) return;
+            final Update.PendingSigner ps = Update.pendingApkSignerInfo(this, Update.pendingApkVersion(this));
+            final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha, ps.fingerprint, ps.state);
             if (okMsg.isEmpty()) return;
             final Runnable copyOk = () -> copy(Lang.s("s_dl_success_copied"), okMsg);
-            Ui.dialogAction(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::confirmDeletePendingApk,
+            Ui.dialogActionSelectable(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::confirmDeletePendingApk,
                     Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyOk);
             return;
         }
@@ -2465,16 +2560,33 @@ public class MainActivity extends Activity {
         if (msg.isEmpty()) return;
         final String title = UpdateHistory.downloadDetailTitle(rec);
         final Runnable copyDetail = () -> copy(Lang.s("s_dl_detail_copied"), msg);
-        if (UpdateHistory.downloadRetryable(rec.error) && Update.newest(this) != null) {
-            Ui.dialogAction(this, title, msg, Lang.s("s_dl_detail_copy"), copyDetail, Lang.s("s_close"),
-                    Lang.s("s_dl_retry_btn"), () -> {
-                        if (Update.busy) return;
-                        Update.install(getApplicationContext());
-                        refresh();
-                    });
+        final Runnable retry = () -> {
+            if (Update.busy) return;
+            Update.install(getApplicationContext());
+            refresh();
+        };
+        final boolean retryable = UpdateHistory.downloadRetryable(rec.error)
+                && UpdateHistory.isNewestDownloadFailure(rec, Update.downloadHistory())
+                && Update.newest(this) != null;
+        final String close = Lang.s("s_close"), copyLabel = Lang.s("s_dl_detail_copy");
+        if (retryable) {
+            if (hasPending) {
+                // v0.5.9: four actions in one stacked column — [다시 받기] · [닫기] · [복사] · [파일 지우기].
+                Ui.dialogButtons(this, title, msg,
+                        new String[]{Lang.s("s_dl_retry_btn"), close, copyLabel, Lang.s("s_dl_delete_btn")},
+                        new Runnable[]{retry, null, copyDetail, this::confirmDeletePendingApk}, 0, true);
+            } else {
+                Ui.dialogActionSelectable(this, title, msg, copyLabel, copyDetail, close, Lang.s("s_dl_retry_btn"), retry);
+            }
             return;
         }
-        Ui.dialog(this, title, msg, Lang.s("s_dl_detail_copy"), copyDetail, Lang.s("s_close"));
+        if (hasPending) {
+            // v0.5.9: a non-retryable failure still offers [파일 지우기] while a verified file waits on disk.
+            Ui.dialogActionSelectable(this, title, msg, Lang.s("s_dl_delete_btn"), this::confirmDeletePendingApk,
+                    close, copyLabel, copyDetail);
+            return;
+        }
+        Ui.dialogSelectable(this, title, msg, copyLabel, copyDetail, close);
     }
 
     /**
@@ -2506,7 +2618,8 @@ public class MainActivity extends Activity {
         final String subject = Lang.f("s_dl_summary_share_subject", Update.VERSION);
         final Runnable share = () -> shareText(subject, body, Lang.s("s_dl_summary_title"));
         final Runnable copyBody = () -> copy(Lang.s("s_dl_summary_copied"), body);
-        Ui.dialogAction(this, Lang.s("s_dl_summary_title"), body, Lang.s("s_dl_summary_share"), share,
+        // v0.5.9: the summary body can be selected by hand as well ([extra][negative][positive] = [복사][닫기][공유]).
+        Ui.dialogActionSelectable(this, Lang.s("s_dl_summary_title"), body, Lang.s("s_dl_summary_share"), share,
                 Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyBody);
     }
 
@@ -3107,9 +3220,23 @@ public class MainActivity extends Activity {
         // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
         // v0.5.3: the update card draws the history as rows under the chips — failed rows open the detail dialog.
-        if (dlRecords.isEmpty() && dlFilterSel != UpdateHistory.FILTER_ALL) {
-            dlFilterSel = UpdateHistory.FILTER_ALL;
-            if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+        // v0.5.9: a remembered failure-class filter whose records rotated out of the last three falls back to 전체 —
+        // the pref is cleared too, so new records are never hidden behind a chip that is no longer shown.
+        if (dlRecords.isEmpty()) {
+            if (dlFilterSel != UpdateHistory.FILTER_ALL) {
+                dlFilterSel = UpdateHistory.FILTER_ALL;
+                if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+            }
+        } else {
+            final int effDl = UpdateHistory.downloadEffectiveFilter(dlRecords, dlFilterSel);
+            if (effDl != dlFilterSel) {
+                dlFilterSel = effDl;
+                Update.saveDownloadFilter(dlFilterSel);
+                if (smoothDlFilter != null) {
+                    smoothDlFilter.clearCheck();
+                    if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+                }
+            }
         }
         // v0.5.7: the waiting update APK summary + [파일 지우기] (hidden when no verified APK waits on disk).
         final String[] pend = pendingApkInfo();
@@ -3172,6 +3299,8 @@ public class MainActivity extends Activity {
         }
         updateDlFilterChips(UpdateHistory.downloadCounts(dlRecords));
         if (smoothDlFilter != null) Ui.show(smoothDlFilter, !dlRecords.isEmpty() && !recordsCompressed);
+        // v0.5.9: the failure-class chips under the three chips (hidden while compressed / with no history).
+        renderDlCategoryChips(dlRecords);
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that

@@ -37,6 +37,19 @@ final class UpdateHistory {
     static final int MAX_RAW_CHARS = 4096;
     /** v0.5.0: the history filter chips — all / only successes / only failures. */
     static final int FILTER_ALL = 0, FILTER_OK = 1, FILTER_FAIL = 2;
+    /**
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): the download-history failure-class filters — HTTP 403,
+     * timeout, checksum, damaged checksum file and storage space. Used only by the download history (the check
+     * history keeps ALL/OK/FAIL); the stored values are "3".."7" so the older "1"/"2" choices still read back.
+     */
+    static final int FILTER_HTTP_403 = 3, FILTER_TIMEOUT = 4, FILTER_CHECKSUM = 5, FILTER_SHA_ASSET = 6, FILTER_SPACE = 7;
+    static final int[] DOWNLOAD_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_TIMEOUT, FILTER_CHECKSUM,
+            FILTER_SHA_ASSET, FILTER_SPACE};
+    /**
+     * v0.5.9: how the waiting APK's signing key compares with the installed app — none (no readable key), match
+     * (서명 일치), differ (서명 불일치) or unknown (the installed key could not be read).
+     */
+    static final int SIGNER_NONE = 0, SIGNER_MATCH = 1, SIGNER_DIFFER = 2, SIGNER_UNKNOWN = 3;
     /** v0.5.1: persisted filter choice ("1" success, "2" failure; absent = all) — survives pause, rebuild and restart. */
     static final String KEY_HISTORY_FILTER = "update_history_filter";
     /** v0.5.1: recent download-result history (up to MAX_DOWNLOAD_RECORDS, newest first). */
@@ -646,6 +659,113 @@ final class UpdateHistory {
         return filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
     }
 
+    // ------------------------------------------------------------------ v0.5.9: download failure-class filters
+
+    /**
+     * v0.5.9 (PadCTS v1.3.19 parity): the class of one failed download record — FILTER_HTTP_403, FILTER_TIMEOUT,
+     * FILTER_CHECKSUM (checksum / sha256 mismatch / API digest disagreement / not-an-APK), FILTER_SHA_ASSET
+     * (damaged .sha256 file) or FILTER_SPACE. Success, a user cancel and an unclassified failure give FILTER_ALL
+     * (so they appear only under 전체 / 실패).
+     */
+    static int downloadFailureClass(DownloadRecord r) {
+        if (r == null || r.ok) return FILTER_ALL;
+        switch (reasonKind(sanitizeError(r.error))) {
+            case REASON_403: return FILTER_HTTP_403;
+            case REASON_TIMEOUT: return FILTER_TIMEOUT;
+            case REASON_CHECKSUM:
+            case REASON_MISMATCH:
+            case REASON_DIGEST:
+            case REASON_INTEGRITY: return FILTER_CHECKSUM;
+            case REASON_SHA_ASSET: return FILTER_SHA_ASSET;
+            case REASON_SPACE: return FILTER_SPACE;
+            default: return FILTER_ALL;
+        }
+    }
+
+    /** v0.5.9: true when the filter is one of the five download failure-class filters. */
+    static boolean isCategoryFilter(int filter) {
+        return filter == FILTER_HTTP_403 || filter == FILTER_TIMEOUT || filter == FILTER_CHECKSUM
+                || filter == FILTER_SHA_ASSET || filter == FILTER_SPACE;
+    }
+
+    /** v0.5.9: any unknown download filter value reads as 전체. */
+    static int normalizeDownloadFilter(int filter) {
+        if (filter == FILTER_OK || filter == FILTER_FAIL || isCategoryFilter(filter)) return filter;
+        return FILTER_ALL;
+    }
+
+    /**
+     * v0.5.9: the stored download filter ("1" success, "2" failure, "3" HTTP 403, "4" timeout, "5" checksum,
+     * "6" damaged checksum file, "7" storage space; anything else 전체). The old "1"/"2" values are unchanged.
+     */
+    static int downloadFilterFromStored(String raw) {
+        if (raw == null) return FILTER_ALL;
+        final String t = raw.trim();
+        if ("1".equals(t)) return FILTER_OK;
+        if ("2".equals(t)) return FILTER_FAIL;
+        if ("3".equals(t)) return FILTER_HTTP_403;
+        if ("4".equals(t)) return FILTER_TIMEOUT;
+        if ("5".equals(t)) return FILTER_CHECKSUM;
+        if ("6".equals(t)) return FILTER_SHA_ASSET;
+        if ("7".equals(t)) return FILTER_SPACE;
+        return FILTER_ALL;
+    }
+
+    /** v0.5.9: the string stored for one download filter; "" for 전체 (the caller removes the key). */
+    static String downloadFilterStored(int filter) {
+        if (filter == FILTER_OK) return "1";
+        if (filter == FILTER_FAIL) return "2";
+        if (isCategoryFilter(filter)) return Integer.toString(filter);
+        return "";
+    }
+
+    /** v0.5.9: the localized name of one failure class without its count ("HTTP 403", "시간 초과", "체크섬", …). */
+    static String downloadCategoryLabel(int filter) {
+        switch (filter) {
+            case FILTER_HTTP_403: return "HTTP 403";
+            case FILTER_TIMEOUT: return Lang.s("s_upd_short_timeout");
+            case FILTER_CHECKSUM: return Lang.s("s_upd_short_checksum");
+            case FILTER_SHA_ASSET: return Lang.s("s_upd_short_sha_asset");
+            case FILTER_SPACE: return Lang.s("s_dl_cat_space");
+            default: return "";
+        }
+    }
+
+    /**
+     * v0.5.9: the chip text of one download filter with its count badge — "전체 3", "성공 1", "실패 2", or
+     * "HTTP 403 1" · "시간 초과 1" · "체크섬 1" · "체크섬 파일 손상 1" · "저장 공간 부족 1" for the failure classes.
+     */
+    static String downloadFilterLabel(int filter, int count) {
+        final int n = Math.max(0, Math.min(MAX_DOWNLOAD_RECORDS, count));
+        final int f = normalizeDownloadFilter(filter);
+        if (f == FILTER_ALL || f == FILTER_OK || f == FILTER_FAIL) return filterLabel(f, n);
+        return Lang.f("s_dl_chip_label", downloadCategoryLabel(f), n);
+    }
+
+    /** v0.5.9: how many of the valid download records match one filter. */
+    static int downloadFilterCount(List<DownloadRecord> records, int filter) {
+        return downloadFiltered(records, filter).size();
+    }
+
+    /**
+     * v0.5.9 (PadCTS v1.3.19 visibleFilters parity): the download filter chips to draw — 전체, 성공 and 실패 always,
+     * then each failure class that has at least one matching record (a zero-count class badge never clutters the
+     * card). The currently selected class stays in the list even when its count drops to 0, so the selected chip is
+     * always visible and the user can switch away.
+     */
+    static java.util.List<Integer> visibleFilters(List<DownloadRecord> records, int selected) {
+        final List<Integer> out = new ArrayList<>(3 + DOWNLOAD_CATEGORY_FILTERS.length);
+        final int cur = normalizeDownloadFilter(selected);
+        out.add(FILTER_ALL);
+        out.add(FILTER_OK);
+        out.add(FILTER_FAIL);
+        for (int f : DOWNLOAD_CATEGORY_FILTERS) {
+            if (f == cur || downloadFilterCount(records, f) > 0) out.add(f);
+        }
+        return out;
+    }
+
+
     /** v0.5.1: one report line of the chosen filter chip with its count ("필터 선택: 성공 3"); "" when no history. */
     static String filterStateLine(int filter, List<Record> records) {
         final List<Record> all = kept(records);
@@ -1081,7 +1201,7 @@ final class UpdateHistory {
     static String downloadHistoryBlock(List<DownloadRecord> records, int filter) {
         final List<DownloadRecord> all = keptDownloads(records);
         if (all.isEmpty()) return "";
-        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeDownloadFilter(filter);
         final List<DownloadRecord> show = downloadFiltered(all, f);
         if (show.isEmpty()) return downloadFilterEmpty(f);
         if (all.size() == 1 && f == FILTER_ALL) {
@@ -1138,7 +1258,7 @@ final class UpdateHistory {
     static String downloadRowsTitle(List<DownloadRecord> records, int filter) {
         final List<DownloadRecord> all = keptDownloads(records);
         if (all.isEmpty()) return "";
-        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeDownloadFilter(filter);
         final List<DownloadRecord> show = downloadFiltered(all, f);
         if (show.isEmpty()) return downloadFilterEmpty(f);
         if (all.size() == 1 && f == FILTER_ALL) return "";
@@ -1147,7 +1267,7 @@ final class UpdateHistory {
 
     /** v0.5.3: the download records the update card's rows show for one filter chip (kept order, at most 3). */
     static List<DownloadRecord> downloadShown(List<DownloadRecord> records, int filter) {
-        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeDownloadFilter(filter);
         return downloadFiltered(keptDownloads(records), f);
     }
 
@@ -1230,6 +1350,39 @@ final class UpdateHistory {
         final String pending = pendingSummary(pendingName, pendingSizeBytes, pendingSha);
         if (!pending.isEmpty()) b.append("\n\n").append(pending);
         return b.toString();
+    }
+
+    /**
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): one line naming the waiting APK's signing key and whether it
+     * matches the installed app — "대기 APK 서명 키 · ecbb201c…0d9cd2 · 서명 일치" (six languages,
+     * s_dl_signer_line). The fingerprint must be the 8…6 hex shape Vrr.shortFingerprint produces; anything else
+     * gives "" so a damaged value is never shown as a verified key. An unknown state reads as 확인 불가.
+     */
+    static String signerLine(String fingerprint, int signerState) {
+        if (fingerprint == null) return "";
+        final String fp = fingerprint.trim().toLowerCase(java.util.Locale.ROOT);
+        if (fp.length() != 15 || fp.charAt(8) != '\u2026') return "";
+        for (int i = 0; i < fp.length(); ++i) {
+            if (i == 8) continue;
+            final char c = fp.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+        }
+        final String stateKey = signerState == SIGNER_MATCH ? "s_dl_signer_match"
+                : signerState == SIGNER_DIFFER ? "s_dl_signer_differ" : "s_dl_signer_unknown";
+        return Lang.f("s_dl_signer_line", fp, Lang.s(stateKey));
+    }
+
+    /**
+     * v0.5.9: the success detail with the waiting APK signing-key line appended under the pending-file block —
+     * "… \n대기 APK 서명 키 · ecbb201c…0d9cd2 · 서명 일치". Without a valid fingerprint (or for a failure / invalid
+     * record) this is exactly the four-argument body.
+     */
+    static String downloadSuccessDetailMessage(DownloadRecord r, String pendingName, long pendingSizeBytes,
+            String pendingSha, String pendingFingerprint, int signerState) {
+        final String base = downloadSuccessDetailMessage(r, pendingName, pendingSizeBytes, pendingSha);
+        if (base.isEmpty()) return "";
+        final String signer = signerLine(pendingFingerprint, signerState);
+        return signer.isEmpty() ? base : base + "\n" + signer;
     }
 
     /**
@@ -1318,27 +1471,38 @@ final class UpdateHistory {
         return new int[]{all.size(), ok, all.size() - ok};
     }
 
-    /** v0.5.2: the valid download records that match one filter chip (FILTER_ALL / FILTER_OK / FILTER_FAIL), order kept. */
+    /** v0.5.2: the valid download records that match one filter chip — 전체 / 성공 / 실패 or a v0.5.9 failure class. */
     static List<DownloadRecord> downloadFiltered(List<DownloadRecord> records, int filter) {
         final List<DownloadRecord> out = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
+        final int f = normalizeDownloadFilter(filter);
         for (DownloadRecord r : keptDownloads(records)) {
-            if (filter == FILTER_OK && !r.ok) continue;
-            if (filter == FILTER_FAIL && r.ok) continue;
+            if (f == FILTER_OK && !r.ok) continue;
+            if (f == FILTER_FAIL && r.ok) continue;
+            if (isCategoryFilter(f) && downloadFailureClass(r) != f) continue;
             out.add(r);
         }
         return out;
     }
 
-    /** v0.5.2: the filter really in effect for the download history — with no valid record at all it is always 전체. */
+    /**
+     * v0.5.2: the filter really in effect for the download history — with no valid record at all it is always 전체.
+     * v0.5.9 (PadCTS v1.3.19 audit): a remembered failure-class filter whose matching records have all rotated out
+     * of the last three falls back to 전체, so new records are never hidden behind a chip the user cannot see.
+     */
     static int downloadEffectiveFilter(List<DownloadRecord> records, int filter) {
-        if (keptDownloads(records).isEmpty()) return FILTER_ALL;
-        return filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return FILTER_ALL;
+        final int f = normalizeDownloadFilter(filter);
+        if (isCategoryFilter(f) && downloadFilterCount(all, f) == 0) return FILTER_ALL;
+        return f;
     }
 
     /** v0.5.2: the empty-state sentence of one download filter chip; "" for FILTER_ALL. */
     static String downloadFilterEmpty(int filter) {
-        if (filter == FILTER_OK) return Lang.s("s_dl_filter_none_ok");
-        if (filter == FILTER_FAIL) return Lang.s("s_dl_filter_none_fail");
+        final int f = normalizeDownloadFilter(filter);
+        if (f == FILTER_OK) return Lang.s("s_dl_filter_none_ok");
+        if (f == FILTER_FAIL) return Lang.s("s_dl_filter_none_fail");
+        if (isCategoryFilter(f)) return Lang.f("s_dl_filter_none_cat", downloadCategoryLabel(f));
         return "";
     }
 
@@ -1346,10 +1510,11 @@ final class UpdateHistory {
     static String downloadFilterStateLine(int filter, List<DownloadRecord> records) {
         final List<DownloadRecord> all = keptDownloads(records);
         if (all.isEmpty()) return "";
-        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeDownloadFilter(filter);
         final int[] counts = downloadCounts(all);
-        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2] : counts[0];
-        return Lang.f("s_dl_filter_state", filterLabel(f, count));
+        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2]
+                : isCategoryFilter(f) ? downloadFilterCount(all, f) : counts[0];
+        return Lang.f("s_dl_filter_state", downloadFilterLabel(f, count));
     }
 
     /**
@@ -1644,12 +1809,34 @@ final class UpdateHistory {
 
     /** v0.5.8: short label of the newest failed (not canceled) download record, or "" when there is none. */
     static String newestDownloadFailureLabel(List<DownloadRecord> downloads) {
+        final DownloadRecord r = newestDownloadFailure(downloads);
+        if (r == null) return "";
+        final String label = reasonLabel(r.error);
+        return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
+    }
+
+    /**
+     * v0.5.9 (PadCTS v1.3.19 · PayCal v0.6.4 parity): the newest failed (not success, not canceled) download record
+     * in newest-first order, or null. Only this record is offered the [다시 받기] shortcut.
+     */
+    static DownloadRecord newestDownloadFailure(List<DownloadRecord> downloads) {
         for (DownloadRecord r : keptDownloads(downloads)) {
             if (r.ok || downloadCanceled(r)) continue;
-            final String label = reasonLabel(r.error);
-            return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
+            return r;
         }
-        return "";
+        return null;
+    }
+
+    /**
+     * v0.5.9: true when rec is the newest failed download record among the stored records — only that one keeps
+     * the [다시 받기] shortcut; an older failure stays read-only. Compared by every stored field it shows.
+     */
+    static boolean isNewestDownloadFailure(DownloadRecord rec, List<DownloadRecord> downloads) {
+        if (rec == null) return false;
+        final DownloadRecord newest = newestDownloadFailure(downloads);
+        if (newest == null) return false;
+        return newest == rec || (newest.atMs == rec.atMs && newest.ok == rec.ok && newest.elapsedMs == rec.elapsedMs
+                && newest.attempts == rec.attempts && newest.error.equals(rec.error) && newest.detail.equals(rec.detail));
     }
 
     /**
