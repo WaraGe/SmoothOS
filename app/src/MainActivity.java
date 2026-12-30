@@ -242,6 +242,7 @@ public class MainActivity extends Activity {
         Ui.foldsRestore(b == null ? null : b.getStringArrayList("folds"));
         loadNumDrafts();  // v0.4.0: pending numeric drafts come back before the fields are built
         loadTextDrafts();  // v0.4.2: pending package-name / app-search drafts come back too
+        cleanUpdateFilterPrefs();  // v0.6.3 (PadCTS v1.3.23 parity): start-up hygiene of the remembered history filters
         updFilterSel = Update.historyFilter();  // v0.5.1: the chosen update-history filter survives a process restart
         dlFilterSel = Update.downloadFilter();  // v0.5.2: the chosen download-history filter survives a process restart
         build();
@@ -1962,6 +1963,47 @@ public class MainActivity extends Activity {
         if (updFilterReady) Update.saveHistoryFilter(updFilterSel);
     }
 
+    /**
+     * v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): start-up hygiene for
+     * the remembered check and download filters (update_history_filter / download_history_filter). A value that is
+     * not a String, is not one of the stored filter values or is over the 16-char cap is removed so a damaged or
+     * unknown value is never kept; a padded value whose trimmed text is valid (" 8 ") is migrated to the exact
+     * value once. A valid choice survives restarts (the selection itself stays).
+     */
+    private void cleanUpdateFilterPrefs() {
+        try {
+            final android.content.SharedPreferences p = Link.prefs;
+            if (p == null) return;
+            final java.util.Map<String, ?> all = p.getAll();
+            final android.content.SharedPreferences.Editor ed = p.edit();
+            boolean write = false;
+            if (all.containsKey(UpdateHistory.KEY_HISTORY_FILTER)) {
+                final Object raw = all.get(UpdateHistory.KEY_HISTORY_FILTER);
+                final String valid = UpdateHistory.migrateStoredCheckFilter(raw);
+                if (valid.isEmpty()) {
+                    ed.remove(UpdateHistory.KEY_HISTORY_FILTER);
+                    write = true;
+                } else if (!valid.equals(raw)) {
+                    ed.putString(UpdateHistory.KEY_HISTORY_FILTER, valid);
+                    write = true;
+                }
+            }
+            if (all.containsKey(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER)) {
+                final Object raw = all.get(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER);
+                final String valid = UpdateHistory.migrateStoredDownloadFilter(raw);
+                if (valid.isEmpty()) {
+                    ed.remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER);
+                    write = true;
+                } else if (!valid.equals(raw)) {
+                    ed.putString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, valid);
+                    write = true;
+                }
+            }
+            if (write) ed.apply();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private void captureTextDrafts() {
         // v0.4.2 audit: before the screen is built (onCreate -> build) there is no box to read from — leave the
         // loaded drafts alone instead of overwriting an app-search draft with the still-empty appQuery.
@@ -2250,7 +2292,8 @@ public class MainActivity extends Activity {
         in.installResultLine = Update.installResultLine();  // v0.4.8: the last PackageInstaller result stays in the report after [기록 비우기]
         in.downloadResultLine = Update.downloadResultLine();  // v0.4.9: the last download result (classified reason) in the report too
         in.downloadHistoryLine = Update.downloadHistoryReportBlock();  // v0.5.1: recent download history (last 3) + 403/429 trend in the report
-        in.checkHistoryLine = UpdateHistory.reportBlock(Update.checkHistory(), updFilterSel);  // v0.5.1: all five records + the chosen filter line
+        final java.util.List<UpdateHistory.Record> repChecks = Update.checkHistory();
+        in.checkHistoryLine = UpdateHistory.reportBlock(repChecks, UpdateHistory.effectiveFilter(repChecks, updFilterSel));  // v0.5.1 · v0.6.3: the filter really in effect
         in.history = ColorOs.historyEntries(this);
         in.now = System.currentTimeMillis();
         in.voteOn = ColorOs.voteOn(this);
@@ -2425,15 +2468,6 @@ public class MainActivity extends Activity {
                     : Ui.choice(this, smoothDlCatFilters, base, 13f, l1, l2);
             dlCatChipFilter.put(base, first);
             if (second >= 0) dlCatChipFilter.put(base + 1, second);
-            g.setOnCheckedChangeListener((grp, id) -> {
-                if (dlCatBuilding) return;
-                final Integer f = dlCatChipFilter.get(id);
-                if (f == null || f == dlFilterSel) return;
-                dlFilterSel = f;
-                Update.saveDownloadFilter(dlFilterSel);
-                if (smoothDlFilter != null) smoothDlFilter.clearCheck();
-                refreshSmooth();
-            });
             for (int k = 0; k < g.getChildCount(); ++k) {
                 final android.view.View v = g.getChildAt(k);
                 if (!(v instanceof TextView)) continue;
@@ -2442,11 +2476,31 @@ public class MainActivity extends Activity {
                 final String label = k == 0 ? l1 : l2;
                 v.setContentDescription(Lang.s("s_dl_filter_a11y") + ", "
                         + UpdateHistory.filterDescription(f, label, dlFilterSel == f));
+                // v0.6.3: tap a class chip to pick it; tap the selected class chip again to clear back to 전체.
+                v.setOnClickListener(w -> {
+                    if (dlCatBuilding) return;
+                    applyDownloadFilterToggle(f);
+                });
             }
             if (first == dlFilterSel) g.check(base);
             else if (second >= 0 && second == dlFilterSel) g.check(base + 1);
         }
         dlCatBuilding = false;
+    }
+
+    /**
+     * v0.6.3: the download failure-class chip tap — picks that class, or clears back to 전체 when the already
+     * selected class chip is tapped again (simpler deselect). The basic chip row follows and the card redraws.
+     */
+    private void applyDownloadFilterToggle(int filter) {
+        final int f = UpdateHistory.normalizeDownloadFilter(filter);
+        dlFilterSel = f == dlFilterSel ? UpdateHistory.FILTER_ALL : f;
+        Update.saveDownloadFilter(dlFilterSel);
+        if (smoothDlFilter != null) {
+            smoothDlFilter.clearCheck();
+            if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
+        }
+        refreshSmooth();
     }
 
     /**
@@ -2487,15 +2541,6 @@ public class MainActivity extends Activity {
                     : Ui.choice(this, smoothUpdCatFilters, base, 13f, l1, l2);
             updCatChipFilter.put(base, first);
             if (second >= 0) updCatChipFilter.put(base + 1, second);
-            g.setOnCheckedChangeListener((grp, id) -> {
-                if (updCatBuilding) return;
-                final Integer f = updCatChipFilter.get(id);
-                if (f == null || f == updFilterSel) return;
-                updFilterSel = f;
-                Update.saveHistoryFilter(updFilterSel);
-                if (smoothUpdFilter != null) smoothUpdFilter.clearCheck();
-                refreshSmooth();
-            });
             for (int k = 0; k < g.getChildCount(); ++k) {
                 final android.view.View v = g.getChildAt(k);
                 if (!(v instanceof TextView)) continue;
@@ -2503,11 +2548,31 @@ public class MainActivity extends Activity {
                 if (f < 0) continue;
                 final String label = k == 0 ? l1 : l2;
                 v.setContentDescription(UpdateHistory.filterDescription(f, label, updFilterSel == f));
+                // v0.6.3: tap a class chip to pick it; tap the selected class chip again to clear back to 전체.
+                v.setOnClickListener(w -> {
+                    if (updCatBuilding) return;
+                    applyCheckFilterToggle(f);
+                });
             }
             if (first == updFilterSel) g.check(base);
             else if (second >= 0 && second == updFilterSel) g.check(base + 1);
         }
         updCatBuilding = false;
+    }
+
+    /**
+     * v0.6.3: the check failure-class chip tap — picks that class, or clears back to 전체 when the already selected
+     * class chip is tapped again (simpler deselect). The basic chip row follows and the card redraws.
+     */
+    private void applyCheckFilterToggle(int filter) {
+        final int f = UpdateHistory.normalizeCheckFilter(filter);
+        updFilterSel = f == updFilterSel ? UpdateHistory.FILTER_ALL : f;
+        Update.saveHistoryFilter(updFilterSel);
+        if (smoothUpdFilter != null) {
+            smoothUpdFilter.clearCheck();
+            if (updFilterSel <= UpdateHistory.FILTER_FAIL) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+        }
+        refreshSmooth();
     }
 
     /**
@@ -2615,7 +2680,7 @@ public class MainActivity extends Activity {
                     // v0.5.7: while the verified APK still waits on disk a success row opens its detail with [파일 지우기].
                     // v0.5.9: the detail and long-press copy also name the waiting APK's signing key.
                     final String sMsg = UpdateHistory.downloadSuccessDetailMessage(r, pend[0], pendSize, pendSha,
-                            pendSigner.fingerprint, pendSigner.state);
+                            pendSigner.fingerprint, pendSigner.state, pendingMetaLineNow());
                     Ui.detailRow(this, smoothDlRows, line, UpdateHistory.downloadRowA11y(r, true), () -> showDownloadDetail(r),
                             () -> copy(Lang.s("s_dl_success_copied"), sMsg));
                 } else {
@@ -2690,7 +2755,7 @@ public class MainActivity extends Activity {
         if (rec.ok) {
             if (!hasPending) return;
             final Update.PendingSigner ps = Update.pendingApkSignerInfo(this, Update.pendingApkVersion(this));
-            final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha, ps.fingerprint, ps.state);
+            final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha, ps.fingerprint, ps.state, pendingMetaLineNow());
             if (okMsg.isEmpty()) return;
             final Runnable copyOk = () -> copy(Lang.s("s_dl_success_copied"), okMsg);
             Ui.dialogActionSelectable(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::confirmDeletePendingApk,
@@ -2706,7 +2771,7 @@ public class MainActivity extends Activity {
             Update.install(getApplicationContext());
             refresh();
         };
-        final boolean retryable = UpdateHistory.downloadRetryable(rec.error)
+        final boolean retryable = UpdateHistory.downloadRetryable(rec)
                 && UpdateHistory.isNewestDownloadFailure(rec, Update.downloadHistory())
                 && Update.newest(this) != null;
         final String close = Lang.s("s_close"), copyLabel = Lang.s("s_dl_detail_copy");
@@ -2765,6 +2830,24 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.6.3: a [기록 요약] shortcut [받기 · HTTP 5xx 1] turns that download failure-class filter on, expands the record
+     * area if it was compressed and redraws the card so the filtered download rows show at once.
+     */
+    private void applyDownloadFilterShortcut(int filter) {
+        dlFilterSel = UpdateHistory.normalizeDownloadFilter(filter);
+        Update.saveDownloadFilter(dlFilterSel);
+        if (smoothDlFilter != null) smoothDlFilter.clearCheck();
+        Link.prefs.edit().putBoolean("updateRecordsOpen", true).apply();
+        refreshSmooth();
+    }
+
+    /** v0.6.3: the waiting APK's metadata line ("versionCode 62 · minSdk 31") from the cached archive read; "" when none. */
+    private String pendingMetaLineNow() {
+        final Update.PendingMeta pmeta = Update.pendingApkMeta(this, Update.pendingApkVersion(this));
+        return pmeta == null ? "" : UpdateHistory.pendingMetaLine(pmeta.versionCode, pmeta.minSdk);
+    }
+
+    /**
      * v0.5.8 (PayCal v0.6.3 parity): [기록 요약] — the check history and the download history in one dialog (success
      * rate · average elapsed · newest failures) with [복사] · [공유] · [닫기]. The body comes from UpdateHistory.
      * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): the success-rate trend and failure-class counts lines join the
@@ -2794,15 +2877,18 @@ public class MainActivity extends Activity {
         // v0.6.2: failure-class shortcuts (1+ record only, chip order), capped so the whole column stays within
         // six buttons — copy · close · share still follow.
         final int maxShortcuts = Math.min(SUMMARY_MAX_FILTER_SHORTCUTS, Math.max(0, 6 - (labels.size() + 3)));
-        int shortcuts = 0;
-        final int checkEff = UpdateHistory.effectiveFilter(checks, updFilterSel);
-        for (int f : UpdateHistory.visibleCheckFilters(checks, checkEff)) {
-            if (f <= UpdateHistory.FILTER_FAIL) continue;
-            if (shortcuts >= maxShortcuts) break;
-            final int pick = f;
-            labels.add(UpdateHistory.checkFilterShortcutLabel(pick, checks));
-            actions.add(() -> applyCheckFilterShortcut(pick));
-            shortcuts++;
+        // v0.6.3: check AND download failure-class shortcuts within the remaining budget — one slot goes to the side
+        // whose newest failure is more recent, two or more give both sides one first (summaryFilterShortcuts).
+        for (UpdateHistory.SummaryShortcut sc : UpdateHistory.summaryFilterShortcuts(checks, downloads, updFilterSel,
+                dlFilterSel, maxShortcuts)) {
+            final int pick = sc.filter;
+            if (sc.downloads) {
+                labels.add(UpdateHistory.downloadFilterShortcutLabel(pick, downloads));
+                actions.add(() -> applyDownloadFilterShortcut(pick));
+            } else {
+                labels.add(UpdateHistory.checkFilterShortcutLabel(pick, checks));
+                actions.add(() -> applyCheckFilterShortcut(pick));
+            }
         }
         labels.add(Lang.s("s_dl_detail_copy"));
         actions.add(copyBody);
@@ -3456,6 +3542,11 @@ public class MainActivity extends Activity {
             final Update.PendingMeta pmeta = Update.pendingApkMeta(this, Update.pendingApkVersion(this));
             final String metaLine = pmeta == null ? "" : UpdateHistory.pendingMetaLine(pmeta.versionCode, pmeta.minSdk);
             if (!metaLine.isEmpty()) pendSummary += " \u00b7 " + metaLine;
+            // v0.6.3 (PadCTS v1.3.23 parity): advance notice when the waiting APK's minSdk is above this device or
+            // its versionCode equals the installed app (installing changes nothing).
+            final String notice = pmeta == null ? "" : UpdateHistory.pendingCompatNotice(pmeta.minSdk, pmeta.versionCode,
+                    Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+            if (!notice.isEmpty()) pendSummary += "\n" + notice;
         }
         if (smoothPendingNote != null) {
             final boolean show = !pendSummary.isEmpty();
@@ -4221,6 +4312,14 @@ public class MainActivity extends Activity {
         final String pendingSha = Update.pendingApkSha(this, v);
         final boolean shaOpen = !pendingSha.isEmpty() && Link.prefs.getBoolean("updateShaOpen", false);
         if (!pendingSha.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_sha", shaOpen ? pendingSha : Vrr.shortSha(pendingSha)));
+        // v0.6.3 (PadCTS v1.3.23 parity): the waiting APK's manifest metadata (versionCode · minSdk) and an advance
+        // notice when it cannot install on this device (minSdk above the device API) or changes nothing (same versionCode).
+        final Update.PendingMeta pmeta = Update.pendingApkMeta(this, v);
+        final String pmetaLine = pmeta == null ? "" : UpdateHistory.pendingMetaLine(pmeta.versionCode, pmeta.minSdk);
+        if (!pmetaLine.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_meta", pmetaLine));
+        final String pnotice = pmeta == null ? "" : UpdateHistory.pendingCompatNotice(pmeta.minSdk, pmeta.versionCode,
+                Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+        if (!pnotice.isEmpty()) msg.append("\n").append(pnotice);
         // v0.4.4: the verified release page of this repository — releasePageUrl falls back to the fixed tag URL, and
         // every open / copy / share re-checks Vrr.isAllowedReleasePageUrl before touching the browser, clipboard or
         // share sheet.

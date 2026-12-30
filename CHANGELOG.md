@@ -1,5 +1,55 @@
 # 변경 내역
 
+## 0.6.3 (2026-12-30)
+
+`v0.6.2` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 63). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① [기록 요약] 받기 실패 분류 바로가기 · 분류 칩 선택 해제 (`UpdateHistory`, `MainActivity`)
+- **받기 바로가기:** `downloadFilterShortcutLabel(filter, downloads)` → `받기 · HTTP 5xx 1`(새 키 `s_dl_filter_shortcut`, 6개 언어, 받기 칩과 같은 분류 이름·건수 배지). `[기록 요약]` 다이얼로그가 남는 버튼 예산(`maxShortcuts = min(2, max(0, 6 - (기본 버튼 수 + 3)))` — 전체 6개 이하: 복사·닫기·공유 포함) 안에서 확인·받기 실패 분류를 함께 제안합니다.
+- **예산 배분 `summaryFilterShortcuts`:** 기록이 있는 분류만(칩 순서, `effectiveFilter`·`downloadEffectiveFilter` 기준이라 사라진 분류는 제외) 후보로 삼습니다. 한 칸이면 더 최근 실패가 있는 쪽(동시각이면 확인), 두 칸 이상이면 확인 → 받기 → 확인 … 순으로 번갈아 배치합니다. 결과는 `SummaryShortcut(downloads, filter)` 목록.
+- **바로가기 동작 `applyDownloadFilterShortcut`:** 받기 분류 필터를 켜고 저장(`Update.saveDownloadFilter`), 기본 필터 줄 체크를 풀고 기록 영역을 펼친(`updateRecordsOpen`) 뒤 카드를 다시 그립니다.
+- **선택 해제 단순화:** `renderDlCategoryChips`·`renderUpdCategoryChips`의 분류 칩을 `RadioGroup` 체크 변경 리스너 대신 칩별 클릭 리스너로 바꿔, 이미 선택된 분류 칩을 다시 누르면 선택이 풀리고 `전체`로 돌아갑니다(`applyDownloadFilterToggle`·`applyCheckFilterToggle` — 기본 필터 줄 체크도 함께 맞춤).
+
+### ② 400자 상세 기준 분류 · TLS 통일 (`UpdateHistory`)
+- **`classifyText`·`classifySource`:** 분류가 120자 카드 문구(`sanitizeError`)가 아니라 저장된 400자 상세(`classifySource` — 다운로드는 `detail`이 있으면 `detail`, 없으면 `error`; 확인은 `error`)를 먼저 봅니다(`MAX_CLASSIFY_CHARS = MAX_DETAIL_CHARS`). `httpCode`·`reasonKind`·`reasonText`·`reasonLabel`·`installBlockReason`·`downloadNextAction`·`downloadRetryable`·`downloadProblem`과 이를 쓰는 모든 곳(다운로드 분류 칩·`downloadFailureClass`·상세 제목·상세 메시지·다음 행동·재시도·요약 줄·건수 줄·최신 실패 라벨·한도 추이·행 TalkBack)이 같은 기준을 씁니다.
+- **레코드 기준 분류:** `downloadFailureClass`·`checkFailureClass`·`summaryLine`·`nextActionLine`·`downloadCanceled`·`downloadRecordText`·`downloadHistoryBlock`·`downloadRowText`·`downloadRowA11y`·`downloadDetailTitle`·`downloadDetailMessage`·`newestCheckFailureLabel`·`newestDownloadFailureLabel`·`downloadCountsLine`·`rateLimitTrend`가 레코드의 `classifySource`를 사용합니다. `downloadNextAction(DownloadRecord)`·`downloadRetryable(DownloadRecord)` 오버로드를 더하고 `MainActivity.showDownloadDetail`이 레코드로 판단합니다.
+- **TLS 통일:** `reasonLabel`의 `REASON_TLS`가 새 키 `s_upd_short_tls` — `보안 연결 실패`(6개 언어)를 돌려주고, 다운로드 상세 제목은 `받기 실패 상세 · 보안 연결 실패`, 다음 행동은 기존 `s_dl_next_tls`를 그대로 씁니다.
+
+### ③ 확인·다운로드 필터 pref 시작 시 정리·이전 (`UpdateHistory`, `MainActivity`)
+- **검증기:** `isValidCheckFilter`(`1`·`2`·`3`·`4`·`8`·`9`·`10`만), `isValidDownloadFilter`(`1`..`9`만, 확인 전용 `10`은 제외) — 빈 문자열·`0`·16자 초과(`MAX_FILTER_CHARS = 16`)·비숫자 거부. `sanitizeStoredCheckFilter`/`sanitizeStoredDownloadFilter`(자르지 않음), `migrateStoredCheckFilter`/`migrateStoredDownloadFilter`(정확한 유효값 유지, 앞뒤 공백이 있는 `" 8 "`류는 한 번만 다듬어 이전, 그 밖은 `""`).
+- **`cleanUpdateFilterPrefs`:** `MainActivity.onCreate`에서 `Update.historyFilter()`/`downloadFilter()` 복원 전에 한 번 실행 — `Link.prefs.getAll()` 스냅샷을 보고 잘못된 값은 지우고(`remove`), 다듬을 값은 다시 씁니다(`putString`), 한 편집기로 `apply()`.
+
+### ④ 대기 APK 메타 활용 확대 (`UpdateHistory`, `MainActivity`)
+- **사전 안내 `pendingCompatNotice(minSdk, versionCode, deviceSdk, installedVersionCode)`:** `minSdk`가 기기 SDK보다 높으면 `s_pending_warn_minsdk`("이 APK는 Android API 34 이상이 필요해 이 기기(API 33)에는 설치할 수 없어요."), `versionCode`가 설치본과 같으면 `s_pending_warn_same`("이미 설치된 버전과 versionCode가 같아요(62). 설치해도 버전이 바뀌지 않아요.") — 둘 다이면 minSdk 안내를 먼저, 모르는 값(0)은 거짓 경고를 내지 않습니다.
+- **표시 위치:** 카드 대기 줄(`refreshSmooth`)이 `pendingMetaLine` 아래 새 줄로 안내를 붙이고, 업데이트 팝업(`showUpdateDialog`)이 `받은 APK 정보: versionCode 63 · minSdk 31`(`s_update_apk_meta`)과 안내를 붙입니다.
+- **성공 기록 상세·팝업 메타:** `downloadSuccessDetailMessage` 7인자 오버로드(마지막 `pendingMeta` — `cleanMeta`로 정제·토큰 마스킹·80자 제한)가 서명 줄 아래 `대기 APK 정보 · versionCode 63 · minSdk 31`(`s_dl_meta_line`)을 붙입니다. 4·6인자 오버로드와 빈 메타는 예전 본문 그대로. `MainActivity.pendingMetaLineNow()`가 `renderDownloadRows` 성공 행과 `showDownloadDetail` 성공 상세에 넘깁니다.
+
+### ⑤ 심층 감사
+- **[진단 복사] 보고서 필터 줄 고아 필터 (`MainActivity.reportInputs`):** `reportBlock(checkHistory, updFilterSel)`에 저장 필터를 그대로 넘겨 사라진 분류면 카드(`effectiveFilter`)와 보고서가 달라지던 것을 `effectiveFilter(repChecks, updFilterSel)`로 맞췄습니다.
+- **`downloadProblem` 120자 분류 (`UpdateHistory.downloadProblem`):** 카드 문구(`clean`)를 `reasonText`에 넘겨 400자 상세 뒤쪽의 사유를 놓치던 것을 원문 `rawWhy`로 분류하게 고쳤습니다.
+- **최신 실패 비교의 체크섬 누락 (`UpdateHistory.isNewestDownloadFailure`):** `atMs`·`error`·`detail` 등은 같고 `shaExpected`/`shaActual`만 다른 두 기록을 같은 기록으로 보던 것을 다이제스트 비교까지 넣어 고쳤습니다.
+- **서명 캐시 적중 시 메타 캐시 방치 (`Update.pendingApkSignerInfo`):** 서명 캐시만 남고 `pendingMetaCache`·`pendingInstallCache`가 따로 비워진 경우(없는 경로로 `pendingApkMeta` 호출) 캐시 적중으로 바로 돌아가 메타가 영영 비어 보이던 문제를 한 번 다시 읽어 채우게 했습니다.
+- **설치 버전 코드 매초 조회 (`Update.installedVersionCode`):** 카드 갱신 때마다 `PackageManager.getPackageInfo`를 부르던 것을 `installedVersionCodeCache`로 한 번 읽어 기억하게 했습니다(읽기 실패 0은 다음 호출에 재시도).
+- **해외 동향(2026-12-30 16:15 KST 확인 — 변동 없음):** 상류 qoqoqi `3899b31`(2026-12-29 15:37 UTC, README 문서만)·열린 PR 3개(#68·#66·#55)·릴리스 `v0.25`/`engine-3`/`engine-ayn-5` 그대로. `xizt159/LTPO-X-COS` `7b0a167` v1.0.5, tryptz `999feda` v1.1.6, suqi8/OShin `252c35a` v17.1.3955, salokrwhite/ColorX-120fps-165Hz `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2 모두 그대로. 새 OPD2515 전용 변동 없음.
+- **UI 규칙 유지:** 원형 `ⓘ`/`×` 아이콘, 아코디언 헤더 전체 48 dp 터치, 순수 화이트/블랙 단색(그라데이션 0%), 날짜·시간·숫자 직접 편집·범위 밖 차단, 십진 `KB`/`MB` 표기 그대로입니다.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **28,730검사**(v0.6.2 28,334 → +396, 신규 `v063`·새 Lang 키 포함), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 15,106참조 · 168클래스), 6개 언어 448문장 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging`: `dev.warage.smoothos` versionCode `63` · versionName `0.6.3`, 권한 9개 유지(INTERNET·ACCESS_NETWORK_STATE·RECEIVE_BOOT_COMPLETED·POST_NOTIFICATIONS·FOREGROUND_SERVICE·REQUEST_IGNORE_BATTERY_OPTIMIZATIONS·REQUEST_INSTALL_PACKAGES·SYSTEM_ALERT_WINDOW·WRITE_SECURE_SETTINGS).
+- 실서명 APK: **1,109,912바이트 (1,109.91 KB · 1.11 MB)**, SHA-256 `b3d1a1555dfa851a87ea489979ef7a5ab2fd889679e3da91f9c616091653501b`.
+- `/workspace/downloads/SmoothOS-0.6.3.apk`와 `.sha256` 복사 후 `sha256sum -c` → `SmoothOS-0.6.3.apk: OK`.
+- **실기기 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.6.3` · versionCode `63` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.6.3.apk` (1,109,912바이트 · 1,109.91 KB · 1.11 MB) + `SmoothOS-0.6.3.apk.sha256` (85바이트)
+- SHA-256: `b3d1a1555dfa851a87ea489979ef7a5ab2fd889679e3da91f9c616091653501b`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+
 ## 0.6.2 (2026-12-30)
 
 `v0.6.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 62). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

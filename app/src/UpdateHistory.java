@@ -24,6 +24,14 @@ final class UpdateHistory {
     static final int MAX_ERROR_CHARS = 120;
     /** v0.5.3 (PadCTS v1.3.11 · PadGuard v0.3.5 parity): longest failure detail kept for the detail dialog (400, surrogate safe). */
     static final int MAX_DETAIL_CHARS = 400;
+    /**
+     * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 · PadGuard v0.3.13 parity): failure classification reads the full stored
+     * detail up to this many characters (the detail cap), not the 120-char card label — a status or TLS cue past the
+     * card label still picks the right class, chip and next step.
+     */
+    static final int MAX_CLASSIFY_CHARS = MAX_DETAIL_CHARS;
+    /** v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): longest stored filter value accepted (the longest real key is "10"). */
+    static final int MAX_FILTER_CHARS = 16;
     /** v0.5.5: how many leading hex digits of an expected / actual SHA-256 the failure detail shows. */
     static final int SHA_PREFIX_CHARS = 8;
     /** v0.5.5: the most hex digits kept for one stored expected / actual SHA-256. */
@@ -227,6 +235,22 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 parity): the advance notice for the waiting APK when its manifest metadata
+     * says the install cannot help or cannot run on this device — the APK's minSdk is higher than the device SDK, or
+     * its versionCode equals the installed app's (installing changes nothing). "" when both are fine or unknown
+     * (0), so a missing value never raises a false alarm. The minSdk notice wins when both apply.
+     */
+    static String pendingCompatNotice(int minSdk, long versionCode, int deviceSdk, long installedVersionCode) {
+        if (minSdk > 0 && deviceSdk > 0 && minSdk > deviceSdk) {
+            return Lang.f("s_pending_warn_minsdk", Math.min(minSdk, 999), Math.min(deviceSdk, 999));
+        }
+        if (versionCode > 0L && installedVersionCode > 0L && versionCode == installedVersionCode) {
+            return Lang.f("s_pending_warn_same", Math.min(versionCode, 9_999_999_999L));
+        }
+        return "";
+    }
+
+    /**
      * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): one line describing the verified update APK waiting on disk
      * — "받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.07 MB · SHA-256 ecbb201c4fd3…" (six languages,
      * s_dl_pending_file). The decimal size (formatBytes: KB/MB/GB/TB) and the first-12-hex digest are omitted
@@ -274,6 +298,31 @@ final class UpdateHistory {
      */
     static String sanitizeDetail(String raw) {
         return clipClean(sanitizeBase(raw), MAX_DETAIL_CHARS);
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 · PadGuard v0.3.13 parity): the cleaned, token-masked failure text used
+     * ONLY for classification — up to MAX_CLASSIFY_CHARS (400) so a status or TLS cue past the 120-char card label is
+     * still classified. The card label ({@link #sanitizeError(String)}) stays 120 chars. Never null.
+     */
+    static String classifyText(String raw) {
+        return clipClean(sanitizeBase(raw), MAX_CLASSIFY_CHARS);
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 parity): the failure text one download record is classified by — the
+     * stored detail (up to 400 chars) when present, otherwise the card error. "" for null or a successful record.
+     */
+    static String classifySource(DownloadRecord rec) {
+        if (rec == null || rec.ok) return "";
+        final String detail = rec.detail == null ? "" : rec.detail.trim();
+        return detail.isEmpty() ? (rec.error == null ? "" : rec.error) : detail;
+    }
+
+    /** v0.6.3: the failure text one check record is classified by (its cleaned error). "" for null or a success. */
+    static String classifySource(Record rec) {
+        if (rec == null || rec.ok) return "";
+        return rec.error == null ? "" : rec.error;
     }
 
     /** Cleaned and token-masked text before the field clip: bounded input, controls removed, whitespace folded. */
@@ -423,10 +472,12 @@ final class UpdateHistory {
      * v0.4.9 (PadCTS v1.3.9 · PadRemote v0.1.26 · PadFont v1.3.7 cross-patch): the scan finds "http " only at a word
      * start, so "myhttp 500" (an address that merely ends in "http") and "HTTPS 403" are refused instead of being
      * read as a GitHub status; a code inside a longer reason is still found.
+     * v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 parity): the status is read from the 400-char classify text, not the
+     * 120-char card label.
      */
     static int httpCode(String rawError) {
         if (rawError == null || rawError.isEmpty()) return 0;
-        final String lower = sanitizeError(rawError).toLowerCase(java.util.Locale.ROOT);
+        final String lower = classifyText(rawError).toLowerCase(java.util.Locale.ROOT);
         int from = 0;
         while (from < lower.length()) {
             final int i = lower.indexOf("http ", from);
@@ -483,7 +534,8 @@ final class UpdateHistory {
      */
     static int reasonKind(String rawError) {
         if (rawError == null || rawError.isEmpty()) return REASON_OTHER;
-        final String clean = sanitizeError(rawError);
+        // v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 · PadGuard v0.3.13 parity): classify from the full 400-char detail text.
+        final String clean = classifyText(rawError);
         if (clean.isEmpty()) return REASON_OTHER;
         final int code = httpCode(clean);
         if (code > 0) {
@@ -532,7 +584,7 @@ final class UpdateHistory {
 
     /** v0.6.2: the blocking reason inside an "install-blocked:…" token, or "" for any other failure text. */
     static String installBlockReason(String rawError) {
-        final String clean = sanitizeError(rawError);
+        final String clean = classifyText(rawError);
         if (!clean.startsWith(InstallCheck.TOKEN_PREFIX)) return "";
         return clean.substring(InstallCheck.TOKEN_PREFIX.length()).trim();
     }
@@ -545,12 +597,12 @@ final class UpdateHistory {
     static String reasonText(String rawError) {
         final String clean = sanitizeError(rawError);
         if (clean.isEmpty()) return "";
-        switch (reasonKind(clean)) {
+        switch (reasonKind(rawError)) {
             case REASON_403: return Lang.s("s_upd_reason_403");
             case REASON_404: return Lang.s("s_upd_reason_404");
             case REASON_429: return Lang.s("s_upd_reason_429");
-            case REASON_SERVER: return Lang.f("s_upd_reason_server", httpCode(clean));
-            case REASON_HTTP: return Lang.f("s_upd_reason_http", httpCode(clean));
+            case REASON_SERVER: return Lang.f("s_upd_reason_server", httpCode(rawError));
+            case REASON_HTTP: return Lang.f("s_upd_reason_http", httpCode(rawError));
             case REASON_OFFLINE: return Lang.s("s_upd_reason_offline");
             case REASON_TIMEOUT: return timeoutBudgetLabel();
             case REASON_TLS: return Lang.s("s_upd_reason_tls");
@@ -571,7 +623,7 @@ final class UpdateHistory {
             case REASON_INTEGRITY: return Lang.s("s_dl_reason_integrity");
             case REASON_SHA_ASSET: return Lang.s("s_dl_reason_sha_asset");  // v0.5.7
             case REASON_INSTALL_BLOCKED: {  // v0.6.2: the clear pre-install explanation (never a silent installer failure)
-                final String key = InstallCheck.messageKey(installBlockReason(clean));
+                final String key = InstallCheck.messageKey(installBlockReason(rawError));
                 return key.isEmpty() ? clean : Lang.s(key);
             }
             default: return clean;
@@ -594,7 +646,8 @@ final class UpdateHistory {
     static String downloadProblem(String rawWhy) {
         final String clean = sanitizeError(rawWhy);
         if (clean.isEmpty() || clean.equals("download")) return Lang.s("s_dl_failed_plain");
-        final String reason = reasonText(clean);
+        // v0.6.3: the sentence classifies from the full raw reason (up to 400 chars), not the 120-char card clip.
+        final String reason = reasonText(rawWhy);
         return reason.isEmpty() ? Lang.s("s_dl_failed_plain") : Lang.f("s_dl_failed", reason);
     }
 
@@ -603,7 +656,8 @@ final class UpdateHistory {
      * for offline / timeout / release / url, or a short download kind word. "" for an empty reason.
      */
     static String reasonLabel(String rawError) {
-        final String clean = sanitizeError(rawError);
+        // v0.6.3: classify from the 400-char text; the short label never prints the reason text itself.
+        final String clean = classifyText(rawError);
         if (clean.isEmpty()) return "";
         switch (reasonKind(clean)) {
             case REASON_403: return "HTTP 403";
@@ -613,7 +667,7 @@ final class UpdateHistory {
             case REASON_HTTP: return "HTTP " + httpCode(clean);
             case REASON_OFFLINE: return Lang.s("s_upd_short_offline");
             case REASON_TIMEOUT: return Lang.s("s_upd_short_timeout");
-            case REASON_TLS: return "TLS";
+            case REASON_TLS: return Lang.s("s_upd_short_tls");  // v0.6.3: 보안 연결 실패 (PadCTS v1.3.23 parity)
             case REASON_RELEASE: return Lang.s("s_upd_short_release");
             case REASON_URL:
             case REASON_NO_URL: return Lang.s("s_upd_short_url");
@@ -769,6 +823,73 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.3: [기록 요약] dialog shortcut button name for one download failure class — "받기 · HTTP 5xx 1" (the same
+     * class name and count badge as the download chip, six languages).
+     */
+    static String downloadFilterShortcutLabel(int filter, List<DownloadRecord> records) {
+        final int f = normalizeDownloadFilter(filter);
+        return Lang.f("s_dl_filter_shortcut", downloadFilterLabel(f, downloadFilterCount(records, f)));
+    }
+
+    /** v0.6.3: one [기록 요약] shortcut — a check class (downloads=false) or a download class (downloads=true). */
+    static final class SummaryShortcut {
+        final boolean downloads;
+        final int filter;
+
+        SummaryShortcut(boolean downloads, int filter) {
+            this.downloads = downloads;
+            this.filter = filter;
+        }
+    }
+
+    /**
+     * v0.6.3: the [기록 요약] failure-class shortcut buttons within the remaining button budget (max). Only classes
+     * with at least one matching record are offered (chip order). When the budget leaves one slot and both sides have
+     * a failure class, the side whose newest failure is more recent goes first (a tie gives the slot to check); with
+     * two or more slots both sides get one first, alternating check → download → check …, so a download shortcut is
+     * reachable whenever downloads have a failure class. Null/empty histories and max <= 0 give an empty list.
+     */
+    static List<SummaryShortcut> summaryFilterShortcuts(List<Record> checks, List<DownloadRecord> downloads,
+            int checkFilter, int dlFilter, int max) {
+        final List<SummaryShortcut> out = new ArrayList<>();
+        if (max <= 0) return out;
+        final List<Integer> c = new ArrayList<>();
+        for (int f : visibleCheckFilters(checks, effectiveFilter(checks, checkFilter))) {
+            if (f > FILTER_FAIL && checkFilterCount(checks, f) > 0) c.add(f);
+        }
+        final List<Integer> d = new ArrayList<>();
+        for (int f : visibleFilters(downloads, downloadEffectiveFilter(downloads, dlFilter))) {
+            if (f > FILTER_FAIL && downloadFilterCount(downloads, f) > 0) d.add(f);
+        }
+        boolean dlFirst = !c.isEmpty() && !d.isEmpty() && max == 1
+                && newestDownloadFailureAt(downloads) > newestCheckFailureAt(checks);
+        int ci = 0, di = 0;
+        while (out.size() < max && (ci < c.size() || di < d.size())) {
+            if (dlFirst) {
+                if (di < d.size()) out.add(new SummaryShortcut(true, d.get(di++)));
+                else if (ci < c.size()) out.add(new SummaryShortcut(false, c.get(ci++)));
+            } else {
+                if (ci < c.size()) out.add(new SummaryShortcut(false, c.get(ci++)));
+                else if (di < d.size()) out.add(new SummaryShortcut(true, d.get(di++)));
+            }
+            dlFirst = !dlFirst;
+        }
+        return out;
+    }
+
+    /** v0.6.3: newest failed check record's time, or 0 when there is none. */
+    private static long newestCheckFailureAt(List<Record> checks) {
+        for (Record r : kept(checks)) if (r != null && !r.ok) return r.atMs;
+        return 0L;
+    }
+
+    /** v0.6.3: newest failed (not canceled) download record's time, or 0 when there is none. */
+    private static long newestDownloadFailureAt(List<DownloadRecord> downloads) {
+        final DownloadRecord r = newestDownloadFailure(downloads);
+        return r == null ? 0L : r.atMs;
+    }
+
+    /**
      * v0.5.0: the valid records that match one filter chip (전체 / 성공 / 실패 or a v0.6.1 failure class), order kept.
      */
     static List<Record> filtered(List<Record> records, int filter) {
@@ -843,6 +964,44 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.3 (PadCTS v1.3.23 · PadFont v1.3.19 · PadGuard v0.3.12 · PadRemote v0.1.39 parity): true when raw is
+     * exactly one stored check-filter value within the length cap — "1"·"2"·"3"·"4"·"8"·"9"·"10" (the values
+     * filterStored writes). "" (전체, no key), "0" or anything else is not a stored value.
+     */
+    static boolean isValidCheckFilter(String raw) {
+        if (!validFilterDigits(raw)) return false;
+        return filterFromStored(raw) != FILTER_ALL;
+    }
+
+    /** v0.6.3: the stored check-filter value itself when valid, or "" for a damaged / unknown / over-long value. */
+    static String sanitizeStoredCheckFilter(String raw) {
+        return isValidCheckFilter(raw) ? raw : "";
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 parity): start-up hygiene decision for one check-filter value from SharedPreferences —
+     * an exact valid value stays, a padded value whose trimmed text is valid (" 8 ") is migrated to the trimmed value
+     * once, and anything else (non-String, unknown, over-long) returns "" so the caller removes the pref.
+     */
+    static String migrateStoredCheckFilter(Object raw) {
+        if (!(raw instanceof String)) return "";
+        final String text = (String) raw;
+        if (isValidCheckFilter(text)) return text;
+        final String trimmed = text.trim();
+        return isValidCheckFilter(trimmed) ? trimmed : "";
+    }
+
+    /** v0.6.3: a stored filter candidate is non-empty ASCII digits within MAX_FILTER_CHARS. */
+    private static boolean validFilterDigits(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_FILTER_CHARS) return false;
+        for (int i = 0; i < raw.length(); ++i) {
+            final char c = raw.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    /**
      * v0.5.1: the check filter really in effect.
      * v0.6.1 (PayCal v0.6.6 · downloadEffectiveFilter parity): the basic chips 전체 · 성공 · 실패 stay as the user
      * chose them (a chosen 성공 chip with 0 success records stays, and an empty history keeps the restored filter).
@@ -866,7 +1025,7 @@ final class UpdateHistory {
      */
     static int checkFailureClass(Record r) {
         if (r == null || r.ok) return FILTER_ALL;
-        switch (reasonKind(sanitizeError(r.error))) {
+        switch (reasonKind(classifySource(r))) {
             case REASON_403: return FILTER_HTTP_403;
             case REASON_SERVER: return FILTER_HTTP_5XX;
             case REASON_TIMEOUT: return FILTER_TIMEOUT;
@@ -975,7 +1134,7 @@ final class UpdateHistory {
      */
     static int downloadFailureClass(DownloadRecord r) {
         if (r == null || r.ok || downloadCanceled(r)) return FILTER_ALL;
-        switch (reasonKind(sanitizeError(r.error))) {
+        switch (reasonKind(classifySource(r))) {  // v0.6.3: the stored 400-char detail first
             case REASON_403: return FILTER_HTTP_403;
             case REASON_SERVER: return FILTER_HTTP_5XX;
             case REASON_TIMEOUT: return FILTER_TIMEOUT;
@@ -1027,6 +1186,34 @@ final class UpdateHistory {
         if (filter == FILTER_FAIL) return "2";
         if (isCategoryFilter(filter)) return Integer.toString(filter);
         return "";
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 parity): true when raw is exactly one stored download-filter value within the length
+     * cap — "1".."9" (the values downloadFilterStored writes). "" (전체, no key), "10" (a check-only class), "0" or
+     * anything else is not a stored value.
+     */
+    static boolean isValidDownloadFilter(String raw) {
+        if (!validFilterDigits(raw)) return false;
+        return downloadFilterFromStored(raw) != FILTER_ALL;
+    }
+
+    /** v0.6.3: the stored download-filter value itself when valid, or "" for a damaged / unknown / over-long value. */
+    static String sanitizeStoredDownloadFilter(String raw) {
+        return isValidDownloadFilter(raw) ? raw : "";
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 parity): start-up hygiene decision for one download-filter value from SharedPreferences
+     * — an exact valid value stays, a padded value whose trimmed text is valid (" 8 ") is migrated to the trimmed
+     * value once, and anything else (non-String, unknown, over-long) returns "" so the caller removes the pref.
+     */
+    static String migrateStoredDownloadFilter(Object raw) {
+        if (!(raw instanceof String)) return "";
+        final String text = (String) raw;
+        if (isValidDownloadFilter(text)) return text;
+        final String trimmed = text.trim();
+        return isValidDownloadFilter(trimmed) ? trimmed : "";
     }
 
     /** v0.5.9: the localized name of one failure class without its count ("HTTP 403", "시간 초과", "체크섬", …). */
@@ -1125,7 +1312,7 @@ final class UpdateHistory {
                 continue;
             }
             final String clean = sanitizeError(r.error);
-            final int kind = reasonKind(clean);
+            final int kind = reasonKind(classifySource(r));  // v0.6.3: classify from the full failure text
             final int[] n = counts.get(kind);
             if (n == null) {
                 counts.put(kind, new int[]{1});
@@ -1158,7 +1345,7 @@ final class UpdateHistory {
     static String nextActionLine(List<Record> records) {
         for (Record r : kept(records)) {
             if (r.ok) continue;
-            switch (reasonKind(sanitizeError(r.error))) {
+            switch (reasonKind(classifySource(r))) {
                 case REASON_OFFLINE: return Lang.s("s_upd_next_offline");
                 case REASON_403: return Lang.s("s_upd_next_403");
                 case REASON_SERVER: return Lang.s("s_upd_next_5xx");
@@ -1580,12 +1767,12 @@ final class UpdateHistory {
         if (all.size() == 1 && f == FILTER_ALL) {
             final DownloadRecord r = show.get(0);
             final String stats = downloadStatsLine(all);  // v0.5.3: success rate and average elapsed
-            return downloadResultBlock(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts) + (stats.isEmpty() ? "" : "\n" + stats);
+            return downloadResultBlock(r.ok, r.atMs, classifySource(r), r.elapsedMs, r.attempts) + (stats.isEmpty() ? "" : "\n" + stats);
         }
         final StringBuilder b = new StringBuilder(Lang.f("s_dl_history_title", show.size()));
         for (DownloadRecord r : show) {
             b.append('\n').append('\u2022').append(' ')
-                    .append(downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts));
+                    .append(downloadRecordText(r.ok, r.atMs, classifySource(r), r.elapsedMs, r.attempts));
         }
         final String trend = rateLimitTrend(all);
         if (!trend.isEmpty()) b.append('\n').append(trend);
@@ -1647,7 +1834,7 @@ final class UpdateHistory {
     /** v0.5.3: one download record's row text without the "받기 결과 · " prefix (the same shape as the history bullets). */
     static String downloadRowText(DownloadRecord r) {
         if (r == null || r.atMs <= 0L || r.atMs > MAX_AT_MS) return "";
-        return downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+        return downloadRecordText(r.ok, r.atMs, classifySource(r), r.elapsedMs, r.attempts);
     }
 
     /** v0.5.3: TalkBack text of one download row — a failed row says that tapping opens its detail and next step. */
@@ -1655,7 +1842,7 @@ final class UpdateHistory {
         final String line = downloadRowText(r);
         if (r == null) return line;
         if (r.ok) return line;
-        final String tail = downloadNextAction(r.error).isEmpty() ? Lang.s("s_dl_detail_open_a11y") : Lang.s("s_dl_detail_open_a11y_next");
+        final String tail = downloadNextAction(r).isEmpty() ? Lang.s("s_dl_detail_open_a11y") : Lang.s("s_dl_detail_open_a11y_next");
         // v0.5.8 audit (PadCTS v1.3.18 parity): a record with an empty or invalid time has no line to lead with —
         // say only the hint, never a sentence that starts with ". " (the old code built ". 탭하여 …").
         return line.isEmpty() ? tail : line + ". " + tail;
@@ -1664,10 +1851,13 @@ final class UpdateHistory {
     /** v0.5.3: the detail dialog title of a failed download — "받기 실패 상세 · HTTP 429" or plain when unclassified. */
     static String downloadDetailTitle(DownloadRecord r) {
         if (r == null || r.ok) return Lang.s("s_dl_detail_title");
-        final int kind = reasonKind(sanitizeError(r.error));
+        // v0.6.3 (PadCTS v1.3.23 · PayCal v0.6.8 parity): classify from the stored 400-char detail first; a TLS
+        // failure names itself 보안 연결 실패 in the title too.
+        final String raw = classifySource(r);
+        final int kind = reasonKind(raw);
         if (kind == REASON_OTHER) return Lang.s("s_dl_detail_title");
         // v0.6.1: an HTTP 5xx failure names its class "HTTP 5xx" instead of one code (the title was HTTP 503).
-        final String label = kind == REASON_SERVER ? downloadCategoryLabel(FILTER_HTTP_5XX) : reasonLabel(r.error);
+        final String label = kind == REASON_SERVER ? downloadCategoryLabel(FILTER_HTTP_5XX) : reasonLabel(raw);
         return label.isEmpty() ? Lang.s("s_dl_detail_title") : Lang.f("s_dl_detail_title_kind", label);
     }
 
@@ -1687,9 +1877,10 @@ final class UpdateHistory {
         b.append('\n').append(Lang.s("s_dl_detail_result")).append(" \u00b7 ").append(Lang.s("s_download_failed"));
         String reason = sanitizeDetail(r.detail);
         if (reason.isEmpty()) reason = sanitizeDetail(r.error);
+        final String raw = classifySource(r);  // v0.6.3: the full 400-char detail drives every classification below
         // v0.6.2: a pre-install blocked failure shows its explanation, never the internal install-blocked:… token.
-        if (reasonKind(r.error) == REASON_INSTALL_BLOCKED) {
-            final String explained = reasonText(r.error);
+        if (reasonKind(raw) == REASON_INSTALL_BLOCKED) {
+            final String explained = reasonText(raw);
             if (!explained.isEmpty()) reason = explained;
         }
         b.append("\n\n").append(Lang.s("s_dl_detail_reason")).append('\n')
@@ -1698,13 +1889,13 @@ final class UpdateHistory {
         final String shaLine = shaSummaryLine(r.shaExpected, r.shaActual);
         // v0.5.6: a digest-disagree failure says which published value is the API digest and which is the .sha256
         // asset instead of reusing the expected/actual file label (s_dl_detail_sha_api).
-        final String shaShown = reasonKind(r.error) == REASON_DIGEST
+        final String shaShown = reasonKind(raw) == REASON_DIGEST
                 ? shaApiSummaryLine(r.shaExpected, r.shaActual) : shaLine;
         if (!shaShown.isEmpty()) b.append("\n\n").append(shaShown);
         // v0.5.7: a damaged .sha256 asset adds its own cause line between the reason / SHA line and the next step.
-        final String assetLine = reasonKind(r.error) == REASON_SHA_ASSET ? shaAssetSummaryLine(r.error) : "";
+        final String assetLine = reasonKind(raw) == REASON_SHA_ASSET ? shaAssetSummaryLine(raw) : "";
         if (!assetLine.isEmpty()) b.append("\n\n").append(assetLine);
-        final String next = downloadNextAction(r.error);
+        final String next = downloadNextAction(r);
         if (!next.isEmpty()) b.append("\n\n").append(Lang.s("s_dl_detail_next")).append('\n').append(next);
         return b.toString();
     }
@@ -1759,10 +1950,31 @@ final class UpdateHistory {
      */
     static String downloadSuccessDetailMessage(DownloadRecord r, String pendingName, long pendingSizeBytes,
             String pendingSha, String pendingFingerprint, int signerState) {
+        return downloadSuccessDetailMessage(r, pendingName, pendingSizeBytes, pendingSha, pendingFingerprint, signerState, "");
+    }
+
+    /**
+     * v0.6.3 (PadCTS v1.3.23 parity): the success detail with the waiting APK's manifest metadata
+     * ({@link #pendingMetaLine(long, int)} — "versionCode 62 \u00b7 minSdk 31") as its own line under the signer line, so the
+     * success detail dialog names the same metadata as the card and the update popup. A blank or hostile value is
+     * cleaned and clipped; empty metadata gives exactly the six-argument body.
+     */
+    static String downloadSuccessDetailMessage(DownloadRecord r, String pendingName, long pendingSizeBytes,
+            String pendingSha, String pendingFingerprint, int signerState, String pendingMeta) {
         final String base = downloadSuccessDetailMessage(r, pendingName, pendingSizeBytes, pendingSha);
         if (base.isEmpty()) return "";
         final String signer = signerLine(pendingFingerprint, signerState);
-        return signer.isEmpty() ? base : base + "\n" + signer;
+        final String meta = cleanMeta(pendingMeta);
+        final StringBuilder b = new StringBuilder(base);
+        if (!signer.isEmpty()) b.append("\n").append(signer);
+        if (!meta.isEmpty()) b.append("\n").append(Lang.f("s_dl_meta_line", meta));
+        return b.toString();
+    }
+
+    /** v0.6.3: one safe line of waiting-APK metadata — cleaned, token-masked and clipped to 80 chars; "" when empty. */
+    private static String cleanMeta(String raw) {
+        if (raw == null) return "";
+        return clipClean(sanitizeBase(raw), 80);
     }
 
     /**
@@ -1805,7 +2017,7 @@ final class UpdateHistory {
      * v0.6.1: HTTP 5xx ("잠시 뒤 [다시 받기]"), TLS and a download-specific offline sentence get their own next actions.
      */
     static String downloadNextAction(String rawError) {
-        final String clean = sanitizeError(rawError);
+        final String clean = classifyText(rawError);
         if (clean.isEmpty()) return "";
         switch (reasonKind(clean)) {
             case REASON_OFFLINE: return Lang.s("s_dl_next_offline");
@@ -1826,13 +2038,22 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.1: HTTP 5xx, TLS and a download-specific offline sentence get their own next actions.
+     * v0.6.3 (PadCTS v1.3.23 parity): a record is classified from its stored 400-char detail first, so a TLS or
+     * 5xx cue past the 120-char card label still gets its own next step.
+     */
+    static String downloadNextAction(DownloadRecord rec) {
+        return rec == null || rec.ok ? "" : downloadNextAction(classifySource(rec));
+    }
+
+    /**
      * v0.5.4: true for a failed download whose detail dialog offers the [다시 받기] shortcut — a checksum / integrity /
      * incomplete / empty failure or a timeout, where downloading the same release again can actually succeed. An HTTP
      * 404, a refused address, a full volume or a cancel has nothing to retry immediately, so it returns false.
      * v0.6.1: an HTTP 5xx server failure is retryable too ("잠시 뒤 [다시 받기]").
      */
     static boolean downloadRetryable(String rawError) {
-        switch (reasonKind(sanitizeError(rawError))) {
+        switch (reasonKind(rawError)) {
             case REASON_CHECKSUM:
             case REASON_MISMATCH:
             case REASON_DIGEST:
@@ -1846,6 +2067,11 @@ final class UpdateHistory {
             default:
                 return false;
         }
+    }
+
+    /** v0.6.3 (PadCTS v1.3.23 parity): retryable decided from the record's stored 400-char detail first. */
+    static boolean downloadRetryable(DownloadRecord rec) {
+        return rec != null && !rec.ok && downloadRetryable(classifySource(rec));
     }
 
     /** v0.5.2: counts over the shown download history — { all, success, failure } (never more than MAX_DOWNLOAD_RECORDS). */
@@ -2005,7 +2231,7 @@ final class UpdateHistory {
         if (all.isEmpty()) return "";
         final StringBuilder b = new StringBuilder(clipLine(Lang.f("s_dl_history_title", all.size())));
         for (DownloadRecord r : all) {
-            final String body = downloadRecordText(r.ok, r.atMs, r.error, r.elapsedMs, r.attempts);
+            final String body = downloadRecordText(r.ok, r.atMs, classifySource(r), r.elapsedMs, r.attempts);
             if (body.isEmpty()) continue;
             b.append('\n').append("\u2022 ").append(clipLine(Lang.s("s_download_result") + " \u00b7 " + body));
         }
@@ -2038,7 +2264,7 @@ final class UpdateHistory {
         final StringBuilder seq = new StringBuilder();
         for (int i = keep.size() - 1; i >= 0; --i) {  // oldest first
             final DownloadRecord r = keep.get(i);
-            final int kind = r.ok ? -1 : reasonKind(sanitizeError(r.error));
+            final int kind = r.ok ? -1 : reasonKind(classifySource(r));
             final String token;
             if (r.ok) token = Lang.s("s_dl_rate_ok");
             else if (kind == REASON_403) {
@@ -2053,7 +2279,7 @@ final class UpdateHistory {
         }
         if (hits == 0) return "";
         final DownloadRecord newest = keep.get(0);
-        final int newestKind = newest.ok ? -1 : reasonKind(sanitizeError(newest.error));
+        final int newestKind = newest.ok ? -1 : reasonKind(classifySource(newest));
         final boolean newestHit = newestKind == REASON_403 || newestKind == REASON_429;
         final String verdict = newestHit ? (hits >= 2 ? Lang.s("s_dl_rate_worse") : Lang.s("s_dl_rate_once"))
                 : Lang.s("s_dl_rate_cleared");
@@ -2221,7 +2447,7 @@ final class UpdateHistory {
 
     /** v0.5.8: true when a failed download record was a user cancel (the worker recorded "interrupted"). */
     static boolean downloadCanceled(DownloadRecord r) {
-        return r != null && !r.ok && reasonKind(sanitizeError(r.error)) == REASON_INTERRUPTED;
+        return r != null && !r.ok && reasonKind(classifySource(r)) == REASON_INTERRUPTED;
     }
 
     /**
@@ -2241,7 +2467,7 @@ final class UpdateHistory {
                 ++canceled;
             } else {
                 ++failed;
-                String why = reasonLabel(r.error);
+                String why = reasonLabel(classifySource(r));
                 if (why.isEmpty()) why = Lang.s("s_upd_short_other");
                 final Integer prev = reasons.get(why);
                 reasons.put(why, prev == null ? 1 : prev + 1);
@@ -2274,7 +2500,7 @@ final class UpdateHistory {
     static String newestCheckFailureLabel(List<Record> checks) {
         for (Record r : kept(checks)) {
             if (r.ok) continue;
-            final String label = reasonLabel(r.error);
+            final String label = reasonLabel(classifySource(r));
             return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
         }
         return "";
@@ -2284,7 +2510,7 @@ final class UpdateHistory {
     static String newestDownloadFailureLabel(List<DownloadRecord> downloads) {
         final DownloadRecord r = newestDownloadFailure(downloads);
         if (r == null) return "";
-        final String label = reasonLabel(r.error);
+        final String label = reasonLabel(classifySource(r));
         return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
     }
 
@@ -2309,7 +2535,8 @@ final class UpdateHistory {
         final DownloadRecord newest = newestDownloadFailure(downloads);
         if (newest == null) return false;
         return newest == rec || (newest.atMs == rec.atMs && newest.ok == rec.ok && newest.elapsedMs == rec.elapsedMs
-                && newest.attempts == rec.attempts && newest.error.equals(rec.error) && newest.detail.equals(rec.detail));
+                && newest.attempts == rec.attempts && newest.error.equals(rec.error) && newest.detail.equals(rec.detail)
+                && newest.shaExpected.equals(rec.shaExpected) && newest.shaActual.equals(rec.shaActual));
     }
 
     /**

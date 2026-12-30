@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.2";
+    static final String VERSION = "0.6.3";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -1088,7 +1088,18 @@ public class Update extends JobService {
         final String key = apk.getAbsolutePath() + "|" + UpdateFeed.regularFileSizeNoFollow(apk) + "|"
                 + UpdateFeed.regularFileMtimeNoFollow(apk);
         final PendingSigner cached = pendingSignerValue;
-        if (key.equals(pendingSignerKey) && cached != null) return cached;
+        if (key.equals(pendingSignerKey) && cached != null) {
+            // v0.6.3 audit: the metadata and install-compatibility caches can be cleared on their own (e.g. a
+            // pendingApkMeta/pendingApkInstallArchive call whose path did not exist), so a signer cache hit must
+            // refill them from one archive read instead of leaving the card's metadata line empty for good.
+            if (!pendingMetaCache.matches(apk) || pendingMetaCache.meta() == null
+                    || !pendingInstallCache.matches(apk) || pendingInstallCache.value() == null) {
+                final PendingArchive refill = readPendingArchive(c, apk);
+                pendingMetaCache.store(apk, refill.meta);
+                pendingInstallCache.store(apk, refill.install);
+            }
+            return cached;
+        }
         final PendingArchive archive = readPendingArchive(c, apk);
         // v0.6.2 (PadCTS v1.3.22 parity): the single archive read also fills the metadata and install-compatibility
         // caches, so the card, the popup and the pre-install check never parse the archive again.
@@ -1177,10 +1188,21 @@ public class Update extends JobService {
     }
 
     /** v0.6.2 (PadCTS v1.3.22 parity): the installed app's versionCode (0 when unreadable) for the downgrade check. */
+    private static volatile long installedVersionCodeCache = 0L;
+
+    /**
+     * v0.6.3 audit: the installed versionCode is remembered once read (it cannot change while this process lives —
+     * an update restarts the app), so the once-a-second card refresh does not query PackageManager every tick while a
+     * waiting APK shows its same-versionCode notice. An unreadable result (0) is retried on the next call.
+     */
     static long installedVersionCode(Context c) {
+        final long known = installedVersionCodeCache;
+        if (known > 0L) return known;
         if (c == null) return 0L;
         try {
-            return c.getPackageManager().getPackageInfo(Broker.PKG, 0).getLongVersionCode();
+            final long code = c.getPackageManager().getPackageInfo(Broker.PKG, 0).getLongVersionCode();
+            if (code > 0L) installedVersionCodeCache = code;
+            return code;
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             return 0L;
         }
