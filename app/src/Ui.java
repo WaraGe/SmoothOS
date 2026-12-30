@@ -1464,7 +1464,12 @@ final class Ui {
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             natural = body.getMeasuredHeight();
         }
-        final int maxBody = Math.max(dp(a, 96), Math.min(Math.round(screenH * 0.55f), screenH - dp(a, 220)));
+        // v0.6.0 audit: the old 220 dp reserve assumed two buttons in one row. Four or more buttons stack in one
+        // column (the [기록 요약] dialog now has up to five: clear check, clear download, copy, close, share), so each
+        // button beyond two reserves another 56 dp — the body cap shrinks instead of pushing the bottom button off a
+        // short screen or a large font.
+        final int buttonReserve = dp(a, 220) + Math.max(0, n - 2) * dp(a, 56);
+        final int maxBody = Math.max(dp(a, 96), Math.min(Math.round(screenH * 0.55f), screenH - buttonReserve));
         final int bodyH = Math.max(dp(a, 24), Math.min(natural, maxBody));
         final LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH);
         flp.topMargin = top;

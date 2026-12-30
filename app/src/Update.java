@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.9";
+    static final String VERSION = "0.6.0";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -152,6 +152,15 @@ public class Update extends JobService {
     static volatile Thread downloadWorker;
     /** v0.5.3: set by cancelDownload() before the worker starts so a cancel pressed early is never lost. */
     static volatile boolean cancelRequested;
+
+    /**
+     * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): serialises the check-history read-modify-write of the check
+     * worker (recordCheck) and clearCheckHistory — a check finishing right after [기록 비우기] can never write
+     * the cleared records back. The download history has its own lock below.
+     */
+    private static final Object CHECK_HISTORY_LOCK = new Object();
+    /** v0.6.0: serialises the download-history read-modify-write (recordDownload) and clearDownloadHistory. */
+    private static final Object DOWNLOAD_HISTORY_LOCK = new Object();
 
     static boolean waiting() {
         return android.os.SystemClock.elapsedRealtime() < waitingUntil;
@@ -399,9 +408,10 @@ public class Update extends JobService {
             final long now = System.currentTimeMillis();
             final String err = ok ? "" : UpdateHistory.sanitizeError(error);
             // v0.4.8: the stored keys live in UpdateHistory (one place for the card, the clear action and the report).
-            // v0.5.1 audit: the read-modify-write of the history array is serialised with clearCheckHistory on
-            // Update.class, so a worker finishing a check cannot write the cleared records back after [기록 비우기].
-            synchronized (Update.class) {
+            // v0.6.0 (PayCal v0.6.5 CHECK_HISTORY_LOCK parity): the read-modify-write of the history array is
+            // serialised with clearCheckHistory on CHECK_HISTORY_LOCK, so a worker finishing a check cannot write the
+            // cleared records back after [기록 비우기].
+            synchronized (CHECK_HISTORY_LOCK) {
                 final android.content.SharedPreferences p = prefs(c);
                 p.edit().putLong(UpdateHistory.KEY_LAST_CHECK, now).putBoolean(UpdateHistory.KEY_LAST_OK, ok)
                         .putString(UpdateHistory.KEY_LAST_ERROR, err)
@@ -521,7 +531,7 @@ public class Update extends JobService {
             final long ms = elapsedMs >= 0L && elapsedMs <= UpdateHistory.MAX_DURATION_MS ? elapsedMs : -1L;
             final int tries = attempts >= 0 && attempts <= UpdateHistory.MAX_ATTEMPTS ? attempts : 0;
             final android.content.SharedPreferences p = prefs(c);
-            synchronized (Update.class) {  // v0.5.2 audit: no read-modify-write of the download history crosses clearDownloadHistory
+            synchronized (DOWNLOAD_HISTORY_LOCK) {  // v0.6.0: no read-modify-write of the download history crosses clearDownloadHistory
                 final String prev = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
                 p.edit().putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, ok).putLong(UpdateHistory.KEY_DOWNLOAD_AT, now)
                         .putString(UpdateHistory.KEY_DOWNLOAD_MSG, UpdateHistory.sanitizeError(msg)).putLong(UpdateHistory.KEY_DOWNLOAD_MS, ms)
@@ -588,8 +598,10 @@ public class Update extends JobService {
     /**
      * v0.5.2: the persisted download-history filter chip (All / Success / Failed and the v0.5.9 failure classes) —
      * always All when there is no valid download history (an empty or cleared history resets the choice).
-     * v0.5.9 audit: a remembered failure-class filter whose matching records have rotated out of the last three is
+     * v0.5.9 audit: a remembered failure-class filter whose matching records have rotated out of the recent records is
      * reset to 전체 in prefs too, so it cannot silently revive and hide new records later. Never throws.
+     * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): the basic chips 전체·성공·실패 and the restored filter on an
+     * empty history are kept as chosen — only a failure-class filter whose records rotated out resets to 전체.
      */
     static int downloadFilter() {
         if (Link.prefs == null) return UpdateHistory.FILTER_ALL;
@@ -597,8 +609,8 @@ public class Update extends JobService {
             final int f = UpdateHistory.downloadFilterFromStored(Link.prefs.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER, ""));
             final java.util.List<UpdateHistory.DownloadRecord> records = downloadHistory();
             final int eff = UpdateHistory.downloadEffectiveFilter(records, f);
-            // v0.5.9 audit: reset a remembered failure class only when records exist that no longer match it — an
-            // empty render still keeps the persisted choice, as in v0.5.3.
+            // v0.6.0: downloadEffectiveFilter already keeps a basic chip and an empty-history filter; only a
+            // failure class that rotated out changes here, and then its saved key is cleared so 전체 sticks.
             if (eff != f && !records.isEmpty()) {
                 final String v = UpdateHistory.downloadFilterStored(eff);
                 if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY_FILTER).apply();
@@ -630,7 +642,7 @@ public class Update extends JobService {
         if (c == null) return 0;
         try {
             final android.content.SharedPreferences p = prefs(c);
-            synchronized (Update.class) {
+            synchronized (DOWNLOAD_HISTORY_LOCK) {
                 final int n = downloadHistory().size();
                 p.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY)
                         .remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
@@ -1153,7 +1165,7 @@ public class Update extends JobService {
         if (c == null) return 0;
         try {
             final android.content.SharedPreferences p = prefs(c);
-            synchronized (Update.class) {  // v0.5.1 audit: no read-modify-write of recordCheck crosses this clear
+            synchronized (CHECK_HISTORY_LOCK) {  // v0.6.0: no read-modify-write of recordCheck crosses this clear
                 final int n = UpdateHistory.parse(p.getString(UpdateHistory.KEY_HISTORY, "")).size();
                 // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
                 // check and the last install result stay as diagnostics state and the report prints them.

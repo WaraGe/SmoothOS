@@ -2274,7 +2274,7 @@ public class MainActivity extends Activity {
     private void shareUpdateDiagnostics() {
         final String report = updateDiagnostics();
         shareText(UpdateHistory.diagShareSubject(Update.VERSION),
-                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory(), Update.downloadHistory()),
+                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory(), dlFilterSel, Update.downloadHistory()),
                 Lang.s("s_upd_diag_share"));
     }
 
@@ -2611,16 +2611,38 @@ public class MainActivity extends Activity {
     /**
      * v0.5.8 (PayCal v0.6.3 parity): [기록 요약] — the check history and the download history in one dialog (success
      * rate · average elapsed · newest failures) with [복사] · [공유] · [닫기]. The body comes from UpdateHistory.
+     * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): the success-rate trend and failure-class counts lines join the
+     * body, and a record side with records gets a [확인 기록 지우기] / [다운로드 기록 지우기] shortcut that still goes
+     * through the count-confirmed clear dialog (confirmClearUpdateHistory / confirmClearDownloadHistory).
      */
     private void showUpdateSummaryDialog() {
-        final String body = UpdateHistory.summaryDialogBody(Update.checkHistory(), Update.downloadHistory());
+        final java.util.List<UpdateHistory.Record> checks = Update.checkHistory();
+        final java.util.List<UpdateHistory.DownloadRecord> downloads = Update.downloadHistory();
+        final String body = UpdateHistory.summaryDialogBody(checks, downloads);
         if (body.isEmpty()) return;
         final String subject = Lang.f("s_dl_summary_share_subject", Update.VERSION);
         final Runnable share = () -> shareText(subject, body, Lang.s("s_dl_summary_title"));
         final Runnable copyBody = () -> copy(Lang.s("s_dl_summary_copied"), body);
-        // v0.5.9: the summary body can be selected by hand as well ([extra][negative][positive] = [복사][닫기][공유]).
-        Ui.dialogActionSelectable(this, Lang.s("s_dl_summary_title"), body, Lang.s("s_dl_summary_share"), share,
-                Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyBody);
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        if (!checks.isEmpty()) {
+            labels.add(Lang.s("s_dl_summary_clear_checks"));
+            actions.add(this::confirmClearUpdateHistory);
+        }
+        if (!downloads.isEmpty()) {
+            labels.add(Lang.s("s_dl_summary_clear_downloads"));
+            actions.add(this::confirmClearDownloadHistory);
+        }
+        labels.add(Lang.s("s_dl_detail_copy"));
+        actions.add(copyBody);
+        labels.add(Lang.s("s_close"));
+        actions.add(null);
+        final int shareIndex = labels.size();
+        labels.add(Lang.s("s_dl_summary_share"));
+        actions.add(share);
+        // v0.6.0: one ordered button list (2..5) — four or more stack in one column; the body stays selectable.
+        Ui.dialogButtons(this, Lang.s("s_dl_summary_title"), body, labels.toArray(new String[0]),
+                actions.toArray(new Runnable[0]), shareIndex, true);
     }
 
     /**
@@ -3217,25 +3239,19 @@ public class MainActivity extends Activity {
         }
         final String updHistory = recordsCompressed ? "" : UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up = up.isEmpty() ? updHistory : up + "\n" + updHistory;
-        // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
+        // v0.5.1: the recent download history (newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
         // v0.5.3: the update card draws the history as rows under the chips — failed rows open the detail dialog.
-        // v0.5.9: a remembered failure-class filter whose records rotated out of the last three falls back to 전체 —
-        // the pref is cleared too, so new records are never hidden behind a chip that is no longer shown.
-        if (dlRecords.isEmpty()) {
-            if (dlFilterSel != UpdateHistory.FILTER_ALL) {
-                dlFilterSel = UpdateHistory.FILTER_ALL;
-                if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
-            }
-        } else {
-            final int effDl = UpdateHistory.downloadEffectiveFilter(dlRecords, dlFilterSel);
-            if (effDl != dlFilterSel) {
-                dlFilterSel = effDl;
-                Update.saveDownloadFilter(dlFilterSel);
-                if (smoothDlFilter != null) {
-                    smoothDlFilter.clearCheck();
-                    if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
-                }
+        // v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 · PadFont v1.3.17 parity): effectiveFilter keeps a basic chip
+        // (전체·성공·실패, even with 0 matching records) and the restored filter on an empty history; only a
+        // failure-class chip whose records rotated out of the recent ten falls back to 전체 (pref cleared too).
+        final int effDl = UpdateHistory.downloadEffectiveFilter(dlRecords, dlFilterSel);
+        if (effDl != dlFilterSel) {
+            dlFilterSel = effDl;
+            Update.saveDownloadFilter(dlFilterSel);
+            if (smoothDlFilter != null) {
+                smoothDlFilter.clearCheck();
+                if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
             }
         }
         // v0.5.7: the waiting update APK summary + [파일 지우기] (hidden when no verified APK waits on disk).
