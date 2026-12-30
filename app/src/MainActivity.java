@@ -36,6 +36,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -183,6 +184,8 @@ public class MainActivity extends Activity {
     // v0.5.7: the waiting update APK summary line and its [파일 지우기] button on the update card
     private TextView smoothPendingNote;
     private Button smoothPendingDelete;
+    private TextView smoothStorageNote;  // v0.6.5: 저장 공간 정리 안내 한 줄 (받아 둔 파일 · 오래된 .idsig/.part)
+    private Button smoothStorageClean;   // v0.6.5: [오래된 파일 정리] — cache/updates NOFOLLOW 원탭 정리
     // v0.5.8: compressed record-area summary, [기록 펼치기]/[기록 접기] toggle and the unified [기록 요약] dialog button
     private TextView smoothRecordsSummary;
     private Button smoothRecordsToggle, smoothRecordsSummaryBtn;
@@ -1397,6 +1400,17 @@ public class MainActivity extends Activity {
         smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
         smoothPendingDelete.setVisibility(View.GONE);
         smoothPendingDelete.setOnClickListener(v -> confirmDeletePendingApk());
+        // v0.6.5 (NextStop v0.1.42 · PadFont v1.3.23 · PadGuard v0.3.15 parity): 저장 공간 정리 안내 — 받아 둔 업데이트
+        // 파일과 오래된 .idsig/.part 잔존 용량을 십진 KB/MB로 보여 주고 [오래된 파일 정리]로 원탭 정리합니다(NOFOLLOW·
+        // 디렉터리 안전).
+        smoothStorageNote = Ui.text(this, "", 14, Ui.DIM);
+        smoothStorageNote.setLineSpacing(0, 1.15f);
+        f7.addView(smoothStorageNote);
+        Ui.gap(smoothStorageNote, 6);
+        smoothStorageNote.setVisibility(View.GONE);
+        smoothStorageClean = Ui.button(this, f7, Lang.s("s_update_storage_clean_btn"), false);
+        smoothStorageClean.setVisibility(View.GONE);
+        smoothStorageClean.setOnClickListener(v -> cleanStaleUpdateFiles());
         // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
         // the selected state). Hidden while there is no history.
         smoothUpdFilter = Ui.choice(this, f7, UPD_FILTER, 13f,
@@ -3020,6 +3034,21 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.6.5 (NextStop v0.1.42 · PadFont v1.3.23 · PadGuard v0.3.15 parity): [오래된 파일 정리] — deletes the stale
+     * .idsig/.part leftovers under cache/updates (NOFOLLOW · directory safe, keeping the waiting APK's companions and
+     * a recent .part) and reports the honest removed count and freed decimal size in a toast. Refuses while a check
+     * or download runs.
+     */
+    private void cleanStaleUpdateFiles() {
+        if (Update.busy || Update.checking) return;
+        final File dir = new File(getCacheDir(), "updates");
+        final String pendingName = Update.pendingApkName(this);
+        final UpdateStorage.CleanResult res = UpdateStorage.clean(dir, pendingName, System.currentTimeMillis());
+        Toast.makeText(this, UpdateStorage.cleanToast(res.removedCount, res.freedBytes, res.failedCount), Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
+    /**
      * v0.1.1: one-tap Doctor row detail: current verdict, what was really read, the Glossary explanation and
      * caution, and the copy-only command for this row ([이 명령 복사] copies exactly the text shown).
      */
@@ -3673,6 +3702,35 @@ public class MainActivity extends Activity {
             if (show) {
                 Ui.say(smoothPendingDelete, Lang.s("s_dl_delete_btn"));
                 smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
+            }
+        }
+        // v0.6.5 (NextStop v0.1.42 · PadFont v1.3.23 · PadGuard v0.3.15 parity): 저장 공간 정리 안내 — 받아 둔 업데이트
+        // 파일 + cache/updates에 남은 오래된 .idsig/.part 잔존을 십진 KB/MB로 보여 주고(잔존 0건이면 버튼 숨김), 잔존이
+        // 있을 때만 [오래된 파일 정리]를 보입니다(진행 중 다운로드·확인 중에는 비활성). 스캔은 NOFOLLOW·디렉터리 안전.
+        final File storageDir = new File(getCacheDir(), "updates");
+        final String storagePendingName = Update.pendingApkName(this);
+        final boolean storageHasPending = !storagePendingName.isEmpty();
+        final long storagePendingBytes = storageHasPending ? Update.pendingApkSize(this) : 0L;
+        final java.util.List<UpdateStorage.Leftover> storageLeftovers =
+                UpdateStorage.scan(storageDir, storagePendingName, System.currentTimeMillis());
+        final int storageLeftoverCount = storageLeftovers.size();
+        final long storageLeftoverBytes = UpdateStorage.totalBytes(storageLeftovers);
+        final String storageLine = UpdateStorage.spaceLine(storageHasPending, storagePendingBytes,
+                storageLeftoverCount, storageLeftoverBytes);
+        if (smoothStorageNote != null) {
+            final boolean showStorage = !storageLine.isEmpty();
+            Ui.show(smoothStorageNote, showStorage);
+            if (showStorage) Ui.say(smoothStorageNote, storageLine);
+        }
+        if (smoothStorageClean != null) {
+            final boolean showClean = storageLeftoverCount > 0;
+            Ui.show(smoothStorageClean, showClean);
+            if (showClean) {
+                final boolean storageBusy = Update.busy || Update.checking;
+                smoothStorageClean.setEnabled(!storageBusy);
+                smoothStorageClean.setAlpha(storageBusy ? .45f : 1f);
+                smoothStorageClean.setContentDescription(
+                        UpdateStorage.cleanButtonA11y(storageLeftoverCount, storageLeftoverBytes));
             }
         }
         recordsCompressedNow = recordsCompressed;
@@ -4360,6 +4418,9 @@ public class MainActivity extends Activity {
         // v0.1.2: re-check which saved packages are still installed once per resume (app list labels refresh on the next tick)
         appInstalled.clear();
         appLabels.clear();
+        // v0.6.5 (설치 상태 캐시 수명주기): one PackageInfo read per resume — the installed signer · fingerprints ·
+        // versionCode · waiting-APK caches are dropped when the package's lastUpdateTime changes.
+        Update.refreshInstalledState(this);
         maybeUpdatePopup();
         poll.run();
     }
@@ -4421,27 +4482,29 @@ public class MainActivity extends Activity {
         if (!sizeText.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_size", sizeText));
         final String fp = Update.installedSigner(this);
         if (!fp.isEmpty()) msg.append("\n").append(Lang.f("s_update_signer", fp));
-        final String pendingFp = Update.pendingApkSigner(this, v);
+        // v0.6.5 audit: the waiting APK's signer, SHA-256, metadata and block decision all read the waiting file's own
+        // version (pendingVersion), not the latest tag v, so a waiting file that differs from v shows its own values.
+        final String pendingVersion = Update.pendingApkVersion(this);
+        final String pendingFileVersion = pendingVersion.isEmpty() ? v : pendingVersion;
+        final String pendingFp = Update.pendingApkSigner(this, pendingFileVersion);
         if (!pendingFp.isEmpty()) msg.append("\n").append(Lang.f("s_update_pending_signer", pendingFp));
-        final String pendingSha = Update.pendingApkSha(this, v);
+        final String pendingSha = Update.pendingApkSha(this, pendingFileVersion);
         final boolean shaOpen = !pendingSha.isEmpty() && Link.prefs.getBoolean("updateShaOpen", false);
         if (!pendingSha.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_sha", shaOpen ? pendingSha : Vrr.shortSha(pendingSha)));
         // v0.6.3 (PadCTS v1.3.23 parity): the waiting APK's manifest metadata (versionCode · minSdk) and an advance
         // notice when it cannot install on this device (minSdk above the device API) or changes nothing (same versionCode).
-        final Update.PendingMeta pmeta = Update.pendingApkMeta(this, v);
-        final String pmetaLine = pmeta == null ? "" : UpdateHistory.pendingMetaLine(pmeta.versionCode, pmeta.minSdk);
+        // v0.6.4 audit: read the metadata of the waiting APK itself (pendingVersion), not of the latest tag v, so a
+        // waiting file that differs from v is judged by its own manifest values.
+        final Update.PendingMeta pblockMeta = Update.pendingApkMeta(this, pendingVersion);
+        final String pmetaLine = pblockMeta == null ? "" : UpdateHistory.pendingMetaLine(pblockMeta.versionCode, pblockMeta.minSdk);
         if (!pmetaLine.isEmpty()) msg.append("\n").append(Lang.f("s_update_apk_meta", pmetaLine));
-        final String pnotice = pmeta == null ? "" : UpdateHistory.pendingCompatNotice(pmeta.minSdk, pmeta.versionCode,
+        final String pnotice = pblockMeta == null ? "" : UpdateHistory.pendingCompatNotice(pblockMeta.minSdk, pblockMeta.versionCode,
                 Build.VERSION.SDK_INT, Update.installedVersionCode(this));
         if (!pnotice.isEmpty()) msg.append("\n").append(pnotice);
         // v0.6.4 (PayCal v0.6.9 parity): the install button state shares the pre-install decision — a blocked
         // waiting APK (InstallCheck reason · minSdk above this device · same versionCode) names the reason, points
         // at [파일 지우기] and disables [받아서 설치] instead of starting a download/install that cannot work.
-        final String pendingVersion = Update.pendingApkVersion(this);
         final String blockReason = Update.installBlockedReason(this, pendingVersion);
-        // v0.6.4 audit: read the metadata of the waiting APK itself (pendingVersion), not of the latest tag v, so a
-        // waiting file that differs from v is judged by its own manifest values.
-        final Update.PendingMeta pblockMeta = Update.pendingApkMeta(this, pendingVersion);
         final String installBlock = UpdateHistory.pendingInstallBlock(blockReason,
                 pblockMeta == null ? 0 : pblockMeta.minSdk, pblockMeta == null ? 0L : pblockMeta.versionCode,
                 Build.VERSION.SDK_INT, Update.installedVersionCode(this));
@@ -4454,7 +4517,7 @@ public class MainActivity extends Activity {
         final String page = Vrr.releasePageUrl(Link.prefs.getString("latestPage", ""), v);
         LinearLayout extra = null;
         final Dialog[] self = new Dialog[1];
-        if (collapsible || !pendingSha.isEmpty() || Vrr.isAllowedReleasePageUrl(page)) {
+        if (collapsible || !pendingSha.isEmpty() || Vrr.isAllowedReleasePageUrl(page) || !installBlock.isEmpty()) {
             extra = Ui.column(this);
             if (collapsible) {
                 final Button toggle = Ui.button(this, extra, Lang.s(expanded ? "s_update_notes_less" : "s_update_notes_more"), false);
@@ -4489,6 +4552,19 @@ public class MainActivity extends Activity {
                 final Button share = Ui.button(this, linkRow, Lang.s("s_update_share"), false);
                 Ui.sep(share, 8);
                 share.setOnClickListener(w -> shareReleasePage(page));
+            }
+            if (!installBlock.isEmpty()) {
+                // v0.6.5: a blocked waiting APK can be deleted right from the popup — the [파일 지우기] shortcut
+                // closes this popup and opens the same confirmation dialog the card uses (name · decimal size ·
+                // SHA-256 prefix) before Update.deletePendingApk removes the file.
+                final LinearLayout deleteRow = Ui.actions(this, extra);
+                Ui.gap(deleteRow, Glass.GAP_IN);
+                final Button deletePending = Ui.button(this, deleteRow, Lang.s("s_dl_delete_btn"), false);
+                deletePending.setContentDescription(Lang.s("s_dl_delete_a11y"));
+                deletePending.setOnClickListener(w -> {
+                    if (self[0] != null) self[0].dismiss();
+                    confirmDeletePendingApk();
+                });
             }
         }
         if (!installBlock.isEmpty()) {

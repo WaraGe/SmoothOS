@@ -1153,6 +1153,24 @@ final class UpdateHistory {
         return b.toString();
     }
 
+    /**
+     * v0.6.5 (PadGuard v0.3.15 · NextStop v0.1.42 · PadFont v1.3.23 parity): the compact [기록 요약] check failure-class
+     * line — only the classes that actually have records, in chip order (e.g. {@code HTTP 5xx 1}). "" when nothing
+     * failed. The zero-padded list stays in {@link #checkCategoryCountsLine} for the [진단 공유] header.
+     */
+    static String checkSummaryCategoryLine(List<Record> records) {
+        final List<Record> all = kept(records);
+        if (checkFailureCount(all) == 0) return "";
+        final StringBuilder b = new StringBuilder();
+        for (int f : CHECK_CATEGORY_FILTERS) {
+            final int n = checkFilterCount(all, f);
+            if (n <= 0) continue;
+            if (b.length() > 0) b.append(" \u00b7 ");
+            b.append(checkCategoryLabel(f)).append(' ').append(n);
+        }
+        return b.toString();
+    }
+
     /** v0.6.1: the [진단 공유] header line of the check failure classes — "확인 실패 분류: HTTP 403 0 · …"; "" when none. */
     static String checkShareClassLine(List<Record> records) {
         final String counts = checkCategoryCountsLine(records);
@@ -2179,6 +2197,25 @@ final class UpdateHistory {
         return b.toString();
     }
 
+    /**
+     * v0.6.5 (PadGuard v0.3.15 · NextStop v0.1.42 · PadFont v1.3.23 parity): the compact [기록 요약] download
+     * failure-class line — only the classes that actually have records, in chip order (e.g. {@code HTTP 5xx 1 ·
+     * TLS 1}). "" when nothing failed. The zero-padded list stays in {@link #downloadCategoryCountsLine} for the
+     * [진단 공유] header.
+     */
+    static String downloadSummaryCategoryLine(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (downloadFailureCount(all) == 0) return "";
+        final StringBuilder b = new StringBuilder();
+        for (int f : DOWNLOAD_CATEGORY_FILTERS) {
+            final int n = downloadFilterCount(all, f);
+            if (n <= 0) continue;
+            if (b.length() > 0) b.append(" \u00b7 ");
+            b.append(downloadCategoryLabel(f)).append(' ').append(n);
+        }
+        return b.toString();
+    }
+
     /** v0.6.0: the direction word of one success-rate trend (상승 · 하락 · 유지, six languages). */
     private static String trendDirection(int newestPct, int olderPct) {
         return Lang.s(newestPct > olderPct ? "s_trend_up" : newestPct < olderPct ? "s_trend_down" : "s_trend_same");
@@ -2602,7 +2639,8 @@ final class UpdateHistory {
         if (!cTrend.isEmpty()) b.append('\n').append(cTrend);
         // v0.6.1 (PayCal v0.6.6 parity): the check failure-class counts line, only when a check failed.
         if (checkFailureCount(c) > 0) {
-            final String cCats = checkCategoryCountsLine(c);
+            // v0.6.5 (PadGuard v0.3.15 parity): the summary lists only the classes that actually have records.
+            final String cCats = checkSummaryCategoryLine(c);
             if (!cCats.isEmpty()) b.append('\n').append(Lang.f("s_upd_check_cat_counts", cCats));
         }
         final String checkFail = newestCheckFailureLabel(c);
@@ -2612,8 +2650,12 @@ final class UpdateHistory {
         b.append(Lang.s("s_dl_summary_downloads")).append(" \u00b7 ").append(dlSum.isEmpty() ? none : dlSum);
         final String dTrend = downloadTrendLine(d);
         if (!dTrend.isEmpty()) b.append('\n').append(dTrend);
-        final String cats = downloadCategoryCountsLine(d);
-        if (!cats.isEmpty()) b.append('\n').append(Lang.f("s_dl_cat_counts", cats));
+        // v0.6.5 (PadGuard v0.3.15 · PadFont v1.3.23 parity): the summary lists only the classes that actually have
+        // records, and only when a download failed (a success-only history reads no failure-class line).
+        if (downloadFailureCount(d) > 0) {
+            final String cats = downloadSummaryCategoryLine(d);
+            if (!cats.isEmpty()) b.append('\n').append(Lang.f("s_dl_cat_counts", cats));
+        }
         final String dlFail = newestDownloadFailureLabel(d);
         b.append('\n').append(Lang.s("s_dl_summary_latest_dl_fail")).append(" \u00b7 ").append(dlFail.isEmpty() ? none : dlFail);
         return b.toString();

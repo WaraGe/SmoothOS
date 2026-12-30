@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.4";
+    static final String VERSION = "0.6.5";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -177,19 +177,13 @@ public class Update extends JobService {
     private static final Object DOWNLOAD_HISTORY_LOCK = new Object();
 
     /**
-     * v0.6.1 (PayCal v0.6.6 parity): the one-time undo stash of a cleared history — the raw JSON and record count
-     * kept in memory just after [기록 비우기] / [기록 지우기] and consumed (one undo only) by the undo call.
+     * v0.6.1 (PayCal v0.6.6 parity): the one-time undo stash of a cleared history — kept in memory just after
+     * [기록 비우기] / [기록 지우기] and consumed (one undo only) by the undo call. v0.6.5: the fields and the
+     * consume-once lifecycle live in the pure-Java {@link UndoStash} holder, so VrrTest can pin the
+     * undoable*HistoryCount / undo*History paths on the JVM.
      */
-    private static String lastClearedCheckRaw = "";
-    private static int lastClearedCheckCount = 0;
-    private static String lastClearedDownloadRaw = "";
-    private static int lastClearedDownloadCount = 0;
-    private static boolean lastClearedDownloadLegacy = false;
-    private static boolean lastClearedDownloadOk = false;
-    private static long lastClearedDownloadAt = 0L;
-    private static String lastClearedDownloadMsg = "";
-    private static long lastClearedDownloadMs = -1L;
-    private static int lastClearedDownloadTries = 0;
+    private static final UndoStash CHECK_UNDO = new UndoStash();
+    private static final UndoStash DOWNLOAD_UNDO = new UndoStash();
 
     static boolean waiting() {
         return android.os.SystemClock.elapsedRealtime() < waitingUntil;
@@ -675,14 +669,11 @@ public class Update extends JobService {
                 final int n = downloadHistory().size();
                 // v0.6.1: keep the cleared records in memory for one [되돌리기] (the array and the v0.4.9/v0.5.0
                 // single-result keys it removes, so a legacy-only history is restored too).
-                lastClearedDownloadRaw = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
-                lastClearedDownloadCount = n;
-                lastClearedDownloadLegacy = p.contains(UpdateHistory.KEY_DOWNLOAD_AT);
-                lastClearedDownloadOk = p.getBoolean(UpdateHistory.KEY_DOWNLOAD_OK, false);
-                lastClearedDownloadAt = p.getLong(UpdateHistory.KEY_DOWNLOAD_AT, 0L);
-                lastClearedDownloadMsg = p.getString(UpdateHistory.KEY_DOWNLOAD_MSG, "");
-                lastClearedDownloadMs = p.getLong(UpdateHistory.KEY_DOWNLOAD_MS, -1L);
-                lastClearedDownloadTries = p.getInt(UpdateHistory.KEY_DOWNLOAD_TRY, 0);
+                // v0.6.5: stored in the pure-Java UndoStash holder (one undo only).
+                DOWNLOAD_UNDO.stashDownload(p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, ""), n,
+                        p.contains(UpdateHistory.KEY_DOWNLOAD_AT), p.getBoolean(UpdateHistory.KEY_DOWNLOAD_OK, false),
+                        p.getLong(UpdateHistory.KEY_DOWNLOAD_AT, 0L), p.getString(UpdateHistory.KEY_DOWNLOAD_MSG, ""),
+                        p.getLong(UpdateHistory.KEY_DOWNLOAD_MS, -1L), p.getInt(UpdateHistory.KEY_DOWNLOAD_TRY, 0));
                 p.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY)
                         .remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
                         .remove(UpdateHistory.KEY_DOWNLOAD_MSG).remove(UpdateHistory.KEY_DOWNLOAD_MS)
@@ -703,24 +694,23 @@ public class Update extends JobService {
     static boolean undoClearDownloadHistory(Context c) {
         if (c == null) return false;
         synchronized (DOWNLOAD_HISTORY_LOCK) {
-            final String stash = lastClearedDownloadRaw;
-            final boolean legacy = lastClearedDownloadLegacy;
-            lastClearedDownloadRaw = "";
-            lastClearedDownloadCount = 0;
-            lastClearedDownloadLegacy = false;
-            if (stash == null || (stash.isEmpty() && !legacy)) return false;
+            final UndoStash.Download stash = DOWNLOAD_UNDO.takeDownload();
+            if (stash == null) return false;
+            final String raw = stash.raw;
+            final boolean legacy = stash.legacy;
+            if (raw == null || (raw.isEmpty() && !legacy)) return false;
             try {
                 final android.content.SharedPreferences p = prefs(c);
                 // v0.6.4 (canUndoDownload parity): a stored value with no valid record (empty or "[]") never blocks.
                 final String stored = SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
-                if (!UpdateHistory.canUndoDownload(stash, legacy, 1, stored)) return false;
+                if (!UpdateHistory.canUndoDownload(raw, legacy, 1, stored)) return false;
                 final android.content.SharedPreferences.Editor ed = p.edit();
-                if (!stash.isEmpty()) ed.putString(UpdateHistory.KEY_DOWNLOAD_HISTORY, stash);
-                if (legacy) ed.putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, lastClearedDownloadOk)
-                        .putLong(UpdateHistory.KEY_DOWNLOAD_AT, lastClearedDownloadAt)
-                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, lastClearedDownloadMsg)
-                        .putLong(UpdateHistory.KEY_DOWNLOAD_MS, lastClearedDownloadMs)
-                        .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, lastClearedDownloadTries);
+                if (!raw.isEmpty()) ed.putString(UpdateHistory.KEY_DOWNLOAD_HISTORY, raw);
+                if (legacy) ed.putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, stash.ok)
+                        .putLong(UpdateHistory.KEY_DOWNLOAD_AT, stash.at)
+                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, stash.msg)
+                        .putLong(UpdateHistory.KEY_DOWNLOAD_MS, stash.ms)
+                        .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, stash.tries);
                 ed.apply();
                 return true;
             } catch (RuntimeException ignored) {
@@ -731,25 +721,22 @@ public class Update extends JobService {
 
     /** v0.6.1: how many download records the last [기록 지우기] removed (for the one-time undo dialog); 0 when none. */
     static int clearedDownloadHistoryCount() {
-        return lastClearedDownloadCount;
+        return DOWNLOAD_UNDO.clearedDownloadCount();
     }
 
     /**
      * v0.6.4 (PayCal v0.6.9 · PadCTS v1.3.24 parity): the cleared download-record count when the [되돌리기]
      * confirmation may be shown again after recreation — a stash (history array or legacy single result), count > 0
      * and no new download record stored in the meantime ({@link UpdateHistory#canUndoDownload}). Under
-     * DOWNLOAD_HISTORY_LOCK. 0 when nothing can be restored.
+     * DOWNLOAD_HISTORY_LOCK. 0 when nothing can be restored. v0.6.5: the rule lives in the UndoStash holder.
      */
     static int undoableDownloadHistoryCount(Context c) {
         if (c == null) return 0;
         synchronized (DOWNLOAD_HISTORY_LOCK) {
             try {
                 final android.content.SharedPreferences p = prefs(c);
-                if (!UpdateHistory.canUndoDownload(lastClearedDownloadRaw, lastClearedDownloadLegacy,
-                        lastClearedDownloadCount, SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, ""))) {
-                    return 0;
-                }
-                return lastClearedDownloadCount;
+                return DOWNLOAD_UNDO.undoableDownloadCount(
+                        SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, ""));
             } catch (RuntimeException e) {
                 return 0;
             }
@@ -1232,6 +1219,51 @@ public class Update extends JobService {
         }
     }
 
+    /**
+     * v0.6.5: stamp of the installed package state the caches were filled from (versionCode · lastUpdateTime, see
+     * {@link InstallCheck#installedStamp}) — empty until the first resume read.
+     */
+    private static volatile String installedStateStamp = "";
+
+    /**
+     * v0.6.5 (설치 상태 캐시 수명주기): drops the installed-state caches (installed signer · signing fingerprints ·
+     * versionCode · waiting-APK signer/meta/install caches) when the package's lastUpdateTime or versionCode changed
+     * since they were filled. The pure comparison rule is {@link InstallCheck#installedStateStale}; a cold stamp
+     * only records the stamp, an unreadable stamp (empty) never drops anything.
+     */
+    static synchronized void noteInstalledState(long versionCode, long lastUpdateTime) {
+        final String stamp = InstallCheck.installedStamp(versionCode, lastUpdateTime);
+        if (stamp.isEmpty()) return;
+        if (installedStateStamp.isEmpty()) {
+            installedStateStamp = stamp;
+            return;
+        }
+        if (!InstallCheck.installedStateStale(installedStateStamp, stamp)) return;
+        signerCache = null;
+        installedSignersCache = "";
+        installedVersionCodeCache = 0L;
+        pendingSignerKey = "";
+        pendingSignerValue = new PendingSigner("", UpdateHistory.SIGNER_NONE);
+        pendingMetaCache.clear();
+        pendingInstallCache.clear();
+        installedStateStamp = stamp;
+    }
+
+    /**
+     * v0.6.5: reads the installed package's versionCode · lastUpdateTime once and invalidates the installed-state
+     * caches if the package changed (called from MainActivity.onResume and the install result receiver, so the
+     * once-a-second card refresh still never calls PackageManager).
+     */
+    static void refreshInstalledState(Context c) {
+        if (c == null) return;
+        try {
+            final android.content.pm.PackageInfo info = c.getPackageManager().getPackageInfo(Broker.PKG, 0);
+            noteInstalledState(info.getLongVersionCode(), info.lastUpdateTime);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            // unreadable package info leaves the caches and the last stamp as they are
+        }
+    }
+
     /** v0.4.3: short fingerprint of the downloaded APK of this version, or "" when it was not downloaded yet. */
     static String pendingApkSigner(Context c, String version) {
         return pendingApkSignerInfo(c, version).fingerprint;
@@ -1624,9 +1656,8 @@ public class Update extends JobService {
             synchronized (CHECK_HISTORY_LOCK) {  // v0.6.0: no read-modify-write of recordCheck crosses this clear
                 final String before = p.getString(UpdateHistory.KEY_HISTORY, "");
                 final int n = UpdateHistory.parse(before).size();
-                // v0.6.1: keep the cleared raw JSON and count in memory for one [되돌리기].
-                lastClearedCheckRaw = before;
-                lastClearedCheckCount = n;
+                // v0.6.1: keep the cleared raw JSON and count in memory for one [되돌리기] (v0.6.5: UndoStash holder).
+                CHECK_UNDO.stashCheck(before, n);
                 // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
                 // check and the last install result stay as diagnostics state and the report prints them.
                 // v0.5.1: the saved filter choice goes too, so the empty history is shown as 전체.
@@ -1649,16 +1680,16 @@ public class Update extends JobService {
     static boolean undoClearCheckHistory(Context c) {
         if (c == null) return false;
         synchronized (CHECK_HISTORY_LOCK) {
-            final String stash = lastClearedCheckRaw;
-            lastClearedCheckRaw = "";
-            lastClearedCheckCount = 0;
-            if (stash == null || stash.isEmpty()) return false;
+            final UndoStash.Check stash = CHECK_UNDO.takeCheck();
+            if (stash == null) return false;
+            final String raw = stash.raw;
+            if (raw == null || raw.isEmpty()) return false;
             try {
                 final android.content.SharedPreferences p = prefs(c);
                 // v0.6.4 (canUndo parity): a stored value with no valid record (empty or "[]") never blocks.
                 final String stored = SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, "");
-                if (!UpdateHistory.canUndo(stash, 1, stored)) return false;
-                p.edit().putString(UpdateHistory.KEY_HISTORY, stash).apply();
+                if (!UpdateHistory.canUndo(raw, 1, stored)) return false;
+                p.edit().putString(UpdateHistory.KEY_HISTORY, raw).apply();
                 historyParsed = java.util.Collections.emptyList();
                 historyRaw = "\u0000";
                 return true;
@@ -1670,7 +1701,7 @@ public class Update extends JobService {
 
     /** v0.6.1: how many check records the last [기록 비우기] removed (for the one-time undo dialog); 0 when none. */
     static int clearedCheckHistoryCount() {
-        return lastClearedCheckCount;
+        return CHECK_UNDO.clearedCheckCount();
     }
 
     /**
@@ -1678,15 +1709,15 @@ public class Update extends JobService {
      * may be shown again after the screen was recreated — the stash is present, count > 0 and no new check record was
      * stored in the meantime ({@link UpdateHistory#canUndo}). Checked under the same CHECK_HISTORY_LOCK as
      * clearCheckHistory / undoClearCheckHistory. 0 when nothing can be restored.
+     * v0.6.5: the rule lives in the pure-Java UndoStash holder (unit tested in VrrTest v065).
      */
     static int undoableCheckHistoryCount(Context c) {
         if (c == null) return 0;
         synchronized (CHECK_HISTORY_LOCK) {
             try {
                 final android.content.SharedPreferences p = prefs(c);
-                if (!UpdateHistory.canUndo(lastClearedCheckRaw, lastClearedCheckCount,
-                        SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, ""))) return 0;
-                return lastClearedCheckCount;
+                return CHECK_UNDO.undoableCheckCount(
+                        SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, ""));
             } catch (RuntimeException e) {
                 return 0;
             }
@@ -1856,6 +1887,8 @@ public class Update extends JobService {
             }
             sp.edit().remove(SESSION).apply();
             waitingUntil = 0;
+            // v0.6.5: a finished install session may have changed the installed package state — drop the stale caches.
+            refreshInstalledState(c);
             // v0.4.6: every final status (installed / canceled / refused / failed reason) is recorded so the update
             // card shows it — also after a successful update replaced this process.
             recordInstall(c, o.recordStatus, o.recordMessage);

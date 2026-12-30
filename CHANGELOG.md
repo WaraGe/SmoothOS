@@ -1,5 +1,57 @@
 # 변경 내역
 
+## 0.6.5 (2026-12-30)
+
+`v0.6.4` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 65). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 차단된 대기 APK 업데이트 팝업 `[파일 지우기]` 바로가기 (`MainActivity`)
+- 업데이트 팝업에서 대기 APK가 설치 차단(서명 불일치·다운그레이드·패키지 불일치·minSdk 초과·같은 versionCode)이면 지금까지는 안내 문구만 있고 지우기는 카드에서 해야 했는데, 이제 팝업 안에 **`[파일 지우기]` 버튼**이 함께 나옵니다. 누르면 팝업을 닫고 카드와 같은 확인 창(`confirmDeletePendingApk` → `UpdateHistory.deleteConfirmBody`: 파일명·십진 크기·SHA-256 앞 12자)을 띄운 뒤 `Update.deletePendingApk`로 지웁니다. 버튼 이름·접근성 문구는 기존 `s_dl_delete_btn`·`s_dl_delete_a11y`를 그대로 씁니다.
+- **감사:** 팝업의 대기 파일 서명·SHA-256·메타 줄·호환 안내가 최신 태그 `v`가 아니라 대기 파일 자신(`pendingVersion`)을 읽도록 통일했습니다 — 태그와 다른 waiting 파일이 남아 있을 때 엉뚱한 값이 보이던 문제.
+
+### ② 저장 공간 정리 안내 (`UpdateStorage`) — NextStop v0.1.42·PadFont v1.3.23·PadGuard v0.3.15 패리티
+- 새 순수 Java `UpdateStorage`: `cache/updates`의 오래된 `SmoothOS-*.apk.idsig`·`SmoothOS-*.apk.part` 잔존을 찾아(`scan`, 최대 512개) 십진 `KB`/`MB`로 보고, **`[오래된 파일 정리]`** 원탭 정리(`clean`)를 제공합니다.
+- 규칙: 대기 APK의 동반 파일(`<pending>.idsig`·`.part`)과 6시간 미만 `.part`는 건드리지 않음, 심볼릭 링크는 따라가지 않음(NOFOLLOW — 링크 자체는 0바이트로 세고 링크만 삭제), 실제 디렉터리·특수 파일은 세지도 지우지도 않음, 디렉터리 자체가 링크면 아무것도 하지 않음, 안전한 대기 파일명(`safePendingName`)만 동반 파일을 보호합니다.
+- 업데이트 카드에 `저장 공간 정리 · 받아 둔 업데이트 파일 692.00 KB · 오래된 .idsig/.part 3건 1.50 KB` 한 줄(`spaceLine`)과, 잔존이 있을 때만 **`[오래된 파일 정리]`** 버튼(확인·다운로드 중 비활성, TalkBack `cleanButtonA11y`), 결과 토스트(`cleanToast` — 0건·전부 정리·일부 실패·정리 건수와 확보 크기). 새 문자열 10개 6개 언어(`s_update_storage_*`).
+
+### ③ [기록 요약] 0건 분류 숨김 (`UpdateHistory`) — PadGuard v0.3.15·NextStop v0.1.42·PadFont v1.3.23 패리티
+- `checkSummaryCategoryLine`·`downloadSummaryCategoryLine`: [기록 요약]의 실패 분류 줄이 실제로 기록이 있는 분류만 칩 순서로 보여 줍니다(예: `HTTP 403 1 · HTTP 5xx 1 · TLS 1`). 실패가 없으면 다운로드 분류 줄 자체를 넣지 않습니다.
+- 0건을 나열하던 `checkCategoryCountsLine`·`downloadCategoryCountsLine`은 [진단 공유] 머리말과 실패 상세를 위해 그대로 둡니다.
+- 바로가기 배분(`summaryFilterShortcuts`: 한 칸이면 더 최근 실패 쪽, 두 칸 이상이면 확인→받기 교대)은 v0.6.3 그대로이며 v065 테스트로 고정했습니다.
+
+### ④ 설치 상태 캐시 수명주기 (`lastUpdateTime` 기반 무효화) (`Update`, `InstallCheck`)
+- 프로세스 안에만 쌓이던 설치 앱 서명·서명 지문·versionCode·대기 APK 서명/메타/호환성 캐시를 패키지의 `lastUpdateTime`·versionCode 스탬프(`InstallCheck.installedStamp` = `versionCode|lastUpdateTime`)로 관리합니다. `MainActivity.onResume`과 설치 결과 수신 때 `Update.refreshInstalledState`가 한 번 읽어, 스탬프가 바뀌었으면(`installedStateStale`) 모든 설치 상태 캐시를 비웁니다.
+- 첫 읽기(스탬프 없음)나 읽기 실패(빈 스탬프)는 아무것도 버리지 않습니다. 초당 카드 갱신은 여전히 PackageManager를 부르지 않습니다.
+
+### ⑤ [되돌리기] 스태시 홀더 (`UndoStash`) · 회귀 테스트
+- v0.6.1의 일회용 되돌리기 스태시(확인/다운로드 기록 지우기 직후의 raw JSON·건수·레거시 결과 필드)를 순수 Java `UndoStash` 홀더로 옮겼습니다 — `stashCheck`/`undoableCheckCount`/`takeCheck`, `stashDownload`/`undoableDownloadCount`/`takeDownload`. `Update.undoableCheckHistoryCount`/`undoableDownloadHistoryCount`·`undoClear*History`·`cleared*HistoryCount`가 이 홀더를 씁니다(기존 잠금·1회 소비 그대로).
+- VrrTest v065: 스태시 단위 테스트(기록이 새로 저장되면 막힘·손상 값·빈 스태시·1회 소비·레거시 다운로드 필드), `pblockMeta` 팝업 회귀 테스트(최신 태그 메타로는 통과처럼 보이지만 대기 APK 자신의 minSdk·versionCode는 차단), 업데이트 팝업 `[파일 지우기]` 바로가기·확인 창 연결 소스 계약.
+
+### ⑥ 심층 감사
+- **팝업 대기 파일 값 불일치 (`MainActivity.showUpdateDialog`):** 대기 파일의 서명·SHA-256·메타 줄·호환 안내가 latest 태그 `v`를 기준으로 읽히던 것을 대기 파일 자신(`pendingVersion`)으로 통일했습니다.
+- **저장 공간 스캔 경계 (`UpdateStorage`):** 안전하지 않은 대기 파일명(`../`·경로 문자·다른 앱 이름)은 동반 파일 보호에 쓰지 않고, 링크 디렉터리·일반 파일 경로·없는 디렉터리는 스캔/정리하지 않습니다. 링크는 링크만 지워 대상 파일이 남는 것을 테스트로 고정했습니다.
+- **요약 분류 0건 숨김 정합 (`UpdateHistory`):** 확인·다운로드 모두 실패가 없으면 분류 줄을 넣지 않고(이전엔 다운로드만 `실패 없음` 줄), [진단 공유]의 0건 포함 줄은 그대로 유지합니다.
+- **해외 동향(2026-12-30 17:5x KST 확인 — 변동 없음):** 상류 qoqoqi `3899b31`(2026-12-29 15:37 UTC, README 문서만)·열린 PR 3개(#68·#66·#55)·릴리스 `v0.25`/`engine-3`/`engine-ayn-5` 그대로. `xizt159/LTPO-X-COS` `7b0a167` v1.0.5, suqi8/OShin `252c35a` v17.1.3955, salokrwhite/ColorX-120fps-165Hz `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70` 모두 그대로(12-30 16:56 확인과 동일). 새 OPD2515 전용 변동 없음.
+- **UI 규칙 유지:** 원형 `ⓘ`/`×` 아이콘, 아코디언 헤더 전체 48 dp 터치, 순수 화이트/블랙 단색(그라데이션 0%), 날짜·시간·숫자 직접 편집·범위 밖 차단, 십진 `KB`/`MB` 표기 그대로입니다.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **29,447검사**(v0.6.4 29,049 → +398, 신규 `v065`·새 Lang 키 포함), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 15,339참조 · 175클래스), 6개 언어 448문장 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging`: `dev.warage.smoothos` versionCode `65` · versionName `0.6.5`, 권한 9개 유지(INTERNET·ACCESS_NETWORK_STATE·RECEIVE_BOOT_COMPLETED·POST_NOTIFICATIONS·FOREGROUND_SERVICE·REQUEST_IGNORE_BATTERY_OPTIMIZATIONS·REQUEST_INSTALL_PACKAGES·SYSTEM_ALERT_WINDOW·WRITE_SECURE_SETTINGS).
+- 실서명 APK: **1,130,392바이트 (1,130.39 KB · 1.13 MB)**, SHA-256 `bad02a9000ea36f55c717f64b0838f01b89d70e43a34feebb48c694683a728d3`.
+- `/workspace/downloads/SmoothOS-0.6.5.apk`와 `.sha256` 복사 후 `sha256sum -c` → `SmoothOS-0.6.5.apk: OK`.
+- 라이브 프로브(__TIME__ KST 무렵, 공개 `releases/latest`): __LIVE__
+- **라이브 프로브의 v0.6.5 기능 확인(같은 실행, 빌드 산출물 `out/v065/classes` 기준):** __PROBES__
+- **실기기 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다. 업데이트 팝업 `[파일 지우기]` 버튼과 확인 창 전환, 카드의 저장 공간 정리 한 줄·`[오래된 파일 정리]` 버튼의 줄바꿈·TalkBack·토스트, 실제 `.idsig/.part` 잔존 정리, `[기록 요약]` 0건 숨김 줄바꿈, `onResume` 설치 상태 캐시 무효화 타이밍은 실기기에서 확인하지 않았습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `0.6.5` · versionCode `65` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-0.6.5.apk` (1,130,392바이트 · 1,130.39 KB · 1.13 MB) + `SmoothOS-0.6.5.apk.sha256` (85바이트)
+- SHA-256: `bad02a9000ea36f55c717f64b0838f01b89d70e43a34feebb48c694683a728d3`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+
 ## 0.6.4 (2026-12-30)
 
 `v0.6.3` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 64). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
