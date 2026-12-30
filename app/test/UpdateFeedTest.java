@@ -1928,6 +1928,57 @@ public class UpdateFeedTest {
             yes(t.contains("1") && !t.contains("%"), "v0.5.8 etaText carries the number in " + code + " (" + t + ")");
         }
         Lang.set("ko");
+        // --- v0.6.1: recent-window (4 s) remaining time (UpdateFeed.EtaWindow, PayCal v0.6.6 parity)
+        is(UpdateFeed.ETA_WINDOW_MS, 4_000L, "v0.6.1 the EtaWindow spans the last 4 s");
+        is(UpdateFeed.ETA_WINDOW_MAX_SAMPLES, 32, "v0.6.1 the EtaWindow keeps at most 32 samples");
+        final UpdateFeed.EtaWindow ew = new UpdateFeed.EtaWindow();
+        is(ew.size(), 0, "v0.6.1 a fresh window is empty");
+        is(ew.etaSeconds(1_000_000L), -1L, "v0.6.1 an empty window has no estimate");
+        is(ew.etaText(1_000_000L), "", "v0.6.1 an empty window has no sentence");
+        ew.add(100_000L, 0L);
+        ew.add(200_000L, 1_000L);
+        ew.add(300_000L, 2_000L);
+        is(ew.size(), 3, "v0.6.1 three samples are kept");
+        is(ew.etaSeconds(1_000_000L), 7L, "v0.6.1 100 KB/s over 2 s leaves 7 s of 1 MB");
+        is(ew.etaText(1_000_000L), "남은 시간 약 7초", "v0.6.1 Korean window sentence");
+        is(ew.etaSeconds(1_000_000L, 2_000L), 7L, "v0.6.1 the current elapsed time equal to the last sample keeps the estimate");
+        is(ew.etaSeconds(1_000_000L, 4_000L), 14L, "v0.6.1 a 2 s stall slows the 4 s rate (200 KB over 4 s): 7 s becomes 14 s");
+        is(ew.etaSeconds(1_000_000L, 7_000L), -1L, "v0.6.1 after a stall longer than the window with one sample inside it is omitted");
+        is(ew.etaSeconds(1_000_000L, 1_000L), 7L, "v0.6.1 a time before the last sample reads as the last sample time");
+        is(ew.etaSeconds(0L, 2_000L), -1L, "v0.6.1 an unknown total is omitted");
+        is(ew.etaSeconds(300_000L, 2_000L), -1L, "v0.6.1 a finished download is omitted");
+        // non-monotonic or duplicate samples are ignored
+        ew.add(250_000L, 1_500L);
+        ew.add(350_000L, 1_000L);
+        ew.add(300_000L, 2_000L);
+        is(ew.size(), 3, "v0.6.1 backwards bytes, backwards time and duplicates are ignored");
+        ew.add(400_000L, 3_000L);
+        is(ew.size(), 4, "v0.6.1 a monotonic sample is accepted");
+        ew.add(-1L, 4_000L);
+        ew.add(500_000L, -1L);
+        is(ew.size(), 4, "v0.6.1 negative samples are ignored");
+        // at most 32 samples: the oldest is dropped
+        final UpdateFeed.EtaWindow cap = new UpdateFeed.EtaWindow();
+        for (int i = 0; i < 40; ++i) cap.add(1_000L * (i + 1), 100L * i);
+        is(cap.size(), 32, "v0.6.1 the window keeps at most 32 samples");
+        cap.reset();
+        is(cap.size(), 0, "v0.6.1 reset empties the window");
+        is(cap.etaSeconds(1_000_000L), -1L, "v0.6.1 reset clears the estimate");
+        // one hour cap and huge numbers
+        final UpdateFeed.EtaWindow slow = new UpdateFeed.EtaWindow();
+        slow.add(1_000L, 0L);
+        slow.add(2_000L, 1_000L);
+        is(slow.etaSeconds(5_000_000L), -1L, "v0.6.1 an estimate above one hour is omitted");
+        is(slow.etaSeconds(3_601_000L), 3_599L, "v0.6.1 just under one hour is still shown");
+        final UpdateFeed.EtaWindow huge = new UpdateFeed.EtaWindow();
+        huge.add(Long.MAX_VALUE / 4, 0L);
+        huge.add(Long.MAX_VALUE / 2, 1_000L);
+        final long big = huge.etaSeconds(Long.MAX_VALUE);
+        yes(big == -1L || big > 0L, "v0.6.1 huge byte counts never produce a bogus negative/overflow estimate (" + big + ")");
+        Lang.set("en");
+        final String enWindow = ew.etaText(1_000_000L);
+        yes(enWindow.contains("s left") && !enWindow.contains("%"), "v0.6.1 English window sentence carries the seconds: " + enWindow);
+        Lang.set("ko");
         System.out.println("update feed ok (" + checks + " checks)");
     }
 

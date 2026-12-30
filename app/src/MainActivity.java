@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final String[][] PAGES = {{"홈", "Home"}, {"SmoothOS", "SmoothOS"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
     private static final String[] TAB_KEYS = {"tab_home", "tab_smooth", "tab_picture", "tab_lab", "tab_connection", "tab_app"};
     private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
-    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400, DL_FILTER = 410, DL_CAT = 420;
+    private static final int FLOOR = 300, THEMES = 310, LANGS = 320, COOLDOWNS = 330, CMD_TABS = 340, APP_RATE = 350, UNSUPPORTED_CHIPS = 360, DOC_FILTER = 370, APP_FILTER = 380, APP_SORT = 390, UPD_FILTER = 400, DL_FILTER = 410, DL_CAT = 420, UPD_CAT = 460;
     private static final int[] COOLDOWN_SEC = {10, 20, 60, 120};
     private static final int[] FLOOR_VALUES = {0, 60};
     private int[] smoothAppRateIds = {Vrr.RATE_120, Vrr.RATE_144, Vrr.RATE_90};
@@ -159,6 +159,11 @@ public class MainActivity extends Activity {
     private RadioGroup smoothUpdFilter;
     private int updFilterSel = 0;
     private boolean updFilterReady;
+    /** v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class filter chips under the three basic chips. */
+    private LinearLayout smoothUpdCatFilters;
+    private String updCatChipKey = "";
+    private final Map<Integer, Integer> updCatChipFilter = new HashMap<>();
+    private boolean updCatBuilding;
     // v0.5.2: the same filter chips and a [받기 이력 비우기] button for the recent download history
     private RadioGroup smoothDlFilter;
     private int dlFilterSel = 0;
@@ -1380,6 +1385,11 @@ public class MainActivity extends Activity {
                 refreshSmooth();
             }
         });
+        // v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class filter chips (HTTP 403 · HTTP 5xx ·
+        // timeout · offline · other failure) go under the three chips — two chips per row, 48 dp targets.
+        smoothUpdCatFilters = Ui.column(this);
+        f7.addView(smoothUpdCatFilters, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        smoothUpdCatFilters.setVisibility(View.GONE);
         // v0.4.6: forgets only the update check history — an opaque confirmation with the count, like the other clear buttons.
         smoothUpdHistClear = Ui.button(this, f7, Lang.f("s_upd_hist_clear", 0), false);
         Ui.gap(smoothUpdHistClear, 4);
@@ -1469,7 +1479,7 @@ public class MainActivity extends Activity {
         smoothSelf.setOnClickListener(v -> openUrl("https://github.com/" + Update.REPO));
         smoothFilling = false;
         // v0.5.0: restore the chosen filter chip without a refresh during the build, then arm the listener.
-        if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+        if (smoothUpdFilter != null && updFilterSel <= UpdateHistory.FILTER_FAIL) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         updFilterReady = true;
         if (smoothDlFilter != null && dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);  // v0.5.2
         dlFilterReady = true;
@@ -2048,11 +2058,41 @@ public class MainActivity extends Activity {
             final int removed = Update.clearCheckHistory(getApplicationContext());
             // v0.5.1: clearing the history resets the chosen filter to 전체 (clearCheckHistory also drops the key).
             updFilterSel = UpdateHistory.FILTER_ALL;
+            updCatChipKey = "";
             Update.saveHistoryFilter(updFilterSel);
             if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
             Toast.makeText(this, Lang.f("s_upd_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
             refresh();
+            // v0.6.1 (PayCal v0.6.6 parity): right after clearing, offer a one-time [되돌리기] dialog.
+            showClearUndoDialog(false, removed);
         }, Lang.s("s_cancel"));
+    }
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the one-time undo dialog right after a history was cleared — [되돌리기] restores
+     * the cleared records exactly once; closing it discards the stash on the next clear only.
+     */
+    private void showClearUndoDialog(boolean downloads, int count) {
+        final String body = UpdateHistory.clearUndoBody(count, downloads);
+        if (body.isEmpty()) return;
+        Ui.dialog(this, UpdateHistory.clearUndoTitle(downloads), body, Lang.s("s_undo_btn"),
+                downloads ? this::undoClearDownloadHistory : this::undoClearUpdateHistory, Lang.s("s_close"));
+    }
+
+    /** v0.6.1: restores the check history cleared a moment ago (once) with an honest toast. */
+    private void undoClearUpdateHistory() {
+        final boolean restored = Update.undoClearCheckHistory(getApplicationContext());
+        final int n = restored ? Update.checkHistory().size() : 0;
+        Toast.makeText(this, UpdateHistory.undoDoneToast(n, false), Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
+    /** v0.6.1: restores the download history cleared a moment ago (once) with an honest toast. */
+    private void undoClearDownloadHistory() {
+        final boolean restored = Update.undoClearDownloadHistory(getApplicationContext());
+        final int n = restored ? Update.downloadHistory().size() : 0;
+        Toast.makeText(this, UpdateHistory.undoDoneToast(n, true), Toast.LENGTH_LONG).show();
+        refresh();
     }
 
     /** v0.5.2: clears only the recent download history and its saved filter, after an opaque confirmation with the count. */
@@ -2070,6 +2110,8 @@ public class MainActivity extends Activity {
             if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
             Toast.makeText(this, Lang.f("s_dl_hist_clear_ok", removed), Toast.LENGTH_LONG).show();
             refresh();
+            // v0.6.1 (PayCal v0.6.6 parity): right after clearing, offer a one-time [되돌리기] dialog.
+            showClearUndoDialog(true, removed);
         }, Lang.s("s_cancel"));
     }
 
@@ -2370,6 +2412,67 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v0.6.1 (PayCal v0.6.6 parity): draws the check-history failure-class filter chips (HTTP 403 · HTTP 5xx ·
+     * timeout · offline · other failure) with count badges under the 전체/성공/실패 row — only classes with a
+     * matching record plus the selected one, two chips per row, 48 dp targets. Rebuilt only when the visible set,
+     * counts, selection or language changes; hidden with no history or while the record area is compressed.
+     */
+    private void renderUpdCategoryChips(java.util.List<UpdateHistory.Record> records) {
+        if (smoothUpdCatFilters == null) return;
+        final java.util.List<Integer> cats = new java.util.ArrayList<>();
+        if (records != null) {
+            for (int f : UpdateHistory.visibleCheckFilters(records, updFilterSel)) {
+                if (f > UpdateHistory.FILTER_FAIL) cats.add(f);
+            }
+        }
+        final StringBuilder sig = new StringBuilder(recordsCompressedNow ? "c|" : "e|")
+                .append(Lang.resolved()).append('|').append(updFilterSel);
+        for (int f : cats) sig.append(',').append(f).append(':').append(UpdateHistory.checkFilterCount(records, f));
+        if (sig.toString().equals(updCatChipKey)) return;
+        updCatChipKey = sig.toString();
+        smoothUpdCatFilters.removeAllViews();
+        updCatChipFilter.clear();
+        if (recordsCompressedNow || cats.isEmpty()) {
+            Ui.show(smoothUpdCatFilters, false);
+            return;
+        }
+        Ui.show(smoothUpdCatFilters, true);
+        updCatBuilding = true;
+        for (int row = 0; row * 2 < cats.size(); ++row) {
+            final int first = cats.get(row * 2);
+            final int second = row * 2 + 1 < cats.size() ? cats.get(row * 2 + 1) : -1;
+            final int base = UPD_CAT + row * 10;
+            final String l1 = UpdateHistory.checkFilterLabel(first, UpdateHistory.checkFilterCount(records, first));
+            final String l2 = second >= 0
+                    ? UpdateHistory.checkFilterLabel(second, UpdateHistory.checkFilterCount(records, second)) : null;
+            final RadioGroup g = l2 == null ? Ui.choice(this, smoothUpdCatFilters, base, 13f, l1)
+                    : Ui.choice(this, smoothUpdCatFilters, base, 13f, l1, l2);
+            updCatChipFilter.put(base, first);
+            if (second >= 0) updCatChipFilter.put(base + 1, second);
+            g.setOnCheckedChangeListener((grp, id) -> {
+                if (updCatBuilding) return;
+                final Integer f = updCatChipFilter.get(id);
+                if (f == null || f == updFilterSel) return;
+                updFilterSel = f;
+                Update.saveHistoryFilter(updFilterSel);
+                if (smoothUpdFilter != null) smoothUpdFilter.clearCheck();
+                refreshSmooth();
+            });
+            for (int k = 0; k < g.getChildCount(); ++k) {
+                final android.view.View v = g.getChildAt(k);
+                if (!(v instanceof TextView)) continue;
+                final int f = k == 0 ? first : second;
+                if (f < 0) continue;
+                final String label = k == 0 ? l1 : l2;
+                v.setContentDescription(UpdateHistory.filterDescription(f, label, updFilterSel == f));
+            }
+            if (first == updFilterSel) g.check(base);
+            else if (second >= 0 && second == updFilterSel) g.check(base + 1);
+        }
+        updCatBuilding = false;
+    }
+
+    /**
      * v0.5.6: the download progress line of the update card and the home card. With a known Content-Length the
      * percent text is used as before; without one (chunked) the real received size is shown in decimal KB/MB
      * ("1.2 MB 받는 중 (시도 1)") instead of a fake 0%. 100% is always shown as 100% (the download finished).
@@ -2379,10 +2482,9 @@ public class MainActivity extends Activity {
     private static String progressText(Update.Snapshot snap) {
         if (snap == null) snap = Update.snapshot();
         if (snap.total > 0L) {
-            // v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.2 parity): average-speed remaining time on the first try only —
-            // omitted under 1 s, when finished, on retries, and above one hour (UpdateFeed.etaSeconds rules).
-            final String eta = snap.percent < 100 && snap.attempt <= 1
-                    ? UpdateFeed.etaText(snap.bytes, snap.total, Update.tryElapsedMs()) : "";
+            // v0.6.1 (PayCal v0.6.6 parity): remaining time from the recent 4 s window (EtaWindow) — the try's
+            // current elapsed time is passed in so a stall raises the estimate; reset on every retry.
+            final String eta = snap.percent < 100 ? Update.etaText(snap.total) : "";
             if (!eta.isEmpty()) {
                 return Lang.f("s_update_downloading_sized", Math.max(0, Math.min(100, snap.percent)),
                         UpdateFeed.progressSize(Math.max(0L, snap.bytes)), UpdateFeed.progressSize(snap.total)) + " \u00b7 " + eta;
@@ -3230,12 +3332,17 @@ public class MainActivity extends Activity {
         }
         final boolean recordsExpanded = recordsCompressible && Link.prefs.getBoolean("updateRecordsOpen", false);
         final boolean recordsCompressed = recordsCompressible && !recordsExpanded;
-        // v0.5.1: with no history (or after [기록 비우기]) the filter always falls back to 전체.
-        // v0.5.3 audit: an empty render resets only the on-screen chip — the persisted filter preference is kept, so a
-        // restored choice comes back with the next record instead of being overwritten with 전체 by a transient render.
-        if (updRecords.isEmpty() && updFilterSel != UpdateHistory.FILTER_ALL) {
-            updFilterSel = UpdateHistory.FILTER_ALL;
-            if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+        // v0.5.1: with no history (or after [기록 비우기]) the filter falls back to 전체.
+        // v0.6.1 (PayCal v0.6.6 parity): the basic chips and a restored filter on an empty history are kept as chosen
+        // (as the download filter does); only a failure-class chip whose records rotated out falls back to 전체.
+        final int effUpd = UpdateHistory.effectiveFilter(updRecords, updFilterSel);
+        if (effUpd != updFilterSel) {
+            updFilterSel = effUpd;
+            Update.saveHistoryFilter(updFilterSel);
+            if (smoothUpdFilter != null) {
+                smoothUpdFilter.clearCheck();
+                if (updFilterSel <= UpdateHistory.FILTER_FAIL) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
+            }
         }
         final String updHistory = recordsCompressed ? "" : UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up = up.isEmpty() ? updHistory : up + "\n" + updHistory;
@@ -3304,6 +3411,8 @@ public class MainActivity extends Activity {
         // v0.5.0: the filter chips follow the stored counts (whole history, not the filtered view) and hide with no history.
         updateUpdFilterChips(UpdateHistory.filterCounts(updRecords));
         if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty() && !recordsCompressed);
+        // v0.6.1: the check-history failure-class chips under the three chips (hidden while compressed / with no history).
+        renderUpdCategoryChips(updRecords);
         // v0.5.2: the download-history chips and clear button behave the same way.
         if (smoothDlHistClear != null) {
             final boolean hasDl = !dlRecords.isEmpty();

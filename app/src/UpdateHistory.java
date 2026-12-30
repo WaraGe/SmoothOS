@@ -47,8 +47,16 @@ final class UpdateHistory {
      */
     static final int FILTER_HTTP_403 = 3, FILTER_TIMEOUT = 4, FILTER_CHECKSUM = 5, FILTER_SHA_ASSET = 6, FILTER_SPACE = 7,
             FILTER_HTTP_5XX = 8, FILTER_OTHER = 9;
+    /** v0.6.1 (PayCal v0.6.6 parity): the offline failure class of the check history (stored "10"). */
+    static final int FILTER_OFFLINE = 10;
     static final int[] DOWNLOAD_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_HTTP_5XX, FILTER_TIMEOUT, FILTER_CHECKSUM,
             FILTER_SHA_ASSET, FILTER_SPACE, FILTER_OTHER};
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class filters — HTTP 403, HTTP 5xx, timeout, offline
+     * and every other failure. Every failed check belongs to exactly one of the five classes.
+     */
+    static final int[] CHECK_CATEGORY_FILTERS = {FILTER_HTTP_403, FILTER_HTTP_5XX, FILTER_TIMEOUT, FILTER_OFFLINE,
+            FILTER_OTHER};
     /**
      * v0.5.9: how the waiting APK's signing key compares with the installed app — none (no readable key), match
      * (서명 일치), differ (서명 불일치) or unknown (the installed key could not be read).
@@ -617,12 +625,16 @@ final class UpdateHistory {
         return b.toString();
     }
 
-    /** v0.5.0: the valid records that match one filter chip (FILTER_ALL / FILTER_OK / FILTER_FAIL), order kept. */
+    /**
+     * v0.5.0: the valid records that match one filter chip (전체 / 성공 / 실패 or a v0.6.1 failure class), order kept.
+     */
     static List<Record> filtered(List<Record> records, int filter) {
         final List<Record> out = new ArrayList<>(MAX_RECORDS);
+        final int f = normalizeCheckFilter(filter);
         for (Record r : kept(records)) {
-            if (filter == FILTER_OK && !r.ok) continue;
-            if (filter == FILTER_FAIL && r.ok) continue;
+            if (f == FILTER_OK && !r.ok) continue;
+            if (f == FILTER_FAIL && r.ok) continue;
+            if (isCheckCategoryFilter(f) && checkFailureClass(r) != f) continue;
             out.add(r);
         }
         return out;
@@ -646,8 +658,10 @@ final class UpdateHistory {
 
     /** v0.5.0: the empty-state sentence of one filter chip; "" for FILTER_ALL (an empty all-list shows no card). */
     static String filterEmpty(int filter) {
-        if (filter == FILTER_OK) return Lang.s("s_upd_filter_none_ok");
-        if (filter == FILTER_FAIL) return Lang.s("s_upd_filter_none_fail");
+        final int f = normalizeCheckFilter(filter);
+        if (f == FILTER_OK) return Lang.s("s_upd_filter_none_ok");
+        if (f == FILTER_FAIL) return Lang.s("s_upd_filter_none_fail");
+        if (isCheckCategoryFilter(f)) return Lang.f("s_dl_filter_none_cat", checkCategoryLabel(f));
         return "";
     }
 
@@ -660,24 +674,148 @@ final class UpdateHistory {
         return l + ", " + Lang.s(selected ? "s_upd_filter_selected" : "s_upd_filter_not_selected");
     }
 
-    /** v0.5.1: the stored filter value — FILTER_OK for "1", FILTER_FAIL for "2", anything else FILTER_ALL. */
+    /**
+     * v0.5.1: the stored check filter value — "1" success, "2" failure; v0.6.1 also "3" HTTP 403, "8" HTTP 5xx,
+     * "4" timeout, "10" offline and "9" other failure. Anything else reads 전체.
+     */
     static int filterFromStored(String raw) {
         if (raw == null) return FILTER_ALL;
         final String t = raw.trim();
         if ("1".equals(t)) return FILTER_OK;
         if ("2".equals(t)) return FILTER_FAIL;
+        if ("3".equals(t)) return FILTER_HTTP_403;
+        if ("8".equals(t)) return FILTER_HTTP_5XX;
+        if ("4".equals(t)) return FILTER_TIMEOUT;
+        if ("10".equals(t)) return FILTER_OFFLINE;
+        if ("9".equals(t)) return FILTER_OTHER;
         return FILTER_ALL;
     }
 
-    /** v0.5.1: the string stored for one filter — "" for FILTER_ALL (the caller removes the key). */
+    /** v0.5.1: the string stored for one check filter; "" for 전체 (the caller removes the key). */
     static String filterStored(int filter) {
-        return filter == FILTER_OK ? "1" : filter == FILTER_FAIL ? "2" : "";
+        if (filter == FILTER_OK) return "1";
+        if (filter == FILTER_FAIL) return "2";
+        if (isCheckCategoryFilter(filter)) return Integer.toString(filter);
+        return "";
     }
 
-    /** v0.5.1: the filter really in effect — with no valid record at all the history is always shown as 전체. */
+    /**
+     * v0.5.1: the check filter really in effect.
+     * v0.6.1 (PayCal v0.6.6 · downloadEffectiveFilter parity): the basic chips 전체 · 성공 · 실패 stay as the user
+     * chose them (a chosen 성공 chip with 0 success records stays, and an empty history keeps the restored filter).
+     * Only a failure-class chip whose matching records have all rotated out of the recent ten falls back to 전체.
+     */
     static int effectiveFilter(List<Record> records, int filter) {
-        if (kept(records).isEmpty()) return FILTER_ALL;
-        return filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeCheckFilter(filter);
+        if (!isCheckCategoryFilter(f)) return f;
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return f;
+        if (checkFilterCount(all, f) > 0) return f;
+        return FILTER_ALL;
+    }
+
+    // ------------------------------------------------------------------ v0.6.1: check-history failure-class filters
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the failure class of one failed check record — HTTP 403, HTTP 5xx (500..599,
+     * an HTTP status is classified before a timeout word), timeout, offline, or every other failure (404, 429, TLS,
+     * release, address, unknown, empty reason). A success gives FILTER_ALL, so every failure lands in one class.
+     */
+    static int checkFailureClass(Record r) {
+        if (r == null || r.ok) return FILTER_ALL;
+        switch (reasonKind(sanitizeError(r.error))) {
+            case REASON_403: return FILTER_HTTP_403;
+            case REASON_SERVER: return FILTER_HTTP_5XX;
+            case REASON_TIMEOUT: return FILTER_TIMEOUT;
+            case REASON_OFFLINE: return FILTER_OFFLINE;
+            default: return FILTER_OTHER;
+        }
+    }
+
+    /** v0.6.1: true when the filter is one of the five check-history failure-class filters. */
+    static boolean isCheckCategoryFilter(int filter) {
+        for (int f : CHECK_CATEGORY_FILTERS) if (filter == f) return true;
+        return false;
+    }
+
+    /** v0.6.1: any unknown check filter value reads as 전체. */
+    static int normalizeCheckFilter(int filter) {
+        if (filter == FILTER_OK || filter == FILTER_FAIL || isCheckCategoryFilter(filter)) return filter;
+        return FILTER_ALL;
+    }
+
+    /** v0.6.1: the localized name of one check failure class without its count ("HTTP 403", "HTTP 5xx", "오프라인", …). */
+    static String checkCategoryLabel(int filter) {
+        switch (filter) {
+            case FILTER_HTTP_403: return "HTTP 403";
+            case FILTER_HTTP_5XX: return "HTTP 5xx";
+            case FILTER_TIMEOUT: return Lang.s("s_upd_short_timeout");
+            case FILTER_OFFLINE: return Lang.s("s_upd_short_offline");
+            case FILTER_OTHER: return Lang.s("s_dl_cat_other");
+            default: return "";
+        }
+    }
+
+    /** v0.6.1: how many of the valid check records match one filter (전체 · 성공 · 실패 or a failure class). */
+    static int checkFilterCount(List<Record> records, int filter) {
+        return filtered(records, filter).size();
+    }
+
+    /** v0.6.1: the chip text of one check filter with its count badge — "전체 3", "성공 1", "HTTP 5xx 1", … */
+    static String checkFilterLabel(int filter, int count) {
+        final int n = Math.max(0, Math.min(MAX_RECORDS, count));
+        final int f = normalizeCheckFilter(filter);
+        if (f == FILTER_ALL || f == FILTER_OK || f == FILTER_FAIL) return filterLabel(f, n);
+        return Lang.f("s_dl_chip_label", checkCategoryLabel(f), n);
+    }
+
+    /** v0.6.1: how many valid recent check records are failures. */
+    static int checkFailureCount(List<Record> records) {
+        int n = 0;
+        for (Record r : kept(records)) if (!r.ok) ++n;
+        return n;
+    }
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the check filter chips to draw — 전체, 성공 and 실패 always, then each failure
+     * class that has at least one matching record; the selected class stays visible while records exist so the user
+     * can switch away. With no valid record at all only the three basic chips are returned.
+     */
+    static java.util.List<Integer> visibleCheckFilters(List<Record> records, int selected) {
+        final List<Integer> out = new ArrayList<>(3 + CHECK_CATEGORY_FILTERS.length);
+        final int cur = normalizeCheckFilter(selected);
+        out.add(FILTER_ALL);
+        out.add(FILTER_OK);
+        out.add(FILTER_FAIL);
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return out;
+        for (int f : CHECK_CATEGORY_FILTERS) {
+            if (f == cur || checkFilterCount(all, f) > 0) out.add(f);
+        }
+        return out;
+    }
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): one line of failure-class counts over the valid recent check records in the
+     * chip order and wording — "HTTP 403 0 · HTTP 5xx 1 · 시간 초과 0 · 오프라인 0 · 그 밖의 실패 0". "" when there
+     * is no valid record, "실패 없음" when no check failed. Counts add up to the failure count.
+     */
+    static String checkCategoryCountsLine(List<Record> records) {
+        final List<Record> all = kept(records);
+        if (all.isEmpty()) return "";
+        if (checkFailureCount(all) == 0) return Lang.s("s_dl_no_failures");
+        final StringBuilder b = new StringBuilder();
+        for (int f : CHECK_CATEGORY_FILTERS) {
+            if (b.length() > 0) b.append(" \u00b7 ");
+            b.append(checkCategoryLabel(f)).append(' ').append(checkFilterCount(all, f));
+        }
+        return b.toString();
+    }
+
+    /** v0.6.1: the [진단 공유] header line of the check failure classes — "확인 실패 분류: HTTP 403 0 · …"; "" when none. */
+    static String checkShareClassLine(List<Record> records) {
+        final String counts = checkCategoryCountsLine(records);
+        return counts.isEmpty() ? "" : Lang.f("s_upd_diag_check_cats", counts);
     }
 
     // ------------------------------------------------------------------ v0.5.9: download failure-class filters
@@ -809,10 +947,11 @@ final class UpdateHistory {
     static String filterStateLine(int filter, List<Record> records) {
         final List<Record> all = kept(records);
         if (all.isEmpty()) return "";
-        final int f = filter == FILTER_OK ? FILTER_OK : filter == FILTER_FAIL ? FILTER_FAIL : FILTER_ALL;
+        final int f = normalizeCheckFilter(filter);
         final int[] counts = filterCounts(all);
-        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2] : counts[0];
-        return Lang.f("s_upd_filter_state", filterLabel(f, count));
+        final int count = f == FILTER_OK ? counts[1] : f == FILTER_FAIL ? counts[2]
+                : isCheckCategoryFilter(f) ? checkFilterCount(all, f) : counts[0];
+        return Lang.f("s_upd_filter_state", checkFilterLabel(f, count));
     }
 
     /** v0.4.9: the non-null records shown on the card (at most MAX_RECORDS, order kept). */
@@ -869,9 +1008,9 @@ final class UpdateHistory {
     }
 
     /**
-     * v0.4.9: one next-action hint for the newest failure in the shown records (six languages): offline, HTTP 403
-     * (GitHub API rate limit) and timeout get a concrete sentence; any other failure gives "" (no made-up advice).
-     * A list with no failure gives "".
+     * v0.4.9: one next-action hint for the newest failure in the shown records (six languages): offline, HTTP 403,
+     * HTTP 5xx (v0.6.1), timeout and TLS (v0.6.1) get a concrete sentence; any other failure gives "" (no made-up
+     * advice). A list with no failure gives "".
      */
     static String nextActionLine(List<Record> records) {
         for (Record r : kept(records)) {
@@ -879,7 +1018,9 @@ final class UpdateHistory {
             switch (reasonKind(sanitizeError(r.error))) {
                 case REASON_OFFLINE: return Lang.s("s_upd_next_offline");
                 case REASON_403: return Lang.s("s_upd_next_403");
+                case REASON_SERVER: return Lang.s("s_upd_next_5xx");
                 case REASON_TIMEOUT: return Lang.s("s_upd_next_timeout");
+                case REASON_TLS: return Lang.s("s_upd_next_tls");
                 default: return "";
             }
         }
@@ -925,6 +1066,7 @@ final class UpdateHistory {
         if (!sum.isEmpty()) b.append('\n').append(clipLine(sum));
         final String next = nextActionLine(all);
         if (!next.isEmpty()) b.append('\n').append(clipLine(next));
+        appendCheckReportLines(b, all);
         return b.toString();
     }
 
@@ -944,7 +1086,21 @@ final class UpdateHistory {
         if (!sum.isEmpty()) b.append('\n').append(clipLine(sum));
         final String next = nextActionLine(all);
         if (!next.isEmpty()) b.append('\n').append(clipLine(next));
+        appendCheckReportLines(b, all);
         return b.toString();
+    }
+
+    /**
+     * v0.6.1: the two check-history lines added to the diagnostic report body ([진단 복사] / [진단 공유]) — the
+     * success-rate trend (two or more records) and the failure-class counts line (only when a check failed).
+     */
+    private static void appendCheckReportLines(StringBuilder b, List<Record> all) {
+        final String trend = checkTrendLine(all);
+        if (!trend.isEmpty()) b.append('\n').append(clipLine(trend));
+        if (checkFailureCount(all) > 0) {
+            final String cats = checkCategoryCountsLine(all);
+            if (!cats.isEmpty()) b.append('\n').append(clipLine(Lang.f("s_upd_check_cat_counts", cats)));
+        }
     }
 
     /** v0.5.1: the share subject of the update-card diagnostic report (EXTRA_SUBJECT): "SmoothOS v0.5.1 진단". */
@@ -992,6 +1148,9 @@ final class UpdateHistory {
         if (!dl.isEmpty()) header.append('\n').append(clipLine(dl));
         final String dlDetail = downloadShareDetailLine(dlFilter, downloads);
         if (!dlDetail.isEmpty()) header.append('\n').append(clipLine(dlDetail));
+        // v0.6.1 (PayCal v0.6.6 parity): the check-history failure-class counts join the header as its last line.
+        final String checkCats = checkShareClassLine(all);
+        if (!checkCats.isEmpty()) header.append('\n').append(clipLine(checkCats));
         return header + "\n\n" + rep;
     }
 
@@ -1356,7 +1515,9 @@ final class UpdateHistory {
         if (r == null || r.ok) return Lang.s("s_dl_detail_title");
         final int kind = reasonKind(sanitizeError(r.error));
         if (kind == REASON_OTHER) return Lang.s("s_dl_detail_title");
-        return Lang.f("s_dl_detail_title_kind", reasonLabel(r.error));
+        // v0.6.1: an HTTP 5xx failure names its class "HTTP 5xx" instead of one code (the title was HTTP 503).
+        final String label = kind == REASON_SERVER ? downloadCategoryLabel(FILTER_HTTP_5XX) : reasonLabel(r.error);
+        return label.isEmpty() ? Lang.s("s_dl_detail_title") : Lang.f("s_dl_detail_title_kind", label);
     }
 
     /**
@@ -1484,15 +1645,18 @@ final class UpdateHistory {
 
     /**
      * v0.5.3: the concrete next step of one failed download (six languages), or "" when there is nothing the user can
-     * do differently (a cancel, HTTP 404, a refused address …). Offline/403/timeout reuse the update-check hints.
+     * do differently (a cancel, HTTP 404, a refused address …). Offline/403/timeout reuse the update-check wording.
+     * v0.6.1: HTTP 5xx ("잠시 뒤 [다시 받기]"), TLS and a download-specific offline sentence get their own next actions.
      */
     static String downloadNextAction(String rawError) {
         final String clean = sanitizeError(rawError);
         if (clean.isEmpty()) return "";
         switch (reasonKind(clean)) {
-            case REASON_OFFLINE: return Lang.s("s_upd_next_offline");
+            case REASON_OFFLINE: return Lang.s("s_dl_next_offline");
             case REASON_403: return Lang.s("s_upd_next_403");
+            case REASON_SERVER: return Lang.s("s_dl_next_5xx");
             case REASON_TIMEOUT: return Lang.s("s_upd_next_timeout");
+            case REASON_TLS: return Lang.s("s_dl_next_tls");
             case REASON_SPACE: return Lang.s("s_dl_next_space");
             case REASON_CHECKSUM:
             case REASON_MISMATCH:
@@ -1509,6 +1673,7 @@ final class UpdateHistory {
      * v0.5.4: true for a failed download whose detail dialog offers the [다시 받기] shortcut — a checksum / integrity /
      * incomplete / empty failure or a timeout, where downloading the same release again can actually succeed. An HTTP
      * 404, a refused address, a full volume or a cancel has nothing to retry immediately, so it returns false.
+     * v0.6.1: an HTTP 5xx server failure is retryable too ("잠시 뒤 [다시 받기]").
      */
     static boolean downloadRetryable(String rawError) {
         switch (reasonKind(sanitizeError(rawError))) {
@@ -1520,6 +1685,7 @@ final class UpdateHistory {
             case REASON_INCOMPLETE:
             case REASON_EMPTY:
             case REASON_TIMEOUT:
+            case REASON_SERVER:
                 return true;
             default:
                 return false;
@@ -1693,6 +1859,13 @@ final class UpdateHistory {
         if (!stats.isEmpty()) b.append('\n').append(clipLine(stats));
         final String counts = downloadCountsLine(all);  // v0.5.8: per-outcome counts line
         if (!counts.isEmpty()) b.append('\n').append(clipLine(Lang.s("s_dl_counts_label") + ": " + counts));
+        // v0.6.1: the diagnostic report body carries the download success-rate trend and failure-class counts.
+        final String dlTrend = downloadTrendLine(all);
+        if (!dlTrend.isEmpty()) b.append('\n').append(clipLine(dlTrend));
+        if (downloadFailureCount(all) > 0) {
+            final String cats = downloadCategoryCountsLine(all);
+            if (!cats.isEmpty()) b.append('\n').append(clipLine(Lang.f("s_dl_cat_counts", cats)));
+        }
         return b.toString();
     }
 
@@ -2002,6 +2175,11 @@ final class UpdateHistory {
         b.append(Lang.s("s_dl_summary_checks")).append(" \u00b7 ").append(checkSum.isEmpty() ? none : checkSum);
         final String cTrend = checkTrendLine(c);
         if (!cTrend.isEmpty()) b.append('\n').append(cTrend);
+        // v0.6.1 (PayCal v0.6.6 parity): the check failure-class counts line, only when a check failed.
+        if (checkFailureCount(c) > 0) {
+            final String cCats = checkCategoryCountsLine(c);
+            if (!cCats.isEmpty()) b.append('\n').append(Lang.f("s_upd_check_cat_counts", cCats));
+        }
         final String checkFail = newestCheckFailureLabel(c);
         b.append('\n').append(Lang.s("s_dl_summary_latest_check_fail")).append(" \u00b7 ").append(checkFail.isEmpty() ? none : checkFail);
         b.append("\n\n");
@@ -2014,5 +2192,27 @@ final class UpdateHistory {
         final String dlFail = newestDownloadFailureLabel(d);
         b.append('\n').append(Lang.s("s_dl_summary_latest_dl_fail")).append(" \u00b7 ").append(dlFail.isEmpty() ? none : dlFail);
         return b.toString();
+    }
+
+    // ------------------------------------------------------------------ v0.6.1: one-time undo of a cleared history
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the title of the one-time undo dialog shown right after a history was cleared —
+     * "확인 기록을 지웠습니다" / "다운로드 기록을 지웠습니다" (six languages).
+     */
+    static String clearUndoTitle(boolean downloads) {
+        return Lang.s(downloads ? "s_dl_clear_undo_title" : "s_upd_clear_undo_title");
+    }
+
+    /** v0.6.1: the body of the undo dialog — the cleared count and that it can be undone once; "" for 0 or less. */
+    static String clearUndoBody(int count, boolean downloads) {
+        if (count <= 0) return "";
+        return Lang.f(downloads ? "s_dl_clear_undo_body" : "s_upd_clear_undo_body", Math.min(MAX_RECORDS, count));
+    }
+
+    /** v0.6.1: the toast after an undo — the restored count, or that there was nothing to restore. */
+    static String undoDoneToast(int count, boolean downloads) {
+        if (count > 0) return Lang.f(downloads ? "s_dl_undo_done" : "s_upd_undo_done", Math.min(MAX_RECORDS, count));
+        return Lang.s(downloads ? "s_dl_undo_none" : "s_upd_undo_none");
     }
 }

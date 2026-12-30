@@ -503,6 +503,103 @@ final class UpdateFeed {
         return secs <= 0L ? "" : Lang.f("s_update_download_eta", String.valueOf(secs));
     }
 
+    // ------------------------------------------------------------------ v0.6.1: recent-window (4 s) remaining time
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 · PadFont v1.3.18 · PadCTS v1.3.21 parity): the recent-window length (ms) — 4 s. The
+     * v0.5.8 average speed measured the whole try from its start, so one early stall or burst skewed every later
+     * estimate; the change of received bytes over the last 4 s removes that skew.
+     */
+    static final long ETA_WINDOW_MS = 4_000L;
+    /** v0.6.1: the most samples the window keeps (progress callbacks arrive at least 150 ms apart). */
+    static final int ETA_WINDOW_MAX_SAMPLES = 32;
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 · PadFont v1.3.18 parity): remaining time from the samples (elapsed ms, received bytes)
+     * of the recent {@link #ETA_WINDOW_MS} (4 s) window. rate = (doneNow - doneOld) / (elapsedNow - elapsedOld) and
+     * the span is always at least {@link #ETA_MIN_ELAPSED_MS} (1 s) — when the samples inside the window are closer
+     * than 1 s an older sample is pulled in. Over {@link #ETA_MAX_SECONDS} (1 h), a stall (0 bytes over the span),
+     * an unknown total or a finished download give -1 (omit). The download worker adds samples and the main thread
+     * reads the estimate, so the samples are synchronized. Negative or non-monotonic samples are ignored and at most
+     * {@link #ETA_WINDOW_MAX_SAMPLES} are kept.
+     */
+    static final class EtaWindow {
+        private final long[] elapsed = new long[ETA_WINDOW_MAX_SAMPLES];
+        private final long[] done = new long[ETA_WINDOW_MAX_SAMPLES];
+        private int count;
+
+        /** Drops every sample (a new download, a retry, a restart). */
+        synchronized void reset() {
+            count = 0;
+        }
+
+        /** Adds one progress sample; ignored unless elapsed ms and received bytes never go backwards. */
+        synchronized void add(long doneBytes, long elapsedMs) {
+            if (doneBytes < 0L || elapsedMs < 0L) return;
+            if (count > 0) {
+                final int last = count - 1;
+                if (elapsedMs < elapsed[last] || doneBytes < done[last]) return;
+                if (elapsedMs == elapsed[last] && doneBytes == done[last]) return;
+            }
+            if (count == ETA_WINDOW_MAX_SAMPLES) {
+                System.arraycopy(elapsed, 1, elapsed, 0, count - 1);
+                System.arraycopy(done, 1, done, 0, count - 1);
+                --count;
+            }
+            elapsed[count] = elapsedMs;
+            done[count] = doneBytes;
+            ++count;
+        }
+
+        /** How many samples the window holds right now (0..{@link #ETA_WINDOW_MAX_SAMPLES}). */
+        synchronized int size() {
+            return count;
+        }
+
+        /** The recent-window estimate (seconds, rounded up) at the last sample, or -1 when omitted. */
+        synchronized long etaSeconds(long total) {
+            return etaSeconds(total, count < 1 ? 0L : elapsed[count - 1]);
+        }
+
+        /**
+         * v0.6.1: the same estimate with the try's current elapsed time ({@code nowElapsedMs}) — time passing while
+         * stalled slows the rate and raises the estimate instead of freezing it at the last sample. A time earlier
+         * than the last sample is ignored (the last sample's time stands in).
+         */
+        synchronized long etaSeconds(long total, long nowElapsedMs) {
+            if (count < 1 || total <= 0L) return -1L;
+            final int last = count - 1;
+            final long dNow = done[last];
+            final long eNow = Math.max(elapsed[last], nowElapsedMs);
+            if (dNow <= 0L || dNow >= total) return -1L;
+            int first = last;
+            while (first > 0 && eNow - elapsed[first - 1] <= ETA_WINDOW_MS) --first;
+            while (first > 0 && eNow - elapsed[first] < ETA_MIN_ELAPSED_MS) --first;
+            final long span = eNow - elapsed[first];
+            final long bytes = dNow - done[first];
+            if (span < ETA_MIN_ELAPSED_MS || bytes <= 0L) return -1L;
+            final double rate = (double) bytes / (double) span;
+            if (!(rate > 0.0) || Double.isNaN(rate) || Double.isInfinite(rate)) return -1L;
+            final double remainMs = (double) (total - dNow) / rate;
+            if (Double.isNaN(remainMs) || Double.isInfinite(remainMs) || remainMs <= 0.0) return -1L;
+            final double secs = Math.ceil(remainMs / 1000.0);
+            if (secs > (double) ETA_MAX_SECONDS) return -1L;
+            final long out = (long) secs;
+            return out <= 0L ? 1L : out;
+        }
+
+        /** The window's remaining-time sentence at the last sample, or "". */
+        synchronized String etaText(long total) {
+            return etaText(total, count < 1 ? 0L : elapsed[count - 1]);
+        }
+
+        /** v0.6.1: the window's sentence with the try's current elapsed time (stall reflected), or "". */
+        synchronized String etaText(long total, long nowElapsedMs) {
+            final long secs = etaSeconds(total, nowElapsedMs);
+            return secs <= 0L ? "" : Lang.f("s_update_download_eta", String.valueOf(secs));
+        }
+    }
+
     /** v0.5.4: end-of-body marker handed from the body reader helper to the download thread. */
     private static final Object BODY_END = new Object();
 

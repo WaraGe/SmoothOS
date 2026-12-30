@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.0";
+    static final String VERSION = "0.6.1";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -148,6 +148,20 @@ public class Update extends JobService {
         if (!busy || start == 0L) return -1L;
         return elapsedMs(start);
     }
+
+    /** v0.6.1 (PayCal v0.6.6 parity): the recent 4 s remaining-time window of the download in flight. */
+    private static final UpdateFeed.EtaWindow etaWindow = new UpdateFeed.EtaWindow();
+
+    /**
+     * v0.6.1: the remaining-time sentence of the recent 4 s window for the download in flight — the current try's
+     * elapsed time is passed in so a stall raises the estimate; "" when idle, cancelling or not yet computable.
+     */
+    static String etaText(long total) {
+        if (!busy || cancelRequested || total <= 0L) return "";
+        final long now = tryElapsedMs();
+        if (now < 0L) return "";
+        return etaWindow.etaText(total, now);
+    }
     /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
     static volatile Thread downloadWorker;
     /** v0.5.3: set by cancelDownload() before the worker starts so a cancel pressed early is never lost. */
@@ -161,6 +175,21 @@ public class Update extends JobService {
     private static final Object CHECK_HISTORY_LOCK = new Object();
     /** v0.6.0: serialises the download-history read-modify-write (recordDownload) and clearDownloadHistory. */
     private static final Object DOWNLOAD_HISTORY_LOCK = new Object();
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): the one-time undo stash of a cleared history — the raw JSON and record count
+     * kept in memory just after [기록 비우기] / [기록 지우기] and consumed (one undo only) by the undo call.
+     */
+    private static String lastClearedCheckRaw = "";
+    private static int lastClearedCheckCount = 0;
+    private static String lastClearedDownloadRaw = "";
+    private static int lastClearedDownloadCount = 0;
+    private static boolean lastClearedDownloadLegacy = false;
+    private static boolean lastClearedDownloadOk = false;
+    private static long lastClearedDownloadAt = 0L;
+    private static String lastClearedDownloadMsg = "";
+    private static long lastClearedDownloadMs = -1L;
+    private static int lastClearedDownloadTries = 0;
 
     static boolean waiting() {
         return android.os.SystemClock.elapsedRealtime() < waitingUntil;
@@ -644,6 +673,16 @@ public class Update extends JobService {
             final android.content.SharedPreferences p = prefs(c);
             synchronized (DOWNLOAD_HISTORY_LOCK) {
                 final int n = downloadHistory().size();
+                // v0.6.1: keep the cleared records in memory for one [되돌리기] (the array and the v0.4.9/v0.5.0
+                // single-result keys it removes, so a legacy-only history is restored too).
+                lastClearedDownloadRaw = p.getString(UpdateHistory.KEY_DOWNLOAD_HISTORY, "");
+                lastClearedDownloadCount = n;
+                lastClearedDownloadLegacy = p.contains(UpdateHistory.KEY_DOWNLOAD_AT);
+                lastClearedDownloadOk = p.getBoolean(UpdateHistory.KEY_DOWNLOAD_OK, false);
+                lastClearedDownloadAt = p.getLong(UpdateHistory.KEY_DOWNLOAD_AT, 0L);
+                lastClearedDownloadMsg = p.getString(UpdateHistory.KEY_DOWNLOAD_MSG, "");
+                lastClearedDownloadMs = p.getLong(UpdateHistory.KEY_DOWNLOAD_MS, -1L);
+                lastClearedDownloadTries = p.getInt(UpdateHistory.KEY_DOWNLOAD_TRY, 0);
                 p.edit().remove(UpdateHistory.KEY_DOWNLOAD_HISTORY)
                         .remove(UpdateHistory.KEY_DOWNLOAD_OK).remove(UpdateHistory.KEY_DOWNLOAD_AT)
                         .remove(UpdateHistory.KEY_DOWNLOAD_MSG).remove(UpdateHistory.KEY_DOWNLOAD_MS)
@@ -658,14 +697,60 @@ public class Update extends JobService {
     }
 
     /**
-     * v0.5.1: the persisted update-history filter chip (All / Success / Failed) — always All when there is no valid
-     * history (an empty or cleared history resets the choice). Never throws.
+     * v0.6.1 (PayCal v0.6.6 parity): restores the download history cleared a moment ago — once only, and never
+     * over a record written in the meantime (false then). Serialised with recordDownload on DOWNLOAD_HISTORY_LOCK.
+     */
+    static boolean undoClearDownloadHistory(Context c) {
+        if (c == null) return false;
+        synchronized (DOWNLOAD_HISTORY_LOCK) {
+            final String stash = lastClearedDownloadRaw;
+            final boolean legacy = lastClearedDownloadLegacy;
+            lastClearedDownloadRaw = "";
+            lastClearedDownloadCount = 0;
+            lastClearedDownloadLegacy = false;
+            if (stash == null || (stash.isEmpty() && !legacy)) return false;
+            try {
+                final android.content.SharedPreferences p = prefs(c);
+                if (!SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_DOWNLOAD_HISTORY, "").isEmpty()) return false;
+                final android.content.SharedPreferences.Editor ed = p.edit();
+                if (!stash.isEmpty()) ed.putString(UpdateHistory.KEY_DOWNLOAD_HISTORY, stash);
+                if (legacy) ed.putBoolean(UpdateHistory.KEY_DOWNLOAD_OK, lastClearedDownloadOk)
+                        .putLong(UpdateHistory.KEY_DOWNLOAD_AT, lastClearedDownloadAt)
+                        .putString(UpdateHistory.KEY_DOWNLOAD_MSG, lastClearedDownloadMsg)
+                        .putLong(UpdateHistory.KEY_DOWNLOAD_MS, lastClearedDownloadMs)
+                        .putInt(UpdateHistory.KEY_DOWNLOAD_TRY, lastClearedDownloadTries);
+                ed.apply();
+                return true;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+    }
+
+    /** v0.6.1: how many download records the last [기록 지우기] removed (for the one-time undo dialog); 0 when none. */
+    static int clearedDownloadHistoryCount() {
+        return lastClearedDownloadCount;
+    }
+
+    /**
+     * v0.5.1: the persisted update-history filter chip (전체 / 성공 / 실패 and the v0.6.1 failure classes) — always
+     * 전체 when there is no valid history. Never throws.
+     * v0.6.1 (PayCal v0.6.6 · downloadFilter parity): the basic chips and a restored filter on an empty history are
+     * kept as chosen; only a failure-class filter whose records rotated out of the recent ten resets to 전체 (the
+     * saved key is cleared too, so 전체 sticks).
      */
     static int historyFilter() {
         if (Link.prefs == null) return UpdateHistory.FILTER_ALL;
         try {
             final int f = UpdateHistory.filterFromStored(Link.prefs.getString(UpdateHistory.KEY_HISTORY_FILTER, ""));
-            return UpdateHistory.effectiveFilter(checkHistory(), f);
+            final java.util.List<UpdateHistory.Record> records = checkHistory();
+            final int eff = UpdateHistory.effectiveFilter(records, f);
+            if (eff != f && !records.isEmpty()) {
+                final String v = UpdateHistory.filterStored(eff);
+                if (v.isEmpty()) Link.prefs.edit().remove(UpdateHistory.KEY_HISTORY_FILTER).apply();
+                else Link.prefs.edit().putString(UpdateHistory.KEY_HISTORY_FILTER, v).apply();
+            }
+            return eff;
         } catch (RuntimeException e) {
             return UpdateHistory.FILTER_ALL;
         }
@@ -921,6 +1006,7 @@ public class Update extends JobService {
             waitingUntil = 0;
             setProgress(0, 0, -1);  // v0.5.4: one immutable snapshot; v0.5.5: a fresh announcement bucket
             tryStartedNanos = System.nanoTime();  // v0.5.8: the ETA clock starts with this try
+            etaWindow.reset();  // v0.6.1: a fresh download starts with an empty 4 s window
             cancelRequested = false;  // v0.5.3: a fresh download starts uncancelled
         }
         problem = "";
@@ -990,7 +1076,14 @@ public class Update extends JobService {
                             @Override public void atBytes(long done, long total, int a, int bucket) {
                                 // v0.5.6: bytes received and the declared Content-Length on every 64 KB chunk; a
                                 // chunked response has total <= 0 and the card shows the decimal received size.
-                                if (!cancelRequested) setProgress(shownPercent(done, total), a, bucket, done, total);
+                                if (!cancelRequested) {
+                                    setProgress(shownPercent(done, total), a, bucket, done, total);
+                                    // v0.6.1: a sample of this try's 4 s remaining-time window (known total only).
+                                    if (total > 0L && done >= 0L) {
+                                        final long elapsed = tryElapsedMs();
+                                        if (elapsed >= 0L) etaWindow.add(done, elapsed);
+                                    }
+                                }
                             }
                         },
                         new UpdateFeed.Retry() {
@@ -1003,7 +1096,8 @@ public class Update extends JobService {
 
                             @Override public void retrying(int retry, int total, String why, long pause) {
                                 if (!cancelRequested) {  // v0.5.3: the retry notice (retry 1/2) instead of the raw reason
-                                    tryStartedNanos = System.nanoTime();  // v0.5.8: a retry restarts the ETA clock (ETA is hidden on retries)
+                                    tryStartedNanos = System.nanoTime();  // v0.5.8: a retry restarts the ETA clock
+                                    etaWindow.reset();  // v0.6.1: a retry starts with an empty 4 s window
                                     setProgress(0, retry + 1, -1, 0L, 0L);  // v0.5.6: a retry starts again from 0 bytes
                                     problem = Lang.f("s_dl_retry_notice", retry, total);
                                 }
@@ -1166,7 +1260,11 @@ public class Update extends JobService {
         try {
             final android.content.SharedPreferences p = prefs(c);
             synchronized (CHECK_HISTORY_LOCK) {  // v0.6.0: no read-modify-write of recordCheck crosses this clear
-                final int n = UpdateHistory.parse(p.getString(UpdateHistory.KEY_HISTORY, "")).size();
+                final String before = p.getString(UpdateHistory.KEY_HISTORY, "");
+                final int n = UpdateHistory.parse(before).size();
+                // v0.6.1: keep the cleared raw JSON and count in memory for one [되돌리기].
+                lastClearedCheckRaw = before;
+                lastClearedCheckCount = n;
                 // v0.4.8: one retention rule (UpdateHistory.CLEARED_BY_HISTORY_RESET) — only check_history goes; the last
                 // check and the last install result stay as diagnostics state and the report prints them.
                 // v0.5.1: the saved filter choice goes too, so the empty history is shown as 전체.
@@ -1180,6 +1278,35 @@ public class Update extends JobService {
         } catch (RuntimeException e) {
             return 0;
         }
+    }
+
+    /**
+     * v0.6.1 (PayCal v0.6.6 parity): restores the check history cleared a moment ago — once only, and never over a
+     * record written in the meantime (false then). Serialised with recordCheck on CHECK_HISTORY_LOCK.
+     */
+    static boolean undoClearCheckHistory(Context c) {
+        if (c == null) return false;
+        synchronized (CHECK_HISTORY_LOCK) {
+            final String stash = lastClearedCheckRaw;
+            lastClearedCheckRaw = "";
+            lastClearedCheckCount = 0;
+            if (stash == null || stash.isEmpty()) return false;
+            try {
+                final android.content.SharedPreferences p = prefs(c);
+                if (!SafePrefs.stringOf(p.getAll(), UpdateHistory.KEY_HISTORY, "").isEmpty()) return false;
+                p.edit().putString(UpdateHistory.KEY_HISTORY, stash).apply();
+                historyParsed = java.util.Collections.emptyList();
+                historyRaw = "\u0000";
+                return true;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+    }
+
+    /** v0.6.1: how many check records the last [기록 비우기] removed (for the one-time undo dialog); 0 when none. */
+    static int clearedCheckHistoryCount() {
+        return lastClearedCheckCount;
     }
 
     /** v0.4.6: the persisted last update check (last_check / last_ok / last_error) for the diagnostics and report. */
