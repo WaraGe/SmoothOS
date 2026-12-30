@@ -213,6 +213,20 @@ final class UpdateHistory {
     }
 
     /**
+     * v0.6.2 (PadCTS v1.3.21 · PadFont v1.3.18 PendingMeta parity): one line of the waiting APK's archive metadata —
+     * "versionCode 62 · minSdk 31". Unknown (0) parts are omitted ("" when neither is known); absurd values clamp.
+     */
+    static String pendingMetaLine(long versionCode, int minSdk) {
+        final StringBuilder b = new StringBuilder();
+        if (versionCode > 0L) b.append("versionCode ").append(Math.min(versionCode, 9_999_999_999L));
+        if (minSdk > 0) {
+            if (b.length() > 0) b.append(" \u00b7 ");
+            b.append("minSdk ").append(Math.min(minSdk, 999));
+        }
+        return b.toString();
+    }
+
+    /**
      * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): one line describing the verified update APK waiting on disk
      * — "받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.07 MB · SHA-256 ecbb201c4fd3…" (six languages,
      * s_dl_pending_file). The decimal size (formatBytes: KB/MB/GB/TB) and the first-12-hex digest are omitted
@@ -399,7 +413,9 @@ final class UpdateHistory {
             REASON_OFFLINE = 6, REASON_TIMEOUT = 7, REASON_TLS = 8, REASON_RELEASE = 9, REASON_URL = 10,
             REASON_CHECKSUM = 11, REASON_MISMATCH = 12, REASON_TOO_LARGE = 13, REASON_SPACE = 14, REASON_EMPTY = 15,
             REASON_INCOMPLETE = 16, REASON_FILES = 17, REASON_CACHE = 18, REASON_VERSION = 19, REASON_INTERRUPTED = 20,
-            REASON_NO_URL = 21, REASON_DIGEST = 22, REASON_INTEGRITY = 23, REASON_SHA_ASSET = 24;
+            REASON_NO_URL = 21, REASON_DIGEST = 22, REASON_INTEGRITY = 23, REASON_SHA_ASSET = 24,
+            /** v0.6.2 (PadCTS v1.3.22 · PayCal v0.6.7 parity): the pre-install compatibility check refused the APK. */
+            REASON_INSTALL_BLOCKED = 25;
 
     /**
      * The first HTTP status code of a reason — "HTTP 403 (GitHub API)", "HTTP 500", "IOException: HTTP 404" or
@@ -508,7 +524,17 @@ final class UpdateHistory {
         if (clean.equals("cache")) return REASON_CACHE;
         if (clean.equals("version")) return REASON_VERSION;
         if (clean.equals("interrupted")) return REASON_INTERRUPTED;
+        // v0.6.2 (PadCTS v1.3.22 · PayCal v0.6.7 parity): the pre-install compatibility check refused the APK —
+        // "install-blocked:signer_mismatch" / ":downgrade" / ":package_mismatch".
+        if (clean.startsWith(InstallCheck.TOKEN_PREFIX)) return REASON_INSTALL_BLOCKED;
         return REASON_OTHER;
+    }
+
+    /** v0.6.2: the blocking reason inside an "install-blocked:…" token, or "" for any other failure text. */
+    static String installBlockReason(String rawError) {
+        final String clean = sanitizeError(rawError);
+        if (!clean.startsWith(InstallCheck.TOKEN_PREFIX)) return "";
+        return clean.substring(InstallCheck.TOKEN_PREFIX.length()).trim();
     }
 
     /**
@@ -544,6 +570,10 @@ final class UpdateHistory {
             case REASON_DIGEST: return Lang.s("s_dl_reason_digest");
             case REASON_INTEGRITY: return Lang.s("s_dl_reason_integrity");
             case REASON_SHA_ASSET: return Lang.s("s_dl_reason_sha_asset");  // v0.5.7
+            case REASON_INSTALL_BLOCKED: {  // v0.6.2: the clear pre-install explanation (never a silent installer failure)
+                final String key = InstallCheck.messageKey(installBlockReason(clean));
+                return key.isEmpty() ? clean : Lang.s(key);
+            }
             default: return clean;
         }
     }
@@ -579,7 +609,7 @@ final class UpdateHistory {
             case REASON_403: return "HTTP 403";
             case REASON_404: return "HTTP 404";
             case REASON_429: return "HTTP 429";
-            case REASON_SERVER:
+            case REASON_SERVER: return "HTTP " + httpCode(clean) + " (HTTP 5xx)";  // v0.6.2: the code is annotated with its class
             case REASON_HTTP: return "HTTP " + httpCode(clean);
             case REASON_OFFLINE: return Lang.s("s_upd_short_offline");
             case REASON_TIMEOUT: return Lang.s("s_upd_short_timeout");
@@ -600,6 +630,10 @@ final class UpdateHistory {
             case REASON_VERSION: return Lang.s("s_upd_short_version");
             case REASON_INTERRUPTED: return Lang.s("s_upd_short_interrupted");
             case REASON_INTEGRITY: return Lang.s("s_upd_short_integrity");  // v0.5.3
+            case REASON_INSTALL_BLOCKED: {  // v0.6.2: a short label of the blocked install reason
+                final String key = InstallCheck.shortKey(installBlockReason(clean));
+                return key.isEmpty() ? Lang.s("s_upd_short_other") : Lang.s(key);
+            }
             default: return Lang.s("s_upd_short_other");
         }
     }
@@ -615,14 +649,123 @@ final class UpdateHistory {
      * "" when there is no valid record at all.
      */
     static String block(List<Record> records, int filter) {
+        return block(records, filter, true);
+    }
+
+    /**
+     * v0.6.2: the card block with the long-list collapse — collapsed lists newer than five keep only the newest
+     * {@link #COLLAPSED_VISIBLE_RECORDS} (5) bullets while the title still names the whole matching count; expanded
+     * lists (or lists of five or fewer) show every matching record as before.
+     */
+    static String block(List<Record> records, int filter, boolean expanded) {
         final List<Record> all = kept(records);
         if (all.isEmpty()) return "";
         final List<Record> show = filtered(all, filter);
         if (show.isEmpty()) return filterEmpty(filter);
-        // v0.4.5: the title counts the lines actually shown (never more than MAX_RECORDS)
+        // v0.4.5: the title counts the matching records (never more than MAX_RECORDS); v0.6.2: the collapsed list draws
+        // only its newest five rows under that title.
         final StringBuilder b = new StringBuilder(Lang.f("s_update_history_title", show.size()));
-        for (Record r : show) b.append('\n').append('\u2022').append(' ').append(line(r));
+        for (Record r : visibleCheckRecords(show, expanded)) b.append('\n').append('\u2022').append(' ').append(line(r));
         return b.toString();
+    }
+
+    // ------------------------------------------------------------------ v0.6.2: long record lists collapse to five
+
+    /** v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): a collapsed record list keeps its newest five rows. */
+    static final int COLLAPSED_VISIBLE_RECORDS = 5;
+    /** v0.6.2: the least number of valid rows that makes one list collapsible (five shown + at least one hidden). */
+    static final int MIN_COLLAPSE_RECORDS = COLLAPSED_VISIBLE_RECORDS + 1;
+
+    /** v0.6.2: true when the shown check records hold six or more valid rows — then only five are drawn by default. */
+    static boolean checkListCollapsible(List<Record> shown) {
+        if (shown == null) return false;
+        int n = 0;
+        for (Record r : shown) {
+            if (r != null && ++n >= MIN_COLLAPSE_RECORDS) return true;
+        }
+        return false;
+    }
+
+    /** v0.6.2: true when the shown download records hold six or more valid rows — then only five are drawn by default. */
+    static boolean downloadListCollapsible(List<DownloadRecord> shown) {
+        if (shown == null) return false;
+        int n = 0;
+        for (DownloadRecord r : shown) {
+            if (r != null && ++n >= MIN_COLLAPSE_RECORDS) return true;
+        }
+        return false;
+    }
+
+    /** v0.6.2: the check rows to draw — collapsed keeps the newest five, expanded up to MAX_RECORDS; null skipped. */
+    static List<Record> visibleCheckRecords(List<Record> shown, boolean expanded) {
+        final List<Record> out = new ArrayList<>(MAX_RECORDS);
+        if (shown == null) return out;
+        final int limit = expanded ? MAX_RECORDS : COLLAPSED_VISIBLE_RECORDS;
+        for (Record r : shown) {
+            if (r == null) continue;
+            if (out.size() >= limit) break;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** v0.6.2: the download rows to draw — collapsed keeps the newest five, expanded up to MAX_DOWNLOAD_RECORDS. */
+    static List<DownloadRecord> visibleDownloadRecords(List<DownloadRecord> shown, boolean expanded) {
+        final List<DownloadRecord> out = new ArrayList<>(MAX_DOWNLOAD_RECORDS);
+        if (shown == null) return out;
+        final int limit = expanded ? MAX_DOWNLOAD_RECORDS : COLLAPSED_VISIBLE_RECORDS;
+        for (DownloadRecord r : shown) {
+            if (r == null) continue;
+            if (out.size() >= limit) break;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** v0.6.2: the collapse toggle label — 접기 when expanded, 자세히 보기 when collapsed (six languages). */
+    static String listToggleLabel(boolean expanded) {
+        return Lang.s(expanded ? "s_update_notes_less" : "s_update_notes_more");
+    }
+
+    /** v0.6.2: TalkBack text of the check-list toggle — "확인 기록 10건 자세히 보기" (six languages). */
+    static String checkListToggleA11y(List<Record> shown, boolean expanded) {
+        return Lang.f("s_upd_list_toggle_a11y", listCount(shown), listToggleLabel(expanded));
+    }
+
+    /** v0.6.2: TalkBack text of the download-list toggle — "다운로드 기록 10건 자세히 보기" (six languages). */
+    static String downloadListToggleA11y(List<DownloadRecord> shown, boolean expanded) {
+        return Lang.f("s_dl_list_toggle_a11y", downloadListCount(shown), listToggleLabel(expanded));
+    }
+
+    /** v0.6.2: valid check rows in the shown list, at most MAX_RECORDS. */
+    private static int listCount(List<Record> shown) {
+        if (shown == null) return 0;
+        int n = 0;
+        for (Record r : shown) {
+            if (r == null) continue;
+            if (++n >= MAX_RECORDS) break;
+        }
+        return n;
+    }
+
+    /** v0.6.2: valid download rows in the shown list, at most MAX_DOWNLOAD_RECORDS. */
+    private static int downloadListCount(List<DownloadRecord> shown) {
+        if (shown == null) return 0;
+        int n = 0;
+        for (DownloadRecord r : shown) {
+            if (r == null) continue;
+            if (++n >= MAX_DOWNLOAD_RECORDS) break;
+        }
+        return n;
+    }
+
+    /**
+     * v0.6.2: [기록 요약] dialog shortcut button name for one check failure class — "확인 · HTTP 5xx 1" (the same
+     * class name and count badge as the card chip, six languages).
+     */
+    static String checkFilterShortcutLabel(int filter, List<Record> records) {
+        final int f = normalizeCheckFilter(filter);
+        return Lang.f("s_upd_filter_shortcut", checkFilterLabel(f, checkFilterCount(records, f)));
     }
 
     /**
@@ -1042,9 +1185,17 @@ final class UpdateHistory {
      * — a filter never changes the counts or hides a failure's advice.
      */
     static String historyCard(List<Record> records, int filter) {
+        return historyCard(records, filter, true);
+    }
+
+    /**
+     * v0.6.2: the card block with the long-list collapse. The summary line and next-action hint always stay — even
+     * while the list is collapsed to its newest five rows — because they are computed over every shown record.
+     */
+    static String historyCard(List<Record> records, int filter, boolean expanded) {
         final List<Record> all = kept(records);
         if (all.isEmpty()) return "";
-        final String b = block(all, filter);
+        final String b = block(all, filter, expanded);
         String out = b;
         final String sum = summaryLine(all);
         if (!sum.isEmpty()) out += "\n" + sum;
@@ -1536,6 +1687,11 @@ final class UpdateHistory {
         b.append('\n').append(Lang.s("s_dl_detail_result")).append(" \u00b7 ").append(Lang.s("s_download_failed"));
         String reason = sanitizeDetail(r.detail);
         if (reason.isEmpty()) reason = sanitizeDetail(r.error);
+        // v0.6.2: a pre-install blocked failure shows its explanation, never the internal install-blocked:… token.
+        if (reasonKind(r.error) == REASON_INSTALL_BLOCKED) {
+            final String explained = reasonText(r.error);
+            if (!explained.isEmpty()) reason = explained;
+        }
         b.append("\n\n").append(Lang.s("s_dl_detail_reason")).append('\n')
                 .append(reason.isEmpty() ? Lang.s("s_dl_detail_no_reason") : reason);
         // v0.5.5: a checksum mismatch adds one short line with the masked expected / actual SHA-256 prefixes.

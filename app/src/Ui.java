@@ -1404,10 +1404,12 @@ final class Ui {
         final LinearLayout root = column(a);
         root.setBackgroundColor(CARD);
         root.setPadding(pad, dp(a, 16), pad, dp(a, 16));
+        TextView titleView = null;
         if (hasTitle) {
             final TextView t = bold(a, title, 18, TEXT);
             t.setAccessibilityHeading(true);
             root.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            titleView = t;
         }
         final ScrollView scroll = new ScrollView(a);
         scroll.setFillViewport(false);
@@ -1464,12 +1466,30 @@ final class Ui {
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             natural = body.getMeasuredHeight();
         }
-        // v0.6.0 audit: the old 220 dp reserve assumed two buttons in one row. Four or more buttons stack in one
-        // column (the [기록 요약] dialog now has up to five: clear check, clear download, copy, close, share), so each
-        // button beyond two reserves another 56 dp — the body cap shrinks instead of pushing the bottom button off a
-        // short screen or a large font.
-        final int buttonReserve = dp(a, 220) + Math.max(0, n - 2) * dp(a, 56);
-        final int maxBody = Math.max(dp(a, 96), Math.min(Math.round(screenH * 0.55f), screenH - buttonReserve));
+        // v0.6.2 (NextStop v0.1.39 · PayCal v0.6.7 · PadCTS v1.3.22 parity): the dialog box keeps the 85 % screen-height
+        // budget, but a tall fixed part (five or six stacked buttons, large fonts) must never push the bottom button
+        // off the screen — DialogFit.boxCapPx lets the box grow to chrome + minimum scroll exactly in that case.
+        final int titleH;
+        if (hasTitle && titleView != null) {
+            titleView.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            titleH = titleView.getMeasuredHeight();
+        } else {
+            titleH = 0;
+        }
+        int buttonsH = 0;
+        if (n > 0) {
+            buttons.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            buttonsH = buttons.getMeasuredHeight();
+        }
+        final int chrome = DialogFit.chromeHeightPx(dp(a, 32),
+                (hasTitle ? titleH + top : 0) + (n > 0 ? dp(a, 12) + buttonsH : 0));
+        final int budget = DialogFit.budgetPx(screenH);
+        final int scrollMax = DialogFit.scrollMaxHeightPx(budget, chrome, dp(a, DialogFit.MIN_SCROLL_DP));
+        final int boxCap = DialogFit.boxCapPx(budget, chrome, scrollMax);
+        final int softCap = Math.round(screenH * 0.55f);  // long bodies keep scrolling at about half the screen
+        final int maxBody = Math.max(dp(a, 24), Math.min(softCap, boxCap - chrome));
         final int bodyH = Math.max(dp(a, 24), Math.min(natural, maxBody));
         final LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH);
         flp.topMargin = top;

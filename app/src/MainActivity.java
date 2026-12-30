@@ -187,6 +187,9 @@ public class MainActivity extends Activity {
     private TextView smoothRecordsSummary;
     private Button smoothRecordsToggle, smoothRecordsSummaryBtn;
     private boolean recordsCompressedNow;
+    /** v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): [자세히 보기]/[접기] for the check and download lists (6+ rows). */
+    private Button smoothUpdListToggle, smoothDlListToggle;
+    private boolean dlListExpandedNow;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
@@ -297,6 +300,7 @@ public class MainActivity extends Activity {
         dlCatChipKey = "";
         updCatChipKey = "";
         recordsCompressedNow = false;
+        dlListExpandedNow = false;
         // v0.5.5: the views are recreated, so the last TalkBack bucket starts over
         freshAnnounceBucket = updAnnounceBucket = -1;
         freshAnnounceNote = updAnnounceNote = "";
@@ -1397,6 +1401,17 @@ public class MainActivity extends Activity {
         smoothUpdCatFilters = Ui.column(this);
         f7.addView(smoothUpdCatFilters, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         smoothUpdCatFilters.setVisibility(View.GONE);
+        // v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): six or more shown check rows fold to the newest five rows with
+        // [자세히 보기]/[접기]; the open state lives in settings prefs (updateCheckListOpen) and is dropped once the list
+        // can no longer collapse.
+        smoothUpdListToggle = Ui.button(this, f7, Lang.s("s_update_notes_more"), false);
+        Ui.gap(smoothUpdListToggle, 4);
+        smoothUpdListToggle.setVisibility(View.GONE);
+        smoothUpdListToggle.setOnClickListener(v -> {
+            final boolean open = Link.prefs.getBoolean("updateCheckListOpen", false);
+            Link.prefs.edit().putBoolean("updateCheckListOpen", !open).apply();
+            refreshSmooth();
+        });
         // v0.4.6: forgets only the update check history — an opaque confirmation with the count, like the other clear buttons.
         smoothUpdHistClear = Ui.button(this, f7, Lang.f("s_upd_hist_clear", 0), false);
         Ui.gap(smoothUpdHistClear, 4);
@@ -1429,6 +1444,16 @@ public class MainActivity extends Activity {
         smoothDlRows = Ui.column(this);
         f7.addView(smoothDlRows, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         smoothDlRows.setVisibility(View.GONE);
+        // v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): six or more shown download rows fold to the newest five rows
+        // with [자세히 보기]/[접기]; the open state lives in settings prefs (updateDownloadListOpen).
+        smoothDlListToggle = Ui.button(this, f7, Lang.s("s_update_notes_more"), false);
+        Ui.gap(smoothDlListToggle, 4);
+        smoothDlListToggle.setVisibility(View.GONE);
+        smoothDlListToggle.setOnClickListener(v -> {
+            final boolean open = Link.prefs.getBoolean("updateDownloadListOpen", false);
+            Link.prefs.edit().putBoolean("updateDownloadListOpen", !open).apply();
+            refreshSmooth();
+        });
         // v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.3 parity): when both histories hold 3+ records the record area folds into
         // one summary line + [기록 펼치기]/[기록 접기]; [기록 요약] opens the unified summary dialog ([복사] · [공유]).
         smoothRecordsSummary = Ui.text(this, "", 14, Ui.DIM);
@@ -2322,8 +2347,14 @@ public class MainActivity extends Activity {
      */
     private void shareUpdateDiagnostics() {
         final String report = updateDiagnostics();
+        final java.util.List<UpdateHistory.Record> shareChecks = Update.checkHistory();
+        final java.util.List<UpdateHistory.DownloadRecord> shareDownloads = Update.downloadHistory();
+        // v0.6.2 (PayCal v0.6.7 audit parity): the header states the filter really in effect (effectiveFilter), so a
+        // failure class whose records rotated out reads 전체 instead of an orphaned class the card no longer shows.
+        final int checkEff = UpdateHistory.effectiveFilter(shareChecks, updFilterSel);
+        final int dlEff = UpdateHistory.downloadEffectiveFilter(shareDownloads, dlFilterSel);
         shareText(UpdateHistory.diagShareSubject(Update.VERSION),
-                UpdateHistory.diagShareBody(Update.VERSION, report, updFilterSel, Update.checkHistory(), dlFilterSel, Update.downloadHistory()),
+                UpdateHistory.diagShareBody(Update.VERSION, report, checkEff, shareChecks, dlEff, shareDownloads),
                 Lang.s("s_upd_diag_share"));
     }
 
@@ -2557,7 +2588,7 @@ public class MainActivity extends Activity {
         final Update.PendingSigner pendSigner = hasPending
                 ? Update.pendingApkSignerInfo(this, Update.pendingApkVersion(this))
                 : new Update.PendingSigner("", UpdateHistory.SIGNER_NONE);
-        final String key = (recordsCompressedNow ? "c|" : "e|") + dlRowsSignature(records, dlFilterSel,
+        final String key = (recordsCompressedNow ? "c|" : "e|") + (dlListExpandedNow ? "x|" : "f|") + dlRowsSignature(records, dlFilterSel,
                 hasPending ? pend[0] + "," + pend[1] + "," + pend[2] + "," + pendSigner.fingerprint + "," + pendSigner.state : "");
         if (key.equals(dlRowsKey)) return;
         dlRowsKey = key;
@@ -2575,7 +2606,8 @@ public class MainActivity extends Activity {
             Ui.gap(t, 4);
         }
         final java.util.List<UpdateHistory.DownloadRecord> shown = UpdateHistory.downloadShown(records, dlFilterSel);
-        for (final UpdateHistory.DownloadRecord r : shown) {
+        // v0.6.2: a collapsed long list draws only its newest five rows; the stats and counts lines below stay.
+        for (final UpdateHistory.DownloadRecord r : UpdateHistory.visibleDownloadRecords(shown, dlListExpandedNow)) {
             final String line = UpdateHistory.downloadRowText(r);
             if (line.isEmpty()) continue;
             if (r.ok) {
@@ -2717,12 +2749,29 @@ public class MainActivity extends Activity {
         Ui.dialog(this, Lang.s("s_dl_delete_title"), body, Lang.s("s_dl_delete_btn"), this::deletePendingApkNow, Lang.s("s_close"));
     }
 
+    /** v0.6.2 (PayCal v0.6.7 parity): [기록 요약] failure-class shortcut buttons — at most two, total buttons ≤ 6. */
+    private static final int SUMMARY_MAX_FILTER_SHORTCUTS = 2;
+
+    /**
+     * v0.6.2 (PayCal v0.6.7 parity): a [기록 요약] shortcut [확인 · HTTP 5xx 1] turns that check failure-class filter on,
+     * expands the record area if it was compressed and redraws the card so the filtered rows show at once.
+     */
+    private void applyCheckFilterShortcut(int filter) {
+        updFilterSel = UpdateHistory.normalizeCheckFilter(filter);
+        Update.saveHistoryFilter(updFilterSel);
+        if (smoothUpdFilter != null) smoothUpdFilter.clearCheck();
+        Link.prefs.edit().putBoolean("updateRecordsOpen", true).apply();
+        refreshSmooth();
+    }
+
     /**
      * v0.5.8 (PayCal v0.6.3 parity): [기록 요약] — the check history and the download history in one dialog (success
      * rate · average elapsed · newest failures) with [복사] · [공유] · [닫기]. The body comes from UpdateHistory.
      * v0.6.0 (PayCal v0.6.5 · PadCTS v1.3.20 parity): the success-rate trend and failure-class counts lines join the
      * body, and a record side with records gets a [확인 기록 지우기] / [다운로드 기록 지우기] shortcut that still goes
      * through the count-confirmed clear dialog (confirmClearUpdateHistory / confirmClearDownloadHistory).
+     * v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): a check failure class with one or more records gets a shortcut
+     * button [확인 · HTTP 5xx 1] (at most two, total buttons ≤ 6 so the 85 % dialog budget holds) that turns that chip on.
      */
     private void showUpdateSummaryDialog() {
         final java.util.List<UpdateHistory.Record> checks = Update.checkHistory();
@@ -2742,6 +2791,19 @@ public class MainActivity extends Activity {
             labels.add(Lang.s("s_dl_summary_clear_downloads"));
             actions.add(this::confirmClearDownloadHistory);
         }
+        // v0.6.2: failure-class shortcuts (1+ record only, chip order), capped so the whole column stays within
+        // six buttons — copy · close · share still follow.
+        final int maxShortcuts = Math.min(SUMMARY_MAX_FILTER_SHORTCUTS, Math.max(0, 6 - (labels.size() + 3)));
+        int shortcuts = 0;
+        final int checkEff = UpdateHistory.effectiveFilter(checks, updFilterSel);
+        for (int f : UpdateHistory.visibleCheckFilters(checks, checkEff)) {
+            if (f <= UpdateHistory.FILTER_FAIL) continue;
+            if (shortcuts >= maxShortcuts) break;
+            final int pick = f;
+            labels.add(UpdateHistory.checkFilterShortcutLabel(pick, checks));
+            actions.add(() -> applyCheckFilterShortcut(pick));
+            shortcuts++;
+        }
         labels.add(Lang.s("s_dl_detail_copy"));
         actions.add(copyBody);
         labels.add(Lang.s("s_close"));
@@ -2749,7 +2811,7 @@ public class MainActivity extends Activity {
         final int shareIndex = labels.size();
         labels.add(Lang.s("s_dl_summary_share"));
         actions.add(share);
-        // v0.6.0: one ordered button list (2..5) — four or more stack in one column; the body stays selectable.
+        // v0.6.0: one ordered button list (2..6) — four or more stack in one column; the body stays selectable.
         Ui.dialogButtons(this, Lang.s("s_dl_summary_title"), body, labels.toArray(new String[0]),
                 actions.toArray(new Runnable[0]), shareIndex, true);
     }
@@ -3351,7 +3413,16 @@ public class MainActivity extends Activity {
                 if (updFilterSel <= UpdateHistory.FILTER_FAIL) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
             }
         }
-        final String updHistory = recordsCompressed ? "" : UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
+        // v0.6.2 (PayCal v0.6.7 · PadCTS v1.3.22 parity): six or more shown check rows fold to the newest five rows
+        // by default with [자세히 보기]/[접기]; the summary line stays while collapsed. The open pref is dropped once the
+        // list can no longer collapse (e.g. after [확인 기록 지우기]).
+        final java.util.List<UpdateHistory.Record> updShown = UpdateHistory.filtered(updRecords, updFilterSel);
+        final boolean updListCollapsible = UpdateHistory.checkListCollapsible(updShown);
+        if (!updListCollapsible && Link.prefs.getBoolean("updateCheckListOpen", false)) {
+            Link.prefs.edit().remove("updateCheckListOpen").apply();
+        }
+        final boolean updListExpanded = updListCollapsible && Link.prefs.getBoolean("updateCheckListOpen", false);
+        final String updHistory = recordsCompressed ? "" : UpdateHistory.historyCard(updRecords, updFilterSel, updListExpanded);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up = up.isEmpty() ? updHistory : up + "\n" + updHistory;
         // v0.5.1: the recent download history (newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
@@ -3368,9 +3439,24 @@ public class MainActivity extends Activity {
                 if (dlFilterSel <= UpdateHistory.FILTER_FAIL) smoothDlFilter.check(DL_FILTER + dlFilterSel);
             }
         }
+        // v0.6.2 (PayCal v0.6.7 parity): the same five-row collapse for six or more shown download rows; the statistics
+        // and counts lines below the rows stay while collapsed.
+        final java.util.List<UpdateHistory.DownloadRecord> dlShown = UpdateHistory.downloadShown(dlRecords, dlFilterSel);
+        final boolean dlListCollapsible = UpdateHistory.downloadListCollapsible(dlShown);
+        if (!dlListCollapsible && Link.prefs.getBoolean("updateDownloadListOpen", false)) {
+            Link.prefs.edit().remove("updateDownloadListOpen").apply();
+        }
+        dlListExpandedNow = dlListCollapsible && Link.prefs.getBoolean("updateDownloadListOpen", false);
         // v0.5.7: the waiting update APK summary + [파일 지우기] (hidden when no verified APK waits on disk).
         final String[] pend = pendingApkInfo();
-        final String pendSummary = UpdateHistory.pendingSummary(pend[0], parsePendingSize(pend[1]), pend[2]);
+        String pendSummary = UpdateHistory.pendingSummary(pend[0], parsePendingSize(pend[1]), pend[2]);
+        // v0.6.2 (PadCTS v1.3.21 · PadFont v1.3.18 parity): the waiting APK's archive metadata (versionCode · minSdk)
+        // from PendingMetaCache — the same single archive read as the signer cache fills it.
+        if (!pendSummary.isEmpty()) {
+            final Update.PendingMeta pmeta = Update.pendingApkMeta(this, Update.pendingApkVersion(this));
+            final String metaLine = pmeta == null ? "" : UpdateHistory.pendingMetaLine(pmeta.versionCode, pmeta.minSdk);
+            if (!metaLine.isEmpty()) pendSummary += " \u00b7 " + metaLine;
+        }
         if (smoothPendingNote != null) {
             final boolean show = !pendSummary.isEmpty();
             Ui.show(smoothPendingNote, show);
@@ -3420,6 +3506,15 @@ public class MainActivity extends Activity {
         if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty() && !recordsCompressed);
         // v0.6.1: the check-history failure-class chips under the three chips (hidden while compressed / with no history).
         renderUpdCategoryChips(updRecords);
+        // v0.6.2: [자세히 보기]/[접기] of the long check list — hidden while compressed, with no history or below six rows.
+        if (smoothUpdListToggle != null) {
+            final boolean showUpdToggle = updListCollapsible && !recordsCompressed;
+            Ui.show(smoothUpdListToggle, showUpdToggle);
+            if (showUpdToggle) {
+                Ui.say(smoothUpdListToggle, UpdateHistory.listToggleLabel(updListExpanded));
+                smoothUpdListToggle.setContentDescription(UpdateHistory.checkListToggleA11y(updShown, updListExpanded));
+            }
+        }
         // v0.5.2: the download-history chips and clear button behave the same way.
         if (smoothDlHistClear != null) {
             final boolean hasDl = !dlRecords.isEmpty();
@@ -3433,6 +3528,15 @@ public class MainActivity extends Activity {
         if (smoothDlFilter != null) Ui.show(smoothDlFilter, !dlRecords.isEmpty() && !recordsCompressed);
         // v0.5.9: the failure-class chips under the three chips (hidden while compressed / with no history).
         renderDlCategoryChips(dlRecords);
+        // v0.6.2: [자세히 보기]/[접기] of the long download list — hidden while compressed, with no history or below six rows.
+        if (smoothDlListToggle != null) {
+            final boolean showDlToggle = dlListCollapsible && !recordsCompressed;
+            Ui.show(smoothDlListToggle, showDlToggle);
+            if (showDlToggle) {
+                Ui.say(smoothDlListToggle, UpdateHistory.listToggleLabel(dlListExpandedNow));
+                smoothDlListToggle.setContentDescription(UpdateHistory.downloadListToggleA11y(dlShown, dlListExpandedNow));
+            }
+        }
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that

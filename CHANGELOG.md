@@ -1,5 +1,45 @@
 # 변경 내역
 
+## 0.6.2 (2026-12-30)
+
+`v0.6.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 62). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 긴 기록 접기/펼치기 (`UpdateHistory`, `MainActivity`)
+- **기본 5건 접힘:** `COLLAPSED_VISIBLE_RECORDS = 5`·`MIN_COLLAPSE_RECORDS = 6`, `checkListCollapsible`·`downloadListCollapsible`·`visibleCheckRecords`·`visibleDownloadRecords`. 확인·다운로드 기록이 6건 이상이면(필터 적용 후 기준) 기본으로 최신 5건만 보여 주고 `[자세히 보기]`/`[접기]` 버튼으로 펼칩니다. 5건 이하는 그대로.
+- **접힌 상태에서도 요약 유지:** `block(records, filter, expanded)`·`historyCard(records, filter, expanded)` 3인자 오버로드(2인자 오버로드는 펼친 상태 그대로) — 제목의 건수는 필터에 맞는 전체 건수(`확인 기록 (최근 10건)`), 접힌 상태에서도 요약 줄·다음 행동 안내·받기 통계/건수 줄은 그대로 남습니다.
+- **버튼·접근성:** `listToggleLabel`("자세히 보기"/"접기", 6개 언어, 기존 `s_update_notes_more`/`less` 재사용)·`checkListToggleA11y`/`downloadListToggleA11y`(새 키 `s_upd_list_toggle_a11y`·`s_dl_list_toggle_a11y`). 펼침 상태는 설정 `updateCheckListOpen`·`updateDownloadListOpen`에 기억하고, 기록이 5건 이하가 되면(지우기 등) 키를 지웁니다.
+- **받기 행:** `MainActivity.renderDownloadRows`가 `visibleDownloadRecords(shown, dlListExpandedNow)`만 그리고 `dlRowsKey` 서명에 펼침 상태(`x|`/`f|`)를 넣어 토글 때만 다시 그립니다.
+
+### ② [기록 요약] 확인 실패 분류 바로가기 · 사유 라벨 분류 병기 (`UpdateHistory`, `MainActivity`)
+- **바로가기 버튼:** `checkFilterShortcutLabel(filter, records)` → `확인 · HTTP 5xx 1`(새 키 `s_upd_filter_shortcut`, 6개 언어, 카드 칩과 같은 분류 이름·건수 배지). `[기록 요약]` 다이얼로그에 기록이 있는 확인 실패 분류(칩 순서)마다 최대 2개(`SUMMARY_MAX_FILTER_SHORTCUTS = 2`, 전체 버튼 6개 이하: `maxShortcuts = min(2, max(0, 6 - (기본 버튼 수)))`)를 붙이고, 누르면 `applyCheckFilterShortcut`이 그 분류 칩을 켜고 기록 영역을 펼쳐 다시 그립니다.
+- **분류 병기:** `reasonLabel`의 `REASON_SERVER`가 `HTTP 503 (HTTP 5xx)`처럼 코드와 분류를 함께 표시합니다(요약 줄·건수 줄·최신 실패 라벨·상세 제목 공통). 전체 문장 `reasonText`("GitHub 서버 오류 (HTTP 503)")는 그대로.
+
+### ③ 대기 APK 캐시 공유 · 설치 전 호환성 검사 (`Update`, `InstallCheck`, `UpdateHistory`)
+- **한 번의 아카이브 읽기:** `Update.readPendingArchive`가 `getPackageArchiveInfo(..., GET_SIGNING_CERTIFICATES)`를 한 번만 불러 서명·`PendingMeta`(minSdk·versionCode·versionName·byte 크기)·`InstallArchive`(패키지명·정규화 서명 이력·versionCode)를 함께 만들고, `PendingMetaCache`·`InstallArchiveCache`(path·NOFOLLOW 크기·mtime 키, 심볼릭 링크/0바이트/상한 초과 거부)가 기존 서명 캐시와 함께 이를 공유합니다. `pendingApkMeta`·`pendingApkInstallArchive`·`pendingMetaLine`("versionCode 62 · minSdk 31")로 대기 APK 요약 줄에 메타데이터를 붙입니다. `deletePendingApk`에서 세 캐시를 모두 비웁니다.
+- **설치 전 호환성 검사:** 새 순수 Java 클래스 `InstallCheck`(OK·PACKAGE_MISMATCH·SIGNER_MISMATCH·DOWNGRADE, `normalizeFingerprints`·`sameSigners`·`signersCoverInstalled`(회전 서명 이력 허용)·`isDowngrade`·`check`·`messageKey`·`shortKey`). `Update.install` 작업 스레드가 설치 세션을 열기 전에 `installBlockedReason(app, v)`로 패키지명·서명·versionCode를 확인하고, 막히면 `install-blocked:<사유>`를 기록해 카드·기록·상세에 `s_install_block_*` 설명(6개 언어)과 `s_install_short_*` 라벨로 알립니다. 알 수 없는 아카이브 값은 막지 않습니다(시스템 설치 관리자가 최종 판단).
+- **새 사유:** `UpdateHistory.REASON_INSTALL_BLOCKED = 25`, `installBlockReason`, `reasonKind`/`reasonText`/`reasonLabel`/`downloadDetailMessage` 분기, 재시도 불가(`downloadRetryable` 거짓).
+
+### ④ 다이얼로그 높이 예산 `DialogFit` (`Ui.showButtons`, `DialogFit`)
+- **85% 예산·최소 스크롤·상단 버튼 보호:** 새 순수 Java 클래스 `DialogFit` — `BUDGET_FRACTION = 0.85f`·`MIN_SCROLL_DP = 72`, `budgetPx`·`chromeHeightPx`·`scrollMaxHeightPx`·`boxCapPx = min(INT_MAX, max(budget, chrome + scrollMax))`. `Ui.showButtons`가 실제로 잰 제목·버튼 열 높이(고정 부분)로 계산해, 버튼 5~6개가 세로로 쌓여 고정 부분이 85% 예산을 넘어도 상자 높이를 고정 부분 + 최소 스크롤까지 늘려 하단 버튼이 잘리지 않게 합니다(v0.6.0의 추정 `buttonReserve` 공식 대체).
+
+### ⑤ 심층 감사
+- **[진단 공유] 머리말의 고아 분류 필터 (`MainActivity.shareUpdateDiagnostics`):** 저장된 필터를 그대로 넘겨, 기록이 회전해 사라진 분류 필터면 카드에는 `전체`로 보이는데 공유 머리말에는 `HTTP 5xx`로 남던 문제를 `effectiveFilter`·`downloadEffectiveFilter` 적용으로 고쳤습니다.
+- **막힌 설치 상세에 내부 토큰 노출 (`UpdateHistory.downloadDetailMessage`):** `install-blocked:signer_mismatch` 같은 내부 토큰을 사유 줄에 그대로 보여 주던 것을 `reasonText`의 설명 문장으로 바꿨습니다.
+- **세로 버튼 5~6개 다이얼로그 잘림 (`Ui.showButtons`):** v0.6.0의 `buttonReserve` 추정치는 큰 글꼴·작은 화면에서 실제 버튼 높이를 못 따라가 하단 버튼이 잘릴 수 있어, 실제 높이 측정 + `DialogFit.boxCapPx`로 대체했습니다.
+- **같은 아카이브를 세 번 읽던 문제 (`Update`):** 카드 갱신·업데이트 팝업·설치 직전이 각각 `getPackageArchiveInfo`를 호출하던 것을 `readPendingArchive` 한 번으로 모으고(서명·메타·호환성 캐시), 설치 직전 검사는 카드가 채운 `InstallArchiveCache`를 재사용합니다.
+- **해외 동향(2026-12-30 15:1x KST 확인 — 변동 없음):** 상류 qoqoqi `3899b31`(2026-12-29 15:37 UTC, README 문서만)·열린 PR 3개(#68·#66·#55)·릴리스 `v0.25`/`engine-3`/`engine-ayn-5` 그대로. `xizt159/LTPO-X-COS` `7b0a167` v1.0.5, tryptz `999feda` v1.1.6, suqi8/OShin `252c35a` v17.1.3955, salokrwhite/ColorX-120fps-165Hz `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, snoozeGG/LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2 모두 그대로.
+- **UI 규칙 유지:** 원형 `ⓘ`/`×` 아이콘, 아코디언 헤더 전체 48 dp 터치, 순수 화이트/블랙 단색(그라데이션 0%), 날짜·시간·숫자 직접 편집·범위 밖 차단, 십진 `KB`/`MB` 표기 그대로입니다.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **28,334검사**(v0.6.1 27,878 → +456, 신규 `v062`·새 Lang 키 포함), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 14,998참조 · 167클래스), 6개 언어 448문장 · `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging`: `dev.warage.smoothos` versionCode `62` versionName `0.6.2`, 권한 9개 유지.
+- 실서명 APK: **1,105,816바이트 (1,105.82 KB · 1.11 MB)**, SHA-256 `7255aca576098b0fcff2bfc234d52f9f18885886507735074844750221d4f61c`.
+- `/workspace/downloads/SmoothOS-0.6.2.apk`와 `.sha256` 복사 후 `sha256sum -c` → `SmoothOS-0.6.2.apk: OK`.
+- **실기기 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.
+
 ## 0.6.1 (2026-12-30)
 
 `v0.6.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 61). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.

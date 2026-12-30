@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.6.1";
+    static final String VERSION = "0.6.2";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -810,11 +810,242 @@ public class Update extends JobService {
     static String apkSigner(Context c, File apk) {
         // v0.5.7 audit: only a regular file is read as an APK — a planted symbolic link is never followed.
         if (c == null || apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) return "";
+        return signerFingerprint(archiveSignerInfo(c, apk));
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.22 · PayCal v0.6.7 · PadFont v1.3.19 parity): the ONE
+     * {@code PackageManager.getPackageArchiveInfo(..., GET_SIGNING_CERTIFICATES)} read of the waiting APK that yields
+     * the signing certificates, the manifest metadata ({@link PendingMeta}) and the install-compatibility fields
+     * ({@link InstallArchive}) together — the card, the update popup and the pre-install check no longer parse the
+     * archive more than once per path · size · mtime. Null when the archive cannot be read; never throws.
+     */
+    private static android.content.pm.PackageInfo archiveSignerInfo(Context c, File apk) {
+        if (c == null || apk == null) return null;
         try {
-            return signerFingerprint(c.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES));
+            return c.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
         } catch (RuntimeException e) {
-            return "";
+            return null;
         }
+    }
+
+    /**
+     * v0.6.2: the full SHA-256 certificate fingerprints of one PackageInfo's signers — a multi-signer APK uses
+     * {@code getApkContentsSigners()}, a rotated key keeps its lineage in {@code getSigningCertificateHistory()}
+     * (same rule as PadCTS's signerDigests / InstallCheck). Null when no signer can be read.
+     */
+    private static String[] signerDigests(android.content.pm.PackageInfo info) {
+        if (info == null || info.signingInfo == null) return null;
+        android.content.pm.Signature[] signers = info.signingInfo.hasMultipleSigners()
+                ? info.signingInfo.getApkContentsSigners()
+                : info.signingInfo.getSigningCertificateHistory();
+        if (signers == null || signers.length == 0) signers = info.signingInfo.getApkContentsSigners();
+        if (signers == null || signers.length == 0) return null;
+        final String[] out = new String[signers.length];
+        for (int i = 0; i < signers.length; ++i) out[i] = sha256Hex(signers[i].toByteArray());
+        return out;
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.21 · PadFont v1.3.18 parity): manifest metadata read from the waiting APK archive —
+     * versionName, versionCode, minSdk and byte size. Fields the platform could not parse stay 0 / "" (never guessed).
+     */
+    static final class PendingMeta {
+        final int minSdk;
+        final long versionCode;
+        final String versionName;
+        final long sizeBytes;
+
+        PendingMeta(int minSdk, long versionCode, String versionName, long sizeBytes) {
+            this.minSdk = Math.max(0, minSdk);
+            this.versionCode = Math.max(0L, versionCode);
+            final String v = versionName == null ? "" : versionName.trim();
+            this.versionName = v.length() > 64 ? v.substring(0, 64) : v;
+            this.sizeBytes = Math.max(0L, sizeBytes);
+        }
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.21 · PadFont v1.3.18 PendingMetaCache parity): caches the waiting APK's manifest metadata
+     * ({@link PendingMeta}) keyed by path · byte size · last-modified millis so a card re-render, the diagnostics
+     * report or the update popup reuse the remembered version · minSdk · size instead of parsing the archive again.
+     * A symbolic link, directory or special file is never cached (and clears the remembered entry); a changed file
+     * misses at once. {@link #hits} counts reused results, {@link #misses} counts fresh stores.
+     */
+    static final class PendingMetaCache {
+        private String key = "";
+        private PendingMeta meta;
+        int hits;
+        int misses;
+
+        /** True when the remembered metadata still describes this file; an invalid path clears it and returns false. */
+        synchronized boolean matches(File file) {
+            final String k = pendingFileKey(file);
+            if (k.isEmpty()) {
+                key = "";
+                meta = null;
+                return false;
+            }
+            if (k.equals(key)) {
+                hits++;
+                return true;
+            }
+            key = "";
+            meta = null;
+            return false;
+        }
+
+        /** The remembered metadata — null when none matches the current file. */
+        synchronized PendingMeta meta() {
+            return meta;
+        }
+
+        /** Stores freshly read metadata; a null value or an invalid file clears the cache instead. */
+        synchronized void store(File file, PendingMeta value) {
+            final String k = pendingFileKey(file);
+            if (k.isEmpty() || value == null) {
+                key = "";
+                meta = null;
+                return;
+            }
+            misses++;
+            key = k;
+            meta = value;
+        }
+
+        /** Drops the remembered metadata (no waiting APK, [파일 지우기], a new download or install). */
+        synchronized void clear() {
+            key = "";
+            meta = null;
+        }
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.22 · PadFont v1.3.19 · PayCal v0.6.7 parity): install-compatibility fields read from the
+     * waiting APK archive in the same single read — package name, canonical signing-history fingerprints
+     * (comma-joined, lower-cased, sorted, de-duplicated) and version code. Fields the platform could not parse stay
+     * "" / 0 and never block the install ({@link InstallCheck}).
+     */
+    static final class InstallArchive {
+        final String packageName;
+        final String signers;
+        final long versionCode;
+
+        InstallArchive(String packageName, String signers, long versionCode) {
+            final String p = packageName == null ? "" : packageName.trim();
+            this.packageName = p.length() > 255 ? p.substring(0, 255) : p;
+            this.signers = signers == null ? "" : signers.trim().toLowerCase(java.util.Locale.ROOT);
+            this.versionCode = Math.max(0L, versionCode);
+        }
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.22 · PadFont v1.3.19 · PayCal v0.6.7 parity): caches the waiting APK's install-compatibility
+     * fields ({@link InstallArchive}) keyed by path · byte size · last-modified millis so the pre-install check reuses
+     * the archive read the card already did instead of calling {@code getPackageArchiveInfo} again.
+     */
+    static final class InstallArchiveCache {
+        private String key = "";
+        private InstallArchive value;
+        int hits;
+        int misses;
+
+        /** True when the remembered install fields still describe this file; an invalid path clears it. */
+        synchronized boolean matches(File file) {
+            final String k = pendingFileKey(file);
+            if (k.isEmpty()) {
+                key = "";
+                value = null;
+                return false;
+            }
+            if (k.equals(key)) {
+                hits++;
+                return true;
+            }
+            key = "";
+            value = null;
+            return false;
+        }
+
+        /** The remembered install fields — null when none matches the current file. */
+        synchronized InstallArchive value() {
+            return value;
+        }
+
+        /** Stores freshly read install fields; a null value or an invalid file clears the cache instead. */
+        synchronized void store(File file, InstallArchive v) {
+            final String k = pendingFileKey(file);
+            if (k.isEmpty() || v == null) {
+                key = "";
+                value = null;
+                return;
+            }
+            misses++;
+            key = k;
+            value = v;
+        }
+
+        /** Drops the remembered install fields (no waiting APK, [파일 지우기], a new download or install). */
+        synchronized void clear() {
+            key = "";
+            value = null;
+        }
+    }
+
+    /** v0.6.2: cache key of the waiting APK — path · NOFOLLOW size · mtime; "" for a link, directory, missing or 0-byte file. */
+    private static String pendingFileKey(File apk) {
+        if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) return "";
+        final long len = UpdateFeed.regularFileSizeNoFollow(apk);
+        final long mtime = UpdateFeed.regularFileMtimeNoFollow(apk);
+        if (len <= 0L || len > MAX_APK || mtime <= 0L) return "";
+        return apk.getAbsolutePath() + "|" + len + "|" + mtime;
+    }
+
+    /** v0.6.2: the shared metadata cache instance of the waiting APK (single archive read with the signer cache). */
+    private static final PendingMetaCache pendingMetaCache = new PendingMetaCache();
+    /** v0.6.2: the shared install-compatibility cache instance of the waiting APK. */
+    private static final InstallArchiveCache pendingInstallCache = new InstallArchiveCache();
+
+    /** v0.6.2: one archive read result shared by the signer, metadata and install-compatibility caches. */
+    private static final class PendingArchive {
+        final String fingerprint;
+        final int signerState;
+        final PendingMeta meta;
+        final InstallArchive install;
+
+        PendingArchive(String fingerprint, int signerState, PendingMeta meta, InstallArchive install) {
+            this.fingerprint = fingerprint == null ? "" : fingerprint;
+            this.signerState = signerState;
+            this.meta = meta;
+            this.install = install;
+        }
+    }
+
+    /**
+     * v0.6.2: ONE archive read that yields the short signer fingerprint, the signer match state, the manifest
+     * metadata and the install-compatibility fields together (PadCTS v1.3.22 readPendingArchive parity).
+     */
+    private static PendingArchive readPendingArchive(Context c, File apk) {
+        final android.content.pm.PackageInfo info = archiveSignerInfo(c, apk);
+        final String fp = signerFingerprint(info);
+        final String installed = installedSigner(c);
+        final int state = fp.isEmpty() ? UpdateHistory.SIGNER_NONE
+                : installed.isEmpty() ? UpdateHistory.SIGNER_UNKNOWN
+                : installed.equals(fp) ? UpdateHistory.SIGNER_MATCH : UpdateHistory.SIGNER_DIFFER;
+        int minSdk = 0;
+        long code = 0L;
+        String versionName = "";
+        String packageName = "";
+        if (info != null) {
+            if (info.applicationInfo != null) minSdk = info.applicationInfo.minSdkVersion;
+            code = info.getLongVersionCode();
+            versionName = info.versionName == null ? "" : info.versionName.trim();
+            packageName = info.packageName == null ? "" : info.packageName;
+        }
+        final long size = apk == null ? 0L : UpdateFeed.regularFileSizeNoFollow(apk);
+        final String[] apkDigests = signerDigests(info);
+        final InstallArchive install = new InstallArchive(packageName, InstallCheck.normalizeFingerprints(apkDigests), code);
+        return new PendingArchive(fp, state, new PendingMeta(minSdk, code, versionName, size), install);
     }
 
     /** v0.4.3: the downloaded APK file of this version in the cache directory (same name Update.install downloads). */
@@ -850,14 +1081,20 @@ public class Update extends JobService {
     static PendingSigner pendingApkSignerInfo(Context c, String version) {
         final File apk = downloadedApk(c, version);
         if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) {
+            pendingMetaCache.clear();
+            pendingInstallCache.clear();
             return new PendingSigner("", UpdateHistory.SIGNER_NONE);
         }
         final String key = apk.getAbsolutePath() + "|" + UpdateFeed.regularFileSizeNoFollow(apk) + "|"
                 + UpdateFeed.regularFileMtimeNoFollow(apk);
         final PendingSigner cached = pendingSignerValue;
         if (key.equals(pendingSignerKey) && cached != null) return cached;
-        final String fp = apkSigner(c, apk);
-        if (fp.isEmpty()) {
+        final PendingArchive archive = readPendingArchive(c, apk);
+        // v0.6.2 (PadCTS v1.3.22 parity): the single archive read also fills the metadata and install-compatibility
+        // caches, so the card, the popup and the pre-install check never parse the archive again.
+        if (!pendingMetaCache.matches(apk) || pendingMetaCache.meta() == null) pendingMetaCache.store(apk, archive.meta);
+        if (!pendingInstallCache.matches(apk) || pendingInstallCache.value() == null) pendingInstallCache.store(apk, archive.install);
+        if (archive.fingerprint.isEmpty()) {
             // v0.5.9: an unreadable archive is remembered for this path · size · mtime too (no re-parse every tick);
             // a changed file gets a new key at once.
             final PendingSigner none = new PendingSigner("", UpdateHistory.SIGNER_NONE);
@@ -865,16 +1102,88 @@ public class Update extends JobService {
             pendingSignerValue = none;
             return none;
         }
-        final String installed = installedSigner(c);
-        final int state = installed.isEmpty() ? UpdateHistory.SIGNER_UNKNOWN
-                : installed.equals(fp) ? UpdateHistory.SIGNER_MATCH : UpdateHistory.SIGNER_DIFFER;
-        final PendingSigner fresh = new PendingSigner(fp, state);
-        if (state != UpdateHistory.SIGNER_UNKNOWN) {
+        final PendingSigner fresh = new PendingSigner(archive.fingerprint, archive.signerState);
+        if (archive.signerState != UpdateHistory.SIGNER_UNKNOWN) {
             // an unreadable installed signing key is retried next call instead of pinning 확인 불가 forever
             pendingSignerKey = key;
             pendingSignerValue = fresh;
         }
         return fresh;
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.21 · PadFont v1.3.18 parity): the waiting APK's manifest metadata (minSdk · versionCode ·
+     * versionName · byte size) from {@link PendingMetaCache}, sharing ONE archive read with the signer and install
+     * caches. Null when no waiting APK exists or it cannot be read.
+     */
+    static PendingMeta pendingApkMeta(Context c, String version) {
+        final File apk = downloadedApk(c, version);
+        if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) {
+            pendingMetaCache.clear();
+            pendingInstallCache.clear();
+            return null;
+        }
+        if (pendingMetaCache.matches(apk) && pendingMetaCache.meta() != null) return pendingMetaCache.meta();
+        pendingApkSignerInfo(c, version);
+        return pendingMetaCache.matches(apk) ? pendingMetaCache.meta() : null;
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.22 · PadFont v1.3.19 parity): the waiting APK's install-compatibility fields (package name ·
+     * canonical signing history · version code) from {@link InstallArchiveCache}, sharing the same single archive read
+     * as the card. Null when no waiting APK exists or it cannot be read.
+     */
+    static InstallArchive pendingApkInstallArchive(Context c, String version) {
+        final File apk = downloadedApk(c, version);
+        if (apk == null || UpdateFeed.isSymlinkNoFollow(apk) || !UpdateFeed.isRegularNoFollow(apk)) {
+            pendingMetaCache.clear();
+            pendingInstallCache.clear();
+            return null;
+        }
+        if (pendingInstallCache.matches(apk) && pendingInstallCache.value() != null) return pendingInstallCache.value();
+        pendingApkSignerInfo(c, version);
+        return pendingInstallCache.value();
+    }
+
+    /**
+     * v0.6.2 (PadCTS v1.3.22 · PayCal v0.6.7 parity): pre-install compatibility check between the running app and the
+     * verified APK — package name, signing history (rotation lineage accepted) and version code. Reuses the archive
+     * fields cached by the card's single read ({@link #pendingApkInstallArchive}); unknown archive fields never block
+     * and the system installer stays the final authority. Returns {@link InstallCheck#OK} or a blocking reason.
+     */
+    static String installBlockedReason(Context c, String version) {
+        if (c == null) return InstallCheck.OK;
+        final InstallArchive install = pendingApkInstallArchive(c, version);
+        if (install == null) return InstallCheck.OK;
+        return InstallCheck.check(c.getPackageName(), install.packageName, installedSignerFingerprints(c), install.signers,
+                installedVersionCode(c), install.versionCode);
+    }
+
+    /** v0.6.2 (PadCTS v1.3.22 parity): the installed app's canonical signing-certificate fingerprints, read once. */
+    private static volatile String installedSignersCache = "";
+
+    static String installedSignerFingerprints(Context c) {
+        final String known = installedSignersCache;
+        if (!known.isEmpty()) return known;
+        if (c == null) return "";
+        try {
+            final android.content.pm.PackageInfo info = c.getPackageManager().getPackageInfo(Broker.PKG, PackageManager.GET_SIGNING_CERTIFICATES);
+            final String fps = InstallCheck.normalizeFingerprints(signerDigests(info));
+            if (!fps.isEmpty()) installedSignersCache = fps;
+            return fps;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** v0.6.2 (PadCTS v1.3.22 parity): the installed app's versionCode (0 when unreadable) for the downgrade check. */
+    static long installedVersionCode(Context c) {
+        if (c == null) return 0L;
+        try {
+            return c.getPackageManager().getPackageInfo(Broker.PKG, 0).getLongVersionCode();
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return 0L;
+        }
     }
 
     /** v0.4.3: short fingerprint of the downloaded APK of this version, or "" when it was not downloaded yet. */
@@ -956,11 +1265,13 @@ public class Update extends JobService {
                 final File apk = v.isEmpty() ? null : downloadedApk(c, v);
                 boolean gone = true;
                 if (apk != null) gone = UpdateFeed.deletePendingFile(apk);
-                // v0.5.9 audit: the waiting-file SHA-256 and signer caches never outlive a delete.
+                // v0.5.9 audit: the waiting-file SHA-256, signer, metadata and install-compatibility caches never outlive a delete.
                 pendingShaKey = "";
                 pendingShaValue = "";
                 pendingSignerKey = "";
                 pendingSignerValue = new PendingSigner("", UpdateHistory.SIGNER_NONE);
+                pendingMetaCache.clear();
+                pendingInstallCache.clear();
                 try {
                     // pending prefs of the waiting file: the dialog's expand / SHA states do not outlive the file.
                     prefs(c).edit().remove("updateNotesOpen").remove("updateShaOpen").apply();
@@ -1117,6 +1428,11 @@ public class Update extends JobService {
                 }
                 // v0.5.4: a cancel that arrived as the download finished must not open the installer screen.
                 if (cancelRequested || Thread.currentThread().isInterrupted()) throw new IOException("interrupted");
+                // v0.6.2 (PadCTS v1.3.22 · PayCal v0.6.7 parity): the pre-install compatibility check runs before the
+                // installer session opens — package name, signing history and versionCode — so a mismatched or
+                // downgraded file is explained on the card instead of failing silently in the system installer.
+                final String blocked = installBlockedReason(app, v);
+                if (!InstallCheck.OK.equals(blocked)) throw new IOException(InstallCheck.TOKEN_PREFIX + blocked);
                 problem = "";  // v0.4.5: a try that succeeds after an earlier failure leaves no stale failure text
                 setProgress(100, prep.attempts, 10);  // v0.5.5: 100% is its own full announcement bucket
                 // v0.5.5 audit: the success record is written only after hand() ruled out a late cancel — before, a
