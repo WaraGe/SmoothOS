@@ -1897,6 +1897,37 @@ public class UpdateFeedTest {
                 });
             }
         }
+        // --- v0.5.8: average-speed remaining time (UpdateFeed.etaSeconds / etaText)
+        Lang.set("ko");
+        is(UpdateFeed.ETA_MIN_ELAPSED_MS, 1_000L, "v0.5.8 ETA needs at least 1 s of elapsed time");
+        is(UpdateFeed.ETA_MAX_SECONDS, 3_600L, "v0.5.8 ETA is omitted above one hour");
+        is(UpdateFeed.etaSeconds(500_000L, 1_000_000L, 1_000L), 1L, "v0.5.8 half done in 1 s leaves 1 s");
+        is(UpdateFeed.etaSeconds(500_000L, 1_000_000L, 2_000L), 2L, "v0.5.8 half done in 2 s leaves 2 s");
+        is(UpdateFeed.etaSeconds(621_000L, 1_100_000L, 1_900L), 2L, "v0.5.8 621 KB of 1.1 MB in 1.9 s leaves 2 s (rounded up)");
+        is(UpdateFeed.etaSeconds(999L, 1_000L, 1_000L), 1L, "v0.5.8 a fraction of a second rounds up to 1");
+        is(UpdateFeed.etaSeconds(0L, 1_000_000L, 5_000L), -1L, "v0.5.8 nothing received yet is omitted");
+        is(UpdateFeed.etaSeconds(1_000_000L, 1_000_000L, 5_000L), -1L, "v0.5.8 a finished download has no ETA");
+        is(UpdateFeed.etaSeconds(1_200_000L, 1_000_000L, 5_000L), -1L, "v0.5.8 done past the total has no ETA");
+        is(UpdateFeed.etaSeconds(1_000L, 0L, 5_000L), -1L, "v0.5.8 chunked (unknown total) has no ETA");
+        is(UpdateFeed.etaSeconds(1_000L, -5L, 5_000L), -1L, "v0.5.8 a negative total has no ETA");
+        is(UpdateFeed.etaSeconds(1_000L, 1_000_000L, 999L), -1L, "v0.5.8 under 1 s elapsed is omitted");
+        is(UpdateFeed.etaSeconds(1_000L, 1_000_000L, 1_000L), 999L, "v0.5.8 exactly 1 s elapsed gives a 999 s estimate");
+        is(UpdateFeed.etaSeconds(1_000L, 4_000_000L, 1_000L), -1L, "v0.5.8 an estimate beyond one hour is omitted");
+        is(UpdateFeed.etaSeconds(1_000L, 3_602_000L, 1_000L), -1L, "v0.5.8 just past one hour is omitted");
+        is(UpdateFeed.etaSeconds(1_000L, 3_601_000L, 1_000L), 3_600L, "v0.5.8 exactly one hour is still shown");
+        is(UpdateFeed.etaSeconds(1L, 2L, Long.MAX_VALUE), -1L, "v0.5.8 a huge elapsed time gives no bogus ETA");
+        yes(UpdateFeed.etaSeconds(Long.MAX_VALUE / 2, Long.MAX_VALUE, 1_000L) >= 1L, "v0.5.8 huge byte counts do not overflow");
+        is(UpdateFeed.etaText(0L, 1_000_000L, 5_000L), "", "v0.5.8 etaText is empty when omitted");
+        is(UpdateFeed.etaText(500_000L, 1_000_000L, 1_000L), "남은 시간 약 1초", "v0.5.8 Korean etaText");
+        is(UpdateFeed.etaText(621_000L, 1_100_000L, 1_900L), "남은 시간 약 2초", "v0.5.8 Korean etaText from the 621 KB sample");
+        Lang.set("en");
+        is(UpdateFeed.etaText(500_000L, 1_000_000L, 1_000L), "about 1 s left", "v0.5.8 English etaText");
+        for (String code : new String[]{"ko", "en", "zh-CN", "zh-TW", "ja", "th"}) {
+            Lang.set(code);
+            final String t = UpdateFeed.etaText(500_000L, 1_000_000L, 1_000L);
+            yes(t.contains("1") && !t.contains("%"), "v0.5.8 etaText carries the number in " + code + " (" + t + ")");
+        }
+        Lang.set("ko");
         System.out.println("update feed ok (" + checks + " checks)");
     }
 

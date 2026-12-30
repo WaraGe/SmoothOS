@@ -727,3 +727,16 @@ OnePlus 15T(ColorOS 17.0.1.200)에서 실측된 `dsk66625/OnePlus-ColorOS-Global
 - **회귀:** `VrrTest v057`(26,102검사 — 25,470 → +632), `UpdateFeedTest` 606검사(577 → +29), `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 14,149참조 · 158클래스), 6개 언어 448문장 · `44 plans equal`.
 - **라이브 검증(2026-12-30 00:40 KST):** `v0.5.7` Latest·APK 1,077,144바이트·`digest`=`sha256:e58255d5789dd7ee0080a8fc5a3497975bf094edfc595be36d0691fa454d1879`·302 `Location` **949자** 통과·실제 다운로드 200·SHA 일치·`atBytes` 100조각·진행 이벤트 22개.
 - **v0.5.7 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.
+
+---
+
+## v0.5.8 (2026-12-30): 받기 남은 시간·[파일 지우기] 확인 창·기록 3건 압축·건수 줄·[기록 요약]·심층 감사
+
+- **받기 남은 시간 (`UpdateFeed.etaSeconds`·`etaText`·`s_update_download_eta`·`Update.tryStartedNanos`/`tryElapsedMs`·`MainActivity.progressText`):** 크기를 아는 받기 진행 줄에 평균 속도 기반 남은 시간을 붙입니다(`받는 중 45% · 621 KB / 1.1 MB · 남은 시간 약 3초`, 6개 언어). 1초 미만·0바이트·완료·chunked·1시간 초과·재시도 중에는 생략하고, 100%·chunked 문구와 10% TalkBack 버킷은 그대로입니다. 최악 `99% · 207.6 MB / 209.7 MB · 남은 시간 약 3600초`도 360dp·1.15× 3줄·600dp·1.3× 2줄 예산 안에 듭니다.
+- **`[파일 지우기]` 확인 창 (`UpdateHistory.deleteConfirmBody`·`s_dl_delete_title`·`s_dl_delete_warning`·`MainActivity.confirmDeletePendingApk`):** 파일명·십진 크기·SHA-256 앞 12자를 확인 창으로 먼저 묻고, 한 번 더 눌러야 `deletePendingApkNow()`가 실행됩니다(카드·성공 상세 공통).
+- **교차 패치 (`PadCTS v1.3.18`·`PayCal v0.6.3`):** 확인·다운로드 기록이 둘 다 3건 이상이면 `확인 N건(성공률 P%) · 다운로드 N건(성공률 P%)` 한 줄과 `[기록 펼치기]`/`[기록 접기]`로 접고(`recordsCompressible`·`recordsSummary`·`recordsToggleA11y`·`updateRecordsOpen`, 진단 버튼은 압축 밖 유지), 받기 기록에 결과별 건수 줄(`성공 1 · 취소 1 · 실패 1 · 체크섬 파일 손상 ×1`, `downloadCountsLine`·`s_dl_counts`)과 통합 `[기록 요약]` 다이얼로그(`summaryDialogBody`·`newestCheckFailureLabel`·`newestDownloadFailureLabel`, `[복사]`·`[공유]`)를 더했습니다.
+- **심층 감사:** 빈 시각 받기 줄의 TalkBack 문구가 구분자로 시작하던 문제(`downloadRowA11y`), 설치 전달 `hand()`의 심볼릭 링크 추적(NOFOLLOW 가드·`LinkOption.NOFOLLOW_LINKS` 스트림), `sha256File`·`Update.sha256(File)`의 NOFOLLOW 스트림·열기 후 재검사, `deletePendingApk`가 카드와 같은 `pendingApkVersion`을 쓰도록 통일.
+- **해외 동향(2026-12-30 10:5x KST 재확인):** 상류 qoqoqi `3899b31`(2026-12-29 15:37 UTC, README 문서만 — 엔진·앱 변경 없음), 릴리스 `engine-ayn-5`/`engine-3`/`v0.25`·열린 PR 3개(#68·#66·#55) 그대로. `xizt159/LTPO-X-COS` `7b0a167`(v1.0.5), tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2 모두 그대로. 새 루트리스 ColorOS 17 저장소 3개(`rohitsinghcoder/ltpo165` 12-29 — OnePlus 15 165/144Hz 동적 LTPO, `Aadit-A/HzFlow-ColorOS17` 12-26 — 오프라인 앱별 주사율, `edisontumacder2011-ops/Adaptiveherts` 12-27 — 터치 120Hz·유휴 60Hz Magisk/KernelSU 모듈)는 OPD2515 전용이 아니었습니다. OPD2515 검색 상위는 여전히 iPadOS/macOS/Linux 포팅 저장소(GuangYiDing·JeremyGeeker·Axiang-dev 등)입니다.
+- **회귀:** `VrrTest v058`(26,571검사 — 26,102 → +469), `UpdateFeedTest` 634검사(606 → +28), `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31, 14,314참조 · 158클래스), 6개 언어 448문장 · `44 plans equal`.
+- **라이브 검증:** (릴리스 후 기록)
+- **v0.5.8 미검증:** 위 변경은 JVM 검사·소스 계약·컴파일·서명·라이브 프로브 기준이며 OPD2515(ColorOS 17) 실기기에서 직접 확인하지 않았습니다.

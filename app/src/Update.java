@@ -34,7 +34,7 @@ public class Update extends JobService {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     static final String RELEASES = "https://github.com/" + REPO + "/releases/";
     /** Kept identical to AndroidManifest.xml's versionName (tools/test.sh checks it). */
-    static final String VERSION = "0.5.7";
+    static final String VERSION = "0.5.8";
     /** Kept identical to AndroidManifest.xml's versionCode; also marks a What's New badge as seen. */
     static final int VERSION_CODE = Vrr.VERSION_CODE;
     static final String USER_AGENT = "SmoothOS/" + VERSION;
@@ -131,6 +131,22 @@ public class Update extends JobService {
         final long p = d >= total ? 99L
                 : (d <= Long.MAX_VALUE / 100L ? d * 100L / total : (long) ((double) d * 100.0 / (double) total));
         return (int) Math.max(0L, Math.min(99L, p));
+    }
+
+    /**
+     * v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.2 parity): monotonic start of the current try. Reset when a download
+     * starts and again when a retry starts, so a retry pause never counts toward the average-speed ETA.
+     */
+    private static volatile long tryStartedNanos = 0L;
+
+    /**
+     * v0.5.8: milliseconds elapsed in the current download try (monotonic), or -1 when no download is running or
+     * the clock went backwards. The remaining-time estimate is shown only for the first try (attempt 1).
+     */
+    static long tryElapsedMs() {
+        final long start = tryStartedNanos;
+        if (!busy || start == 0L) return -1L;
+        return elapsedMs(start);
     }
     /** v0.5.3: the worker thread of the download in flight — [다운로드 취소] interrupts it to break a retry pause/read. */
     static volatile Thread downloadWorker;
@@ -454,7 +470,10 @@ public class Update extends JobService {
     }
 
     private static String sha256(File f) {
-        try (InputStream in = new FileInputStream(f)) {
+        // v0.5.8 audit: NOFOLLOW stream and a re-check, so a link swapped in after the caller's stat is refused.
+        if (f == null || UpdateFeed.isSymlinkNoFollow(f) || !UpdateFeed.isRegularNoFollow(f)) return "";
+        try (InputStream in = java.nio.file.Files.newInputStream(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (UpdateFeed.isSymlinkNoFollow(f) || !UpdateFeed.isRegularNoFollow(f)) return "";
             final MessageDigest md = MessageDigest.getInstance("SHA-256");
             final byte[] b = new byte[65536];
             for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n);
@@ -766,7 +785,7 @@ public class Update extends JobService {
         synchronized (Update.class) {
             if (busy) return false;
             try {
-                final String v = latest();
+                final String v = pendingApkVersion(c);  // v0.5.8 audit: the same verified waiting version the card shows
                 final File apk = v.isEmpty() ? null : downloadedApk(c, v);
                 boolean gone = true;
                 if (apk != null) gone = UpdateFeed.deletePendingFile(apk);
@@ -814,6 +833,7 @@ public class Update extends JobService {
             busy = true;
             waitingUntil = 0;
             setProgress(0, 0, -1);  // v0.5.4: one immutable snapshot; v0.5.5: a fresh announcement bucket
+            tryStartedNanos = System.nanoTime();  // v0.5.8: the ETA clock starts with this try
             cancelRequested = false;  // v0.5.3: a fresh download starts uncancelled
         }
         problem = "";
@@ -896,6 +916,7 @@ public class Update extends JobService {
 
                             @Override public void retrying(int retry, int total, String why, long pause) {
                                 if (!cancelRequested) {  // v0.5.3: the retry notice (retry 1/2) instead of the raw reason
+                                    tryStartedNanos = System.nanoTime();  // v0.5.8: a retry restarts the ETA clock (ETA is hidden on retries)
                                     setProgress(0, retry + 1, -1, 0L, 0L);  // v0.5.6: a retry starts again from 0 bytes
                                     problem = Lang.f("s_dl_retry_notice", retry, total);
                                 }
@@ -1126,13 +1147,16 @@ public class Update extends JobService {
             }
             final long size = file.length();
             if (!InstallSession.usableApk(size)) throw new IOException(Lang.s("s_apk_empty"));  // v0.4.9: six languages
+            // v0.5.8 audit (PadCTS v1.3.18 parity): only a regular file opened without following links is handed to
+            // the installer — a symbolic link planted at the cache path after verification is refused, never read.
+            if (file == null || UpdateFeed.isSymlinkNoFollow(file) || !UpdateFeed.isRegularNoFollow(file)) throw new IOException("files");
             if (cancelRequested || Thread.currentThread().isInterrupted()) throw new HandCanceled();  // v0.5.4: late cancel never opens the installer
             final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(Broker.PKG);
             id = all.createSession(p);
             try (PackageInstaller.Session s = all.openSession(id)) {
                 long n = 0;
-                try (InputStream in = new FileInputStream(file); OutputStream out = s.openWrite("app", 0, size)) {
+                try (InputStream in = java.nio.file.Files.newInputStream(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS); OutputStream out = s.openWrite("app", 0, size)) {
                     final byte[] b = new byte[65536];
                     for (int k; (k = in.read(b)) > 0; n += k) out.write(b, 0, k);
                     s.fsync(out);

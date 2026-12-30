@@ -172,6 +172,10 @@ public class MainActivity extends Activity {
     // v0.5.7: the waiting update APK summary line and its [파일 지우기] button on the update card
     private TextView smoothPendingNote;
     private Button smoothPendingDelete;
+    // v0.5.8: compressed record-area summary, [기록 펼치기]/[기록 접기] toggle and the unified [기록 요약] dialog button
+    private TextView smoothRecordsSummary;
+    private Button smoothRecordsToggle, smoothRecordsSummaryBtn;
+    private boolean recordsCompressedNow;
     private Switch smoothAutoRevote, smoothThermalPause, smoothUpdatePopup, smoothPeakOne;
     private EditText smoothAppPkg;
     // v0.3.9: numeric fields (preset buttons, −/+ 1-unit steps, tap the number to type, inline range error).
@@ -1354,7 +1358,7 @@ public class MainActivity extends Activity {
         smoothPendingDelete = Ui.button(this, f7, Lang.s("s_dl_delete_btn"), false);
         smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
         smoothPendingDelete.setVisibility(View.GONE);
-        smoothPendingDelete.setOnClickListener(v -> deletePendingApkNow());
+        smoothPendingDelete.setOnClickListener(v -> confirmDeletePendingApk());
         // v0.5.0: 전체/성공/실패 filter chips right under the update card text, with live counts (TalkBack text carries
         // the selected state). Hidden while there is no history.
         smoothUpdFilter = Ui.choice(this, f7, UPD_FILTER, 13f,
@@ -1397,6 +1401,25 @@ public class MainActivity extends Activity {
         smoothDlRows = Ui.column(this);
         f7.addView(smoothDlRows, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         smoothDlRows.setVisibility(View.GONE);
+        // v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.3 parity): when both histories hold 3+ records the record area folds into
+        // one summary line + [기록 펼치기]/[기록 접기]; [기록 요약] opens the unified summary dialog ([복사] · [공유]).
+        smoothRecordsSummary = Ui.text(this, "", 14, Ui.DIM);
+        smoothRecordsSummary.setLineSpacing(0, 1.15f);
+        f7.addView(smoothRecordsSummary);
+        Ui.gap(smoothRecordsSummary, 6);
+        smoothRecordsSummary.setVisibility(View.GONE);
+        final LinearLayout recordsRow = Ui.actions(this, f7);
+        Ui.gap(recordsRow, 8);
+        smoothRecordsToggle = Ui.button(this, recordsRow, Lang.s("s_records_more"), false);
+        smoothRecordsToggle.setVisibility(View.GONE);
+        smoothRecordsToggle.setOnClickListener(v -> {
+            final boolean open = Link.prefs.getBoolean("updateRecordsOpen", false);
+            Link.prefs.edit().putBoolean("updateRecordsOpen", !open).apply();
+            refreshSmooth();
+        });
+        smoothRecordsSummaryBtn = Ui.button(this, recordsRow, Lang.s("s_dl_summary_btn"), false);
+        smoothRecordsSummaryBtn.setVisibility(View.GONE);
+        smoothRecordsSummaryBtn.setOnClickListener(v -> showUpdateSummaryDialog());
         // v0.5.0: the update-card diagnostic buttons — [진단 복사] / [진단 공유] on the masked unified diagnostic report
         // (check records up to 5 + summary + next action + download result + install result, ACTION_SEND, no new permission).
         final LinearLayout updDiagRow = Ui.actions(this, f7);
@@ -2281,6 +2304,14 @@ public class MainActivity extends Activity {
     private static String progressText(Update.Snapshot snap) {
         if (snap == null) snap = Update.snapshot();
         if (snap.total > 0L) {
+            // v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.2 parity): average-speed remaining time on the first try only —
+            // omitted under 1 s, when finished, on retries, and above one hour (UpdateFeed.etaSeconds rules).
+            final String eta = snap.percent < 100 && snap.attempt <= 1
+                    ? UpdateFeed.etaText(snap.bytes, snap.total, Update.tryElapsedMs()) : "";
+            if (!eta.isEmpty()) {
+                return Lang.f("s_update_downloading_sized", Math.max(0, Math.min(100, snap.percent)),
+                        UpdateFeed.progressSize(Math.max(0L, snap.bytes)), UpdateFeed.progressSize(snap.total)) + " \u00b7 " + eta;
+            }
             return Lang.f("s_update_downloading_sized", Math.max(0, Math.min(100, snap.percent)),
                     UpdateFeed.progressSize(Math.max(0L, snap.bytes)), UpdateFeed.progressSize(snap.total));
         }
@@ -2338,11 +2369,11 @@ public class MainActivity extends Activity {
         final boolean hasPending = !pend[0].isEmpty();
         final long pendSize = parsePendingSize(pend[1]);
         final String pendSha = pend[2];
-        final String key = dlRowsSignature(records, dlFilterSel, hasPending ? pend[0] + "," + pend[1] + "," + pend[2] : "");
+        final String key = (recordsCompressedNow ? "c|" : "e|") + dlRowsSignature(records, dlFilterSel, hasPending ? pend[0] + "," + pend[1] + "," + pend[2] : "");
         if (key.equals(dlRowsKey)) return;
         dlRowsKey = key;
         smoothDlRows.removeAllViews();
-        if (records == null || records.isEmpty()) {
+        if (recordsCompressedNow || records == null || records.isEmpty()) {  // v0.5.8: hidden while the record area is compressed
             Ui.show(smoothDlRows, false);
             return;
         }
@@ -2385,6 +2416,13 @@ public class MainActivity extends Activity {
             smoothDlRows.addView(t);
             Ui.gap(t, 4);
         }
+        // v0.5.8 (PadCTS v1.3.18 parity): per-outcome counts line — 성공 1 · 취소 1 · 실패 1 · <reason> ×N.
+        final String counts = UpdateHistory.downloadCountsLine(records);
+        if (!counts.isEmpty()) {
+            final TextView t = Ui.text(this, counts, 14, Ui.DIM);
+            smoothDlRows.addView(t);
+            Ui.gap(t, 4);
+        }
     }
 
     /** v0.5.3: what the download rows currently show (filter + each record's fields) so unchanged refreshes skip a rebuild.
@@ -2419,7 +2457,7 @@ public class MainActivity extends Activity {
             final String okMsg = UpdateHistory.downloadSuccessDetailMessage(rec, pendName, pendSize, pendSha);
             if (okMsg.isEmpty()) return;
             final Runnable copyOk = () -> copy(Lang.s("s_dl_success_copied"), okMsg);
-            Ui.dialogAction(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::deletePendingApkNow,
+            Ui.dialogAction(this, Lang.s("s_dl_detail_title_ok"), okMsg, Lang.s("s_dl_delete_btn"), this::confirmDeletePendingApk,
                     Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyOk);
             return;
         }
@@ -2440,9 +2478,42 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): [파일 지우기] from the waiting-APK card or a success detail —
-     * refuses while a download runs, then deletes the verified file (a symbolic link as the link only) and clears the
-     * pending prefs, with an honest toast and a refresh.
+     * v0.5.8 (PayCal v0.6.3 · PadCTS v1.3.18 parity): [파일 지우기] asks first — the confirmation repeats the waiting
+     * file's summary (name · decimal size · first 12 SHA-256 hex) so a wrong tap can never delete the verified APK.
+     * A running download is refused before any dialog; without a known file it deletes straight away.
+     */
+    private void confirmDeletePendingApk() {
+        if (Update.busy) {
+            Toast.makeText(this, Lang.s("s_dl_delete_busy_toast"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] pend = pendingApkInfo();
+        final String body = UpdateHistory.deleteConfirmBody(pend[0], parsePendingSize(pend[1]), pend[2]);
+        if (body.isEmpty()) {
+            deletePendingApkNow();
+            return;
+        }
+        Ui.dialog(this, Lang.s("s_dl_delete_title"), body, Lang.s("s_dl_delete_btn"), this::deletePendingApkNow, Lang.s("s_close"));
+    }
+
+    /**
+     * v0.5.8 (PayCal v0.6.3 parity): [기록 요약] — the check history and the download history in one dialog (success
+     * rate · average elapsed · newest failures) with [복사] · [공유] · [닫기]. The body comes from UpdateHistory.
+     */
+    private void showUpdateSummaryDialog() {
+        final String body = UpdateHistory.summaryDialogBody(Update.checkHistory(), Update.downloadHistory());
+        if (body.isEmpty()) return;
+        final String subject = Lang.f("s_dl_summary_share_subject", Update.VERSION);
+        final Runnable share = () -> shareText(subject, body, Lang.s("s_dl_summary_title"));
+        final Runnable copyBody = () -> copy(Lang.s("s_dl_summary_copied"), body);
+        Ui.dialogAction(this, Lang.s("s_dl_summary_title"), body, Lang.s("s_dl_summary_share"), share,
+                Lang.s("s_close"), Lang.s("s_dl_detail_copy"), copyBody);
+    }
+
+    /**
+     * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): [파일 지우기] after the v0.5.8 confirmation — refuses while a
+     * download runs, then deletes the verified file (a symbolic link as the link only) and clears the pending prefs,
+     * with an honest toast and a refresh.
      */
     private void deletePendingApkNow() {
         if (Update.busy) {
@@ -3014,6 +3085,16 @@ public class MainActivity extends Activity {
         // v0.4.5 (PayCal v0.4.9 cross-patch): the last three check results — success/failure · time · reason.
         // v0.4.9: the block also carries the success/failure summary line and a next-action hint for the newest failure.
         final java.util.List<UpdateHistory.Record> updRecords = Update.checkHistory();
+        final java.util.List<UpdateHistory.DownloadRecord> dlRecords = Update.downloadHistory();
+        // v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.3 parity): when BOTH histories hold 3+ records the two record blocks,
+        // their filter chips and clear buttons fold into one summary line and a [기록 펼치기]/[기록 접기] toggle. The open
+        // state lives in settings prefs (updateRecordsOpen) and is dropped once a side falls below 3 records.
+        final boolean recordsCompressible = UpdateHistory.recordsCompressible(updRecords, dlRecords);
+        if (!recordsCompressible && Link.prefs.getBoolean("updateRecordsOpen", false)) {
+            Link.prefs.edit().remove("updateRecordsOpen").apply();
+        }
+        final boolean recordsExpanded = recordsCompressible && Link.prefs.getBoolean("updateRecordsOpen", false);
+        final boolean recordsCompressed = recordsCompressible && !recordsExpanded;
         // v0.5.1: with no history (or after [기록 비우기]) the filter always falls back to 전체.
         // v0.5.3 audit: an empty render resets only the on-screen chip — the persisted filter preference is kept, so a
         // restored choice comes back with the next record instead of being overwritten with 전체 by a transient render.
@@ -3021,12 +3102,11 @@ public class MainActivity extends Activity {
             updFilterSel = UpdateHistory.FILTER_ALL;
             if (smoothUpdFilter != null) smoothUpdFilter.check(UPD_FILTER + updFilterSel);
         }
-        final String updHistory = UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
+        final String updHistory = recordsCompressed ? "" : UpdateHistory.historyCard(updRecords, updFilterSel);  // v0.5.0: filter chip
         if (!updHistory.isEmpty()) up = up.isEmpty() ? updHistory : up + "\n" + updHistory;
         // v0.5.1: the recent download history (last 3, newest first) with the 403/429 trend line.
         // v0.5.2: the same 전체/성공/실패 filter chips as the check history apply to it (trend stays on all records).
         // v0.5.3: the update card draws the history as rows under the chips — failed rows open the detail dialog.
-        final java.util.List<UpdateHistory.DownloadRecord> dlRecords = Update.downloadHistory();
         if (dlRecords.isEmpty() && dlFilterSel != UpdateHistory.FILTER_ALL) {
             dlFilterSel = UpdateHistory.FILTER_ALL;
             if (smoothDlFilter != null) smoothDlFilter.check(DL_FILTER + dlFilterSel);
@@ -3047,14 +3127,32 @@ public class MainActivity extends Activity {
                 smoothPendingDelete.setContentDescription(Lang.s("s_dl_delete_a11y"));
             }
         }
+        recordsCompressedNow = recordsCompressed;
         renderDownloadRows(dlRecords);
+        // v0.5.8: the compressed one-line summary, the [기록 펼치기]/[기록 접기] toggle and the unified [기록 요약] button.
+        if (smoothRecordsSummary != null) {
+            final String recSum = recordsCompressed ? UpdateHistory.recordsSummary(updRecords, dlRecords) : "";
+            final boolean showRecSum = !recSum.isEmpty();
+            Ui.show(smoothRecordsSummary, showRecSum);
+            if (showRecSum) Ui.say(smoothRecordsSummary, recSum);
+        }
+        if (smoothRecordsToggle != null) {
+            Ui.show(smoothRecordsToggle, recordsCompressible);
+            if (recordsCompressible) {
+                Ui.say(smoothRecordsToggle, UpdateHistory.recordsToggleLabel(recordsExpanded));
+                smoothRecordsToggle.setContentDescription(UpdateHistory.recordsToggleA11y(updRecords, dlRecords, recordsExpanded));
+            }
+        }
+        if (smoothRecordsSummaryBtn != null) {
+            Ui.show(smoothRecordsSummaryBtn, !updRecords.isEmpty() || !dlRecords.isEmpty());
+        }
         // v0.4.6: the last install result Android's PackageInstaller reported (installed / canceled / refused / failed).
         final String updInstall = Update.installResultLine();
         if (!updInstall.isEmpty()) up = up.isEmpty() ? updInstall : up + "\n" + updInstall;
         Ui.say(smoothUpd, up);
         if (smoothUpdHistClear != null) {
             final boolean hasHist = !updRecords.isEmpty();
-            Ui.show(smoothUpdHistClear, hasHist);
+            Ui.show(smoothUpdHistClear, hasHist && !recordsCompressed);
             final boolean clearable = hasHist && !Update.checking && !Update.busy;
             smoothUpdHistClear.setEnabled(clearable);
             smoothUpdHistClear.setAlpha(clearable ? 1f : .45f);
@@ -3062,18 +3160,18 @@ public class MainActivity extends Activity {
         }
         // v0.5.0: the filter chips follow the stored counts (whole history, not the filtered view) and hide with no history.
         updateUpdFilterChips(UpdateHistory.filterCounts(updRecords));
-        if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty());
+        if (smoothUpdFilter != null) Ui.show(smoothUpdFilter, !updRecords.isEmpty() && !recordsCompressed);
         // v0.5.2: the download-history chips and clear button behave the same way.
         if (smoothDlHistClear != null) {
             final boolean hasDl = !dlRecords.isEmpty();
-            Ui.show(smoothDlHistClear, hasDl);
+            Ui.show(smoothDlHistClear, hasDl && !recordsCompressed);
             final boolean dlClearable = hasDl && !Update.checking && !Update.busy;
             smoothDlHistClear.setEnabled(dlClearable);
             smoothDlHistClear.setAlpha(dlClearable ? 1f : .45f);
             if (hasDl) Ui.say(smoothDlHistClear, Lang.f("s_dl_hist_clear", dlRecords.size()));
         }
         updateDlFilterChips(UpdateHistory.downloadCounts(dlRecords));
-        if (smoothDlFilter != null) Ui.show(smoothDlFilter, !dlRecords.isEmpty());
+        if (smoothDlFilter != null) Ui.show(smoothDlFilter, !dlRecords.isEmpty() && !recordsCompressed);
 
         // live broker status for re-vote stats and the v0.1.0 back-off stage / next retry time
         // v0.2.9 audit: only while the helper is really alive — statusCached() keeps the last bundle of a broker that

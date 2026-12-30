@@ -1160,9 +1160,12 @@ final class UpdateHistory {
     /** v0.5.3: TalkBack text of one download row — a failed row says that tapping opens its detail and next step. */
     static String downloadRowA11y(DownloadRecord r) {
         final String line = downloadRowText(r);
-        if (line.isEmpty() || r.ok) return line;
+        if (r == null) return line;
+        if (r.ok) return line;
         final String tail = downloadNextAction(r.error).isEmpty() ? Lang.s("s_dl_detail_open_a11y") : Lang.s("s_dl_detail_open_a11y_next");
-        return line + ". " + tail;
+        // v0.5.8 audit (PadCTS v1.3.18 parity): a record with an empty or invalid time has no line to lead with —
+        // say only the hint, never a sentence that starts with ". " (the old code built ". 탭하여 …").
+        return line.isEmpty() ? tail : line + ". " + tail;
     }
 
     /** v0.5.3: the detail dialog title of a failed download — "받기 실패 상세 · HTTP 429" or plain when unclassified. */
@@ -1379,6 +1382,8 @@ final class UpdateHistory {
         if (!trend.isEmpty()) b.append('\n').append(clipLine(trend));
         final String stats = downloadStatsLine(all);  // v0.5.3: success rate and average elapsed
         if (!stats.isEmpty()) b.append('\n').append(clipLine(stats));
+        final String counts = downloadCountsLine(all);  // v0.5.8: per-outcome counts line
+        if (!counts.isEmpty()) b.append('\n').append(clipLine(Lang.s("s_dl_counts_label") + ": " + counts));
         return b.toString();
     }
 
@@ -1526,5 +1531,147 @@ final class UpdateHistory {
     static String lastSummary(long atMs, boolean ok, String rawError) {
         if (atMs <= 0L || atMs > MAX_AT_MS) return "";
         return line(new Record(ok, atMs, ok ? "" : sanitizeError(rawError)));
+    }
+
+    // ------------------------------------------------------------------ v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.3 parity)
+
+    /**
+     * v0.5.8: the update card's record area folds into one summary line + [기록 펼치기]/[기록 접기] once BOTH the
+     * check history and the download history hold at least this many valid records.
+     */
+    static final int MIN_COMPRESS_RECORDS = 3;
+
+    /** v0.5.8: rounded 0..100 percentage; 0 for an empty side. */
+    private static int percentOf(int part, int total) {
+        if (total <= 0) return 0;
+        int pct = (int) Math.round(part * 100.0 / total);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        return pct;
+    }
+
+    /** v0.5.8: true when both the check history and the download history hold 3 or more valid records. */
+    static boolean recordsCompressible(List<Record> checks, List<DownloadRecord> downloads) {
+        return kept(checks).size() >= MIN_COMPRESS_RECORDS && keptDownloads(downloads).size() >= MIN_COMPRESS_RECORDS;
+    }
+
+    /**
+     * v0.5.8: the one-line summary of the compressed record area —
+     * "확인 5건(성공률 60%) · 다운로드 3건(성공률 33%)" (six languages). Success means an ok check / an ok download;
+     * canceled and failed downloads count in the total only. "" when neither side has a record.
+     */
+    static String recordsSummary(List<Record> checks, List<DownloadRecord> downloads) {
+        final List<Record> c = kept(checks);
+        final List<DownloadRecord> d = keptDownloads(downloads);
+        if (c.isEmpty() && d.isEmpty()) return "";
+        int checkOk = 0;
+        for (Record r : c) if (r.ok) ++checkOk;
+        int dlOk = 0;
+        for (DownloadRecord r : d) if (r.ok) ++dlOk;
+        return Lang.f("s_records_summary", c.size(), percentOf(checkOk, c.size()), d.size(), percentOf(dlOk, d.size()));
+    }
+
+    /** v0.5.8: the compressed record area's toggle label — 기록 펼치기 when collapsed, 기록 접기 when open. */
+    static String recordsToggleLabel(boolean expanded) {
+        return Lang.s(expanded ? "s_records_less" : "s_records_more");
+    }
+
+    /** v0.5.8: TalkBack description of the record-area toggle — "기록 요약, 확인 5건 · 다운로드 3건, 기록 펼치기". */
+    static String recordsToggleA11y(List<Record> checks, List<DownloadRecord> downloads, boolean expanded) {
+        return Lang.f("s_records_toggle_a11y", kept(checks).size(), keptDownloads(downloads).size(), recordsToggleLabel(expanded));
+    }
+
+    /** v0.5.8: true when a failed download record was a user cancel (the worker recorded "interrupted"). */
+    static boolean downloadCanceled(DownloadRecord r) {
+        return r != null && !r.ok && reasonKind(sanitizeError(r.error)) == REASON_INTERRUPTED;
+    }
+
+    /**
+     * v0.5.8 (PadCTS v1.3.18 parity): the per-outcome counts line of the stored download records —
+     * "성공 1 · 취소 1 · 실패 1 · 체크섬 불일치 ×1" — plus each failure reason with its count in first-seen order.
+     * Success is ok; canceled is the interrupted record; every other result counts as a failure. "" when none.
+     */
+    static String downloadCountsLine(List<DownloadRecord> records) {
+        final List<DownloadRecord> all = keptDownloads(records);
+        if (all.isEmpty()) return "";
+        int ok = 0, canceled = 0, failed = 0;
+        final java.util.LinkedHashMap<String, Integer> reasons = new java.util.LinkedHashMap<>();
+        for (DownloadRecord r : all) {
+            if (r.ok) {
+                ++ok;
+            } else if (downloadCanceled(r)) {
+                ++canceled;
+            } else {
+                ++failed;
+                String why = reasonLabel(r.error);
+                if (why.isEmpty()) why = Lang.s("s_upd_short_other");
+                final Integer prev = reasons.get(why);
+                reasons.put(why, prev == null ? 1 : prev + 1);
+            }
+        }
+        final StringBuilder b = new StringBuilder(Lang.f("s_dl_counts", ok, canceled, failed));
+        if (!reasons.isEmpty()) {
+            b.append(" \u00b7 ");
+            boolean first = true;
+            for (java.util.Map.Entry<String, Integer> e : reasons.entrySet()) {
+                if (!first) b.append(", ");
+                first = false;
+                b.append(e.getKey()).append(" \u00d7").append(e.getValue());
+            }
+        }
+        return b.toString();
+    }
+
+    /**
+     * v0.5.8 (PayCal v0.6.3 · PadCTS v1.3.18 parity): the body of the [파일 지우기] confirmation dialog — the waiting
+     * file summary (name · decimal size · first 12 SHA-256 hex) and, after a blank line, the warning that the
+     * install button disappears. "" when no waiting file is known.
+     */
+    static String deleteConfirmBody(String name, long sizeBytes, String sha256) {
+        final String sum = pendingSummary(name, sizeBytes, sha256);
+        return sum.isEmpty() ? "" : sum + "\n\n" + Lang.s("s_dl_delete_warning");
+    }
+
+    /** v0.5.8: short label of the newest failed check record, or "" when there is no failure. */
+    static String newestCheckFailureLabel(List<Record> checks) {
+        for (Record r : kept(checks)) {
+            if (r.ok) continue;
+            final String label = reasonLabel(r.error);
+            return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
+        }
+        return "";
+    }
+
+    /** v0.5.8: short label of the newest failed (not canceled) download record, or "" when there is none. */
+    static String newestDownloadFailureLabel(List<DownloadRecord> downloads) {
+        for (DownloadRecord r : keptDownloads(downloads)) {
+            if (r.ok || downloadCanceled(r)) continue;
+            final String label = reasonLabel(r.error);
+            return label.isEmpty() ? Lang.s("s_upd_short_other") : label;
+        }
+        return "";
+    }
+
+    /**
+     * v0.5.8 (PayCal v0.6.3 [기록 요약] parity): the unified summary dialog body for the check and download records —
+     * "확인 기록 · <summary>" / "최신 확인 실패 · <label>" / blank line / "다운로드 기록 · <stats>" /
+     * "최신 다운로드 실패 · <label>" (six languages); "없음" when a side has no record. "" when both are empty.
+     */
+    static String summaryDialogBody(List<Record> checks, List<DownloadRecord> downloads) {
+        final List<Record> c = kept(checks);
+        final List<DownloadRecord> d = keptDownloads(downloads);
+        if (c.isEmpty() && d.isEmpty()) return "";
+        final String none = Lang.s("s_dl_summary_none");
+        final StringBuilder b = new StringBuilder();
+        final String checkSum = summaryLine(c);
+        b.append(Lang.s("s_dl_summary_checks")).append(" \u00b7 ").append(checkSum.isEmpty() ? none : checkSum);
+        final String checkFail = newestCheckFailureLabel(c);
+        b.append('\n').append(Lang.s("s_dl_summary_latest_check_fail")).append(" \u00b7 ").append(checkFail.isEmpty() ? none : checkFail);
+        b.append("\n\n");
+        final String dlSum = downloadStatsLine(d);
+        b.append(Lang.s("s_dl_summary_downloads")).append(" \u00b7 ").append(dlSum.isEmpty() ? none : dlSum);
+        final String dlFail = newestDownloadFailureLabel(d);
+        b.append('\n').append(Lang.s("s_dl_summary_latest_dl_fail")).append(" \u00b7 ").append(dlFail.isEmpty() ? none : dlFail);
+        return b.toString();
     }
 }

@@ -469,6 +469,40 @@ final class UpdateFeed {
         return String.format(java.util.Locale.ROOT, "%.1f %s", v, units[u]);
     }
 
+    /**
+     * v0.5.8 (PadCTS v1.3.18 · PayCal v0.6.2 parity): the average-speed remaining time is computed only after
+     * at least this long into the current try (a first-second estimate from a tiny sample is noise).
+     */
+    static final long ETA_MIN_ELAPSED_MS = 1_000L;
+    /** v0.5.8: an estimate above one hour is omitted instead of shown as a huge number. */
+    static final long ETA_MAX_SECONDS = 3_600L;
+
+    /**
+     * v0.5.8: seconds left at the average speed of the current try so far, rounded up; -1 (omit) when the total
+     * is unknown (chunked), nothing has been received yet, the download is finished (done >= total), the elapsed
+     * time is under {@link #ETA_MIN_ELAPSED_MS} (1 s), or the estimate exceeds {@link #ETA_MAX_SECONDS} (1 hour). A
+     * double ratio never overflows on huge byte counts and rejects NaN / infinite results.
+     */
+    static long etaSeconds(long done, long total, long elapsedMs) {
+        if (total <= 0L || done <= 0L || done >= total) return -1L;
+        if (elapsedMs < ETA_MIN_ELAPSED_MS) return -1L;
+        final double remain = (double) (total - done);
+        final double bytesPerMs = (double) done / (double) elapsedMs;
+        if (!(bytesPerMs > 0.0) || Double.isNaN(bytesPerMs) || Double.isInfinite(bytesPerMs)) return -1L;
+        final double remainMs = remain / bytesPerMs;
+        if (Double.isNaN(remainMs) || Double.isInfinite(remainMs) || remainMs <= 0.0) return -1L;
+        final double secs = Math.ceil(remainMs / 1000.0);
+        if (secs > (double) ETA_MAX_SECONDS) return -1L;
+        final long out = (long) secs;
+        return out <= 0L ? 1L : out;
+    }
+
+    /** v0.5.8: localized remaining-time sentence ("남은 시간 약 3초"), or "" when the estimate is omitted. */
+    static String etaText(long done, long total, long elapsedMs) {
+        final long secs = etaSeconds(done, total, elapsedMs);
+        return secs <= 0L ? "" : Lang.f("s_update_download_eta", String.valueOf(secs));
+    }
+
     /** v0.5.4: end-of-body marker handed from the body reader helper to the download thread. */
     private static final Object BODY_END = new Object();
 
@@ -1240,7 +1274,10 @@ final class UpdateFeed {
      *  followed, so it cannot make the app read an arbitrary target file). */
     static String sha256File(File f) {
         if (f == null || isSymlinkNoFollow(f) || !isRegularNoFollow(f)) return "";
-        try (InputStream in = new java.io.FileInputStream(f)) {
+        try (InputStream in = java.nio.file.Files.newInputStream(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            // v0.5.8 audit: the stream itself is opened NOFOLLOW and the path is re-checked, so a file swapped
+            // for a symbolic link between the stat above and the open can never make the app hash its target.
+            if (isSymlinkNoFollow(f) || !isRegularNoFollow(f)) return "";
             final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             final byte[] b = new byte[65536];
             for (int n; (n = in.read(b)) > 0; ) md.update(b, 0, n);

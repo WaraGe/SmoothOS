@@ -1,5 +1,41 @@
 # 변경 내역
 
+## 0.5.8 (2026-12-30)
+
+`v0.5.7` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 58). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 평균 속도 기반 남은 시간 (`UpdateFeed`, `Update`, `MainActivity`, `Lang`)
+
+- **`UpdateFeed.etaSeconds(done, total, elapsedMs)` · `etaText`:** 지금까지의 평균 속도(`done / elapsedMs`)로 남은 바이트를 나눈 초를 올림으로 돌려줍니다. 전체 크기를 모르거나(chunked), 받은 양이 0, 이미 완료(`done >= total`), 경과 1초 미만(`ETA_MIN_ELAPSED_MS` 1,000 ms), 1시간 초과(`ETA_MAX_SECONDS` 3,600초)면 -1(생략)입니다. `double` 비율이라 큰 바이트 수에서도 넘치지 않고 NaN·무한대는 거부합니다.
+- **`s_update_download_eta` (6개 언어):** `남은 시간 약 3초` / `about 3 s left` / `剩余约 3 秒` / `剩餘約 3 秒` / `残り約 3 秒` / `อีกประมาณ 3 วินาที`. 진행 줄은 `받는 중 45% · 621 KB / 1.1 MB · 남은 시간 약 3초`처럼 기존 크기 병기 문구 뒤에 ` · `로 붙습니다.
+- **`Update.tryStartedNanos` · `tryElapsedMs()`:** 단조 시계(`System.nanoTime()`) 기준 현재 시도의 시작 시각을 `install()` 시작과 재시도 시작 때 다시 잡습니다. 진행 줄은 **첫 시도(`attempt <= 1`)·100% 미만**에서만 남은 시간을 붙여 재시도 대기 시간이 섞이지 않습니다. chunked·100%·재시도 문구는 그대로입니다.
+
+### ② `[파일 지우기]` 확인 창 (`UpdateHistory`, `Update`, `MainActivity`, `Lang`)
+
+- **`UpdateHistory.deleteConfirmBody(name, sizeBytes, sha256)`:** `받아 둔 업데이트 파일 · SmoothOS-0.5.8.apk · 1.08 MB · SHA-256 ecbb201c4fd3…` 요약(파일명·십진 크기·SHA-256 앞 12자)과 빈 줄, `지우면 [업데이트 설치]가 사라지고 다시 내려받아야 합니다.`(`s_dl_delete_warning`)를 돌려줍니다.
+- **`MainActivity.confirmDeletePendingApk()`:** 카드와 성공 기록 상세의 `[파일 지우기]`가 바로 지우지 않고 `받아 둔 업데이트 파일을 지울까요?`(`s_dl_delete_title`) 확인 창을 먼저 띄우며, 한 번 더 `[파일 지우기]`를 눌러야 `deletePendingApkNow()`가 실행됩니다. 다운로드 중이면 창 전에 거부 토스트(`s_dl_delete_busy_toast`)를 띄웁니다.
+
+### ③ 교차 패치 (`PadCTS v1.3.18` · `PayCal v0.6.3`): 기록 3건 이상 압축 · 결과별 건수 줄 · 통합 `[기록 요약]`
+
+- **기록 압축(`UpdateHistory.recordsCompressible`·`recordsSummary`·`recordsToggleLabel`·`recordsToggleA11y`):** 확인 기록과 다운로드 기록이 **둘 다** `MIN_COMPRESS_RECORDS`(3)건 이상이면 두 기록 블록·필터 칩·비우기 버튼을 접고 `확인 5건(성공률 60%) · 다운로드 3건(성공률 33%)`(`s_records_summary`) 한 줄과 `[기록 펼치기]`/`[기록 접기]`(`s_records_more`/`s_records_less`) 토글만 둡니다. 펼침 상태는 settings prefs `updateRecordsOpen`에 기억하고, 한쪽이 3건 아래로 내려가면 키를 지웁니다. `[진단 복사]`/`[진단 공유]`는 압축 밖에 그대로 둡니다.
+- **결과별 건수 줄(`UpdateHistory.downloadCountsLine`·`downloadCanceled`·`s_dl_counts`):** 받기 기록에 `성공 1 · 취소 1 · 실패 1 · 체크섬 파일 손상 ×1`처럼 성공·취소(`interrupted`)·실패 건수와 실패 사유별 횟수(첫 등장 순)를 한 줄로 더했고, 진단 보고서(`downloadHistoryReportBlock`)에도 `다운로드 건수:` 줄을 넣었습니다.
+- **통합 `[기록 요약]` 다이얼로그(`UpdateHistory.summaryDialogBody`·`newestCheckFailureLabel`·`newestDownloadFailureLabel`):** `확인 기록 · 최근 성공률/사유 요약` / `최신 확인 실패 · 시간 초과` / 빈 줄 / `다운로드 기록 · 최근 받기 3건 중 성공 1건 (33%) · 평균 189 ms` / `최신 다운로드 실패 · 체크섬 파일 손상`을 한 창에 모아 `[복사]`·`[공유]`·`[닫기]`(`Ui.dialogAction`)를 제공합니다. 기록이 없는 쪽은 `없음`으로 표시합니다.
+
+### ④ 심층 감사
+
+- **빈 시각 받기 줄 TalkBack 문구 (`UpdateHistory.downloadRowA11y`):** 시각이 없거나 범위 밖인 실패 기록이 `". 탭하여 오류 사유를…"`처럼 구분자로 시작하던 문구를 힌트 문장만 읽도록 고쳤습니다(PadCTS v1.3.18 패리티).
+- **설치 전달 심볼릭 링크 (`Update.hand()`):** 검증 뒤 캐시 자리의 APK가 심볼릭 링크로 바뀌어 있으면 `FileInputStream`이 대상을 따라 읽어 설치 세션에 넘길 수 있던 경로를 `isSymlinkNoFollow`·`isRegularNoFollow` 가드와 `LinkOption.NOFOLLOW_LINKS` 스트림으로 막았습니다. `Update.sha256(File)`·`UpdateFeed.sha256File`도 NOFOLLOW 스트림으로 열고 연 뒤 다시 확인합니다.
+- **삭제 대상 일치 (`Update.deletePendingApk`):** 카드가 보여 주는 검증된 대기 버전(`pendingApkVersion`)과 삭제 대상이 항상 같도록 `latest()` 대신 `pendingApkVersion(c)`를 쓰게 했습니다.
+- **해외 ColorOS 17 / LTPO / 프레임 보간 동향(2026-12-30 10:5x KST 확인):** 상류 qoqoqi `3899b31`(2026-12-29 15:37 UTC, README 문서만 변경 — 엔진·앱 변경 없음), 릴리스 `v0.25`/`engine-3`/`engine-ayn-5`·열린 PR 3개(#68·#66·#55) 그대로. `xizt159/LTPO-X-COS` `7b0a167`(v1.0.5), tryptz `999feda` v1.1.6, OShin `252c35a` v17.1.3955, ColorX `35bc25f` v1.1, Macyear `162e84d`, dsk66625 `b76df70`, OneOS `9c8fb94` v0.5.79, SmoothNya `a6c1b30` v2.1.0, Framely `8c216c0` v1.0.12, LSFG4-Android `ac113a0` v0.1.6-dev15, Lkxuii `384270f` v2.5, Kangmori `7ba9b37` v1.3.2 모두 그대로. 새 루트리스 ColorOS 17 주사율 저장소 3개(`rohitsinghcoder/ltpo165` — OnePlus 15 루트리스 165/144Hz 동적 LTPO, 12-29 / `Aadit-A/HzFlow-ColorOS17` — 오프라인 루트리스 앱별 주사율, 12-26 / `edisontumacder2011-ops/Adaptiveherts` — 터치 120Hz·유휴 60Hz Magisk/KernelSU 모듈, 12-27)가 새로 보였으나 OPD2515 전용은 아니고 SmoothOS 코드에 바로 쓸 새 기법은 없었습니다. OPD2515 검색 상위는 여전히 iPadOS/macOS/Linux 포팅 저장소입니다.
+
+## 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **26,571검사**(v0.5.7 26,102 → +469, 신규 `v058`·새 Lang 키 포함), `UpdateFeedTest` **634검사**(606 → +28), `RedirectTest` 52검사, `InstallSessionTest` 115검사, `PacksFsTest` 204검사, `api_check` ok(minSdk 31, 14,314참조 · 158클래스), 6개 언어 448문장, `44 plans equal`.
+- 서명: 기존 키 v3-only(`apksigner verify --verbose --print-certs`: v1 false · v2 false · v3 true, 인증서 SHA-256 `ecbb201c…0d9cd2`, DN `CN=SmoothOS, O=WaraGe, C=KR`), `zipalign -c 4` OK, `aapt2 dump badging` versionCode 58 / versionName 0.5.8, 권한 9개 그대로(새 권한 0).
+- 라이브 프로브: (릴리스 후 기록)
+
 ## 0.5.7 (2026-12-29)
 
 `v0.5.6` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 57). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
