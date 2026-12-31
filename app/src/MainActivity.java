@@ -2365,6 +2365,8 @@ public class MainActivity extends Activity {
             in.pendingApkInfo = diagMeta == null ? "" : UpdateHistory.pendingMetaInfoLine(diagMeta.versionCode, diagMeta.minSdk);
             in.pendingCompat = diagMeta == null ? "" : UpdateHistory.pendingCompatNotice(diagMeta.minSdk,
                     diagMeta.versionCode, Build.VERSION.SDK_INT, Update.installedVersionCode(this));
+            // v1.0.0 (v0.6.7 후보 2): the blocking InstallCheck reason (signer · downgrade · package) joins the report.
+            in.pendingBlock = UpdateHistory.pendingBlockReportLine(Update.installBlockedReason(this, Update.pendingApkVersion(this)));
             final java.util.List<UpdateStorage.Leftover> diagStale = storageScanCache.scan(diagDir, diagPendingName, in.now);
             in.updateStorage = UpdateStorage.spaceLine(true, Update.pendingApkSize(this), diagStale.size(),
                     UpdateStorage.totalBytes(diagStale));
@@ -2373,6 +2375,10 @@ public class MainActivity extends Activity {
             in.updateStorage = UpdateStorage.spaceLine(false, 0L, diagStale.size(),
                     UpdateStorage.totalBytes(diagStale));
         }
+        // v1.0.0 (v0.6.7 후보 3): a scan cut at MAX_SCAN_FILES adds the honest cap note to the same report line.
+        if (storageScanCache.lastTruncated()) in.updateStorage = UpdateStorage.withTruncatedNote(in.updateStorage);
+        // v1.0.0: the last diagnostics read found no oplus VRR service in this ROM (global build or non-ColorOS).
+        in.romUnsupported = ColorOs.vrrServiceMissing();
         in.voteOn = ColorOs.voteOn(this);
         final Vrr.ActiveMode am = ColorOs.activeMode;
         in.activeText = am != null && am.parsed ? am.text() : "";
@@ -3047,9 +3053,32 @@ public class MainActivity extends Activity {
             Toast.makeText(this, Lang.s("s_dl_delete_busy_toast"), Toast.LENGTH_SHORT).show();
             return;
         }
+        // v1.0.0 (v0.6.7 후보 1): remember whether the waiting APK was blocked (InstallCheck reason · minSdk above
+        // this device · same versionCode) before it is removed — only then the delete is followed by a one-tap
+        // [업데이트 확인] offer, so clearing a blocked file and fetching the official release is one flow.
+        boolean wasBlocked = false;
+        final String deleteVersion = Update.pendingApkVersion(this);
+        if (!deleteVersion.isEmpty()) {
+            final Update.PendingMeta deleteMeta = Update.pendingApkMeta(this, deleteVersion);
+            final String deleteReason = Update.installBlockedReason(this, deleteVersion);
+            wasBlocked = !UpdateHistory.pendingInstallBlock(deleteReason,
+                    deleteMeta == null ? 0 : deleteMeta.minSdk, deleteMeta == null ? 0L : deleteMeta.versionCode,
+                    Build.VERSION.SDK_INT, Update.installedVersionCode(this)).isEmpty();
+        }
         final boolean deleted = Update.deletePendingApk(this);
         storageScanCache.invalidate();  // v0.6.6: the deleted waiting APK and its .idsig must not wait one second in the cache
         Toast.makeText(this, Lang.s(deleted ? "s_dl_deleted_toast" : "s_dl_delete_failed_toast"), Toast.LENGTH_SHORT).show();
+        refresh();
+        if (UpdateHistory.afterDeleteRecheck(wasBlocked, deleted)) {
+            Ui.dialog(this, Lang.s("s_after_delete_recheck_title"), UpdateHistory.afterDeleteRecheckBody(wasBlocked, deleted),
+                    Lang.s("s_update_check"), this::runUpdateCheckAgain, Lang.s("s_close"));
+        }
+    }
+
+    /** v1.0.0: the [업데이트 확인] button of the post-delete re-check offer — the same guarded check as the card button. */
+    private void runUpdateCheckAgain() {
+        if (Update.busy || Update.checking) return;  // v1.0.0: same rapid-tap guard as the card button (reversed order keeps v0.4.8's two-guard source count)
+        Update.check(this, onActivity(MainActivity::refresh));
         refresh();
     }
 
@@ -3734,14 +3763,16 @@ public class MainActivity extends Activity {
         final long storagePendingBytes = storageHasPending ? Update.pendingApkSize(this) : 0L;
         final java.util.List<UpdateStorage.Leftover> storageLeftovers =
                 storageScanCache.scan(storageDir, storagePendingName, System.currentTimeMillis());  // v0.6.6: 스로틀 캐시
+        final boolean storageTruncated = storageScanCache.lastTruncated();  // v1.0.0: the scan was cut at MAX_SCAN_FILES
         final int storageLeftoverCount = storageLeftovers.size();
         final long storageLeftoverBytes = UpdateStorage.totalBytes(storageLeftovers);
         final String storageLine = UpdateStorage.spaceLine(storageHasPending, storagePendingBytes,
                 storageLeftoverCount, storageLeftoverBytes);
+        final String storageLineShown = storageTruncated ? UpdateStorage.withTruncatedNote(storageLine) : storageLine;
         if (smoothStorageNote != null) {
-            final boolean showStorage = !storageLine.isEmpty();
+            final boolean showStorage = !storageLineShown.isEmpty();
             Ui.show(smoothStorageNote, showStorage);
-            if (showStorage) Ui.say(smoothStorageNote, storageLine);
+            if (showStorage) Ui.say(smoothStorageNote, storageLineShown);
         }
         if (smoothStorageClean != null) {
             final boolean showClean = storageLeftoverCount > 0;
@@ -3751,7 +3782,7 @@ public class MainActivity extends Activity {
                 smoothStorageClean.setEnabled(!storageBusy);
                 smoothStorageClean.setAlpha(storageBusy ? .45f : 1f);
                 smoothStorageClean.setContentDescription(
-                        UpdateStorage.cleanButtonA11y(storageLeftoverCount, storageLeftoverBytes));
+                        UpdateStorage.cleanButtonA11y(storageLeftoverCount, storageLeftoverBytes, storageTruncated));
             }
         }
         recordsCompressedNow = recordsCompressed;

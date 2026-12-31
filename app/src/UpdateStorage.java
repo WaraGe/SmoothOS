@@ -42,7 +42,7 @@ final class UpdateStorage {
     static final String SUFFIX = ".apk";
     /** A .part younger than this may belong to a download still running — left alone (six hours). */
     static final long STALE_PART_AGE_MS = 6L * 60L * 60L * 1000L;
-    /** Upper bound of directory entries inspected in one scan — a huge directory never stalls a render. */
+    /** Upper bound of candidate entries inspected in one scan — a huge directory never stalls a render. */
     static final int MAX_SCAN_FILES = 512;
     /** v0.6.6: the throttled scan cache reuses a scan for at most this long (one second) while the directory mtime
      *  and the pending name are unchanged. */
@@ -76,6 +76,24 @@ final class UpdateStorage {
         }
     }
 
+    /**
+     * v1.0.0 (v0.6.7 candidate 3): one scan's result — the leftover entries plus whether the MAX_SCAN_FILES cap cut
+     * the candidate list. When truncated, only the oldest MAX_SCAN_FILES candidates were inspected (oldest-first
+     * cleanup priority), so the card and report can say so honestly instead of printing 512 as if it were all.
+     */
+    static final class ScanResult {
+        final List<Leftover> leftovers;
+        final boolean truncated;
+
+        ScanResult(List<Leftover> leftovers, boolean truncated) {
+            this.leftovers = leftovers == null ? Collections.<Leftover>emptyList() : leftovers;
+            this.truncated = truncated;
+        }
+    }
+
+    /** An empty, never-truncated result (null directory, missing directory or a link). */
+    private static final ScanResult EMPTY_SCAN = new ScanResult(Collections.<Leftover>emptyList(), false);
+
     /** True for a plain file name of this app's APK — the only shape a pending name may protect. */
     static boolean safePendingName(String name) {
         if (name == null || name.isEmpty() || name.length() > 96) return false;
@@ -92,14 +110,23 @@ final class UpdateStorage {
      * gives an empty list. Only a safe pending name ({@link #safePendingName}) protects its companions.
      */
     static List<Leftover> scan(File dir, String pendingFileName, long nowMs) {
+        return scanResult(dir, pendingFileName, nowMs).leftovers;
+    }
+
+    /**
+     * v1.0.0 (v0.6.7 candidate 3): the same scan with an honest cap report. Candidates (this app's {@code .idsig} /
+     * {@code .part} names) are collected first by name alone — no stat — and when there are more than
+     * {@link #MAX_SCAN_FILES} the oldest ones (oldest NOFOLLOW mtime first, then name) are inspected, so a huge
+     * leftover pile is cleaned from the oldest end and the result says it was cut.
+     */
+    static ScanResult scanResult(File dir, String pendingFileName, long nowMs) {
         final List<Leftover> out = new ArrayList<>();
         if (dir == null || isSymlink(dir) || !dir.isDirectory()) {
-            return Collections.unmodifiableList(out);
+            return EMPTY_SCAN;
         }
         final File[] files = dir.listFiles();
-        if (files == null) return Collections.unmodifiableList(out);
-        final String keep = safePendingName(pendingFileName) ? pendingFileName : "";
-        int seen = 0;
+        if (files == null) return EMPTY_SCAN;
+        List<File> candidates = new ArrayList<>();
         for (File f : files) {
             if (f == null) continue;
             // v0.6.6 audit: check the name before any filesystem stat, and count only candidate entries toward
@@ -107,6 +134,29 @@ final class UpdateStorage {
             // so a directory with many other files could stop the scan before reaching its .idsig/.part files.
             final String n = f.getName();
             if (!n.startsWith(PREFIX)) continue;
+            final boolean idsig = n.endsWith(SUFFIX + ".idsig");
+            final boolean part = n.endsWith(SUFFIX + ".part");
+            if (!idsig && !part) continue;
+            candidates.add(f);
+        }
+        // v1.0.0: more candidates than the cap — inspect only the oldest MAX_SCAN_FILES (oldest-first cleanup).
+        final boolean truncated = candidates.size() > MAX_SCAN_FILES;
+        if (truncated) {
+            Collections.sort(candidates, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    final long ma = entryMtimeNoFollow(a), mb = entryMtimeNoFollow(b);
+                    if (ma != mb) return ma < mb ? -1 : 1;
+                    return a.getName().compareTo(b.getName());
+                }
+            });
+            candidates = new ArrayList<>(candidates.subList(0, MAX_SCAN_FILES));
+        }
+        final String keep = safePendingName(pendingFileName) ? pendingFileName : "";
+        int seen = 0;
+        for (File f : candidates) {
+            if (f == null) continue;
+            final String n = f.getName();
             final boolean idsig = n.endsWith(SUFFIX + ".idsig");
             final boolean part = n.endsWith(SUFFIX + ".part");
             if (!idsig && !part) continue;
@@ -131,7 +181,21 @@ final class UpdateStorage {
                 return a.name.compareTo(b.name);
             }
         });
-        return Collections.unmodifiableList(out);
+        return new ScanResult(Collections.unmodifiableList(out), truncated);
+    }
+
+    /**
+     * v1.0.0: last-modified time (ms) of an entry read without following links — Long.MAX_VALUE when it cannot be
+     * read (sorted last, never the oldest), so the oldest-first cap never prefers an unreadable entry.
+     */
+    static long entryMtimeNoFollow(File f) {
+        try {
+            if (f == null) return Long.MAX_VALUE;
+            final BasicFileAttributes a = Files.readAttributes(f.toPath(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return Math.max(0L, a.lastModifiedTime().toMillis());
+        } catch (IOException | RuntimeException e) {
+            return Long.MAX_VALUE;
+        }
     }
 
     /** Total bytes of the leftover list (for the decimal size label). Null counts as 0. */
@@ -154,7 +218,7 @@ final class UpdateStorage {
         if (dir == null || isSymlink(dir) || !dir.isDirectory()) {
             return new CleanResult(0, 0L, 0);
         }
-        final List<Leftover> found = scan(dir, pendingFileName, nowMs);
+        final List<Leftover> found = scanResult(dir, pendingFileName, nowMs).leftovers;
         int removed = 0;
         int failed = 0;
         long freed = 0L;
@@ -232,24 +296,43 @@ final class UpdateStorage {
         private String pending = "";
         private long mtime = Long.MIN_VALUE;
         private long lastScanMs = Long.MIN_VALUE;
-        private List<Leftover> cached = Collections.emptyList();
+        private ScanResult cached = EMPTY_SCAN;
+        /** v1.0.0: whether the most recent scan was cut at MAX_SCAN_FILES (read right after {@link #scan}). */
+        private volatile boolean lastTruncated;
 
-        synchronized List<Leftover> scan(File dir, String pendingFileName, long nowMs) {
-            if (dir == null) return Collections.emptyList();
+        /** v1.0.0: the cap flag of the most recent {@link #scan} of this cache. */
+        boolean lastTruncated() {
+            return lastTruncated;
+        }
+
+        /** v1.0.0: the throttled scan with its cap flag ({@link ScanResult}); {@link #scan} returns its list. */
+        synchronized ScanResult scanResult(File dir, String pendingFileName, long nowMs) {
+            if (dir == null) {
+                lastTruncated = false;
+                return EMPTY_SCAN;
+            }
             final String p = dir.getPath();
             final String pend = pendingFileName == null ? "" : pendingFileName;
             final long nowMtime = dirMtimeNoFollow(dir);
             final boolean sameKey = p.equals(dirPath) && pend.equals(pending) && nowMtime == mtime;
             final boolean fresh = lastScanMs != Long.MIN_VALUE && nowMs >= lastScanMs
                     && nowMs - lastScanMs < SCAN_THROTTLE_MS;
-            if (sameKey && fresh && cached != null) return cached;
-            final List<Leftover> found = UpdateStorage.scan(dir, pendingFileName, nowMs);
+            if (sameKey && fresh && cached != null) {
+                lastTruncated = cached.truncated;
+                return cached;
+            }
+            final ScanResult found = UpdateStorage.scanResult(dir, pendingFileName, nowMs);
             dirPath = p;
             pending = pend;
             mtime = nowMtime;
             lastScanMs = nowMs;
             cached = found;
+            lastTruncated = found.truncated;
             return found;
+        }
+
+        synchronized List<Leftover> scan(File dir, String pendingFileName, long nowMs) {
+            return scanResult(dir, pendingFileName, nowMs).leftovers;
         }
 
         synchronized void invalidate() {
@@ -257,7 +340,8 @@ final class UpdateStorage {
             pending = "";
             mtime = Long.MIN_VALUE;
             lastScanMs = Long.MIN_VALUE;
-            cached = Collections.emptyList();
+            cached = EMPTY_SCAN;
+            lastTruncated = false;
         }
     }
 
@@ -309,6 +393,15 @@ final class UpdateStorage {
      * {@code · 오래된 .idsig/.part 없음}; with only leftovers it omits the waiting-file part.
      */
     static String spaceLine(boolean hasPending, long pendingBytes, int leftoverCount, long leftoverBytes) {
+        return spaceLine(hasPending, pendingBytes, leftoverCount, leftoverBytes, false);
+    }
+
+    /**
+     * v1.0.0 (v0.6.7 candidate 3): the same caption line with the honest cap note — when the scan was truncated
+     * (more than MAX_SCAN_FILES candidates) it ends with "· 512건까지만 검사(오래된 것 우선)" so the count is never
+     * read as the whole pile.
+     */
+    static String spaceLine(boolean hasPending, long pendingBytes, int leftoverCount, long leftoverBytes, boolean truncated) {
         if (!hasPending && leftoverCount <= 0) return "";
         final StringBuilder sb = new StringBuilder(Lang.s("s_update_storage_title"));
         if (hasPending) {
@@ -321,13 +414,34 @@ final class UpdateStorage {
         } else if (hasPending) {
             sb.append(" \u00b7 ").append(Lang.s("s_update_storage_none_left"));
         }
-        return sb.toString();
+        return truncated ? withTruncatedNote(sb.toString()) : sb.toString();
+    }
+
+    /**
+     * v1.0.0 (v0.6.7 candidate 3): the honest cap note — "512건까지만 검사(오래된 것 우선)" (six languages,
+     * s_update_storage_truncated). "" only when the sentence is missing.
+     */
+    static String truncatedNote() {
+        return Lang.f("s_update_storage_truncated", MAX_SCAN_FILES);
+    }
+
+    /** v1.0.0: appends the cap note to an existing caption line with the same " · " joiner; empty stays empty. */
+    static String withTruncatedNote(String line) {
+        if (line == null || line.isEmpty()) return "";
+        final String note = truncatedNote();
+        return note.isEmpty() ? line : line + " \u00b7 " + note;
     }
 
     /** TalkBack description of the cleanup button — {@code 오래된 .idsig·.part 파일 2건 (3.15 KB) 정리}. */
     static String cleanButtonA11y(int leftoverCount, long leftoverBytes) {
+        return cleanButtonA11y(leftoverCount, leftoverBytes, false);
+    }
+
+    /** v1.0.0: the same TalkBack description with the honest cap note when the scan was truncated. */
+    static String cleanButtonA11y(int leftoverCount, long leftoverBytes, boolean truncated) {
         if (leftoverCount <= 0) return "";
-        return Lang.f("s_update_storage_clean_a11y", leftoverCount, Vrr.formatBytes(Math.max(0L, leftoverBytes)));
+        final String base = Lang.f("s_update_storage_clean_a11y", leftoverCount, Vrr.formatBytes(Math.max(0L, leftoverBytes)));
+        return truncated ? base + " \u00b7 " + truncatedNote() : base;
     }
 
     /** Toast after a one-tap cleanup — honest nothing-to-clean · all cleaned · partial failure. */

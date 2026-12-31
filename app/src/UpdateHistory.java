@@ -297,6 +297,31 @@ final class UpdateHistory {
     }
 
     /**
+     * v1.0.0 (v0.6.7 후보 1): after [파일 지우기], offer one fresh [업데이트 확인] only when the file just removed was
+     * a blocked waiting APK (InstallCheck reason · minSdk above this device · same versionCode) and the delete really
+     * succeeded. A plain delete of a good or unreadable file never nags, and a failed delete offers nothing.
+     */
+    static boolean afterDeleteRecheck(boolean wasBlocked, boolean deleted) {
+        return wasBlocked && deleted;
+    }
+
+    /** v1.0.0: the dialog body of the post-delete re-check offer (six languages, s_after_delete_recheck_body); "" when no offer is made. */
+    static String afterDeleteRecheckBody(boolean wasBlocked, boolean deleted) {
+        return afterDeleteRecheck(wasBlocked, deleted) ? Lang.s("s_after_delete_recheck_body") : "";
+    }
+
+    /**
+     * v1.0.0 (v0.6.7 후보 2): the blocking install reason line of the unified diagnostic report for the waiting APK —
+     * "설치 차단: 이 파일은 설치할 수 없어요 · 서명 불일치 — [파일 지우기]로 지우고 공식 릴리스를 다시 확인해 주세요."
+     * (s_report_pending_block with the short InstallCheck label). "" for OK / "" and for the minSdk / same versionCode
+     * cases, which the pre-install notice line (pendingCompatNotice) already names — never two lines for one cause.
+     */
+    static String pendingBlockReportLine(String blockReason) {
+        final String key = InstallCheck.shortKey(blockReason);
+        return key.isEmpty() ? "" : Lang.f("s_report_pending_block", Lang.s(key));
+    }
+
+    /**
      * v0.5.7 (PayCal v0.6.1 · PadCTS v1.3.17 parity): one line describing the verified update APK waiting on disk
      * — "받아 둔 업데이트 파일 · SmoothOS-0.5.7.apk · 1.07 MB · SHA-256 ecbb201c4fd3…" (six languages,
      * s_dl_pending_file). The decimal size (formatBytes: KB/MB/GB/TB) and the first-12-hex digest are omitted

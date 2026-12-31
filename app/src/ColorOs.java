@@ -65,6 +65,14 @@ final class ColorOs {
     static volatile String lastProblem = "";
     /** v0.1.0: device environment line (manufacturer/model/Android/oplusrom/ota) kept from the last diagnostics; no serial. */
     static volatile String romEnv = "";
+    // v1.0.0 (글로벌롬 안전 확인): the last diagnose run's `dumpsys oplus_vrr_service` answer was empty — a ROM
+    // without the ColorOS VRR service (a global build or another ROM). The report shows the safe guidance line.
+    static volatile boolean serviceMissing;
+
+    /** v1.0.0: true when the last diagnostics read found no oplus_vrr_service answer. */
+    static boolean vrrServiceMissing() {
+        return serviceMissing;
+    }
     /** v0.1.2 (self discovery, qoqoqi 0.24): battery temperature (°C), NaN until read; cached for 20 s. */
     static volatile float batteryTempC = Float.NaN;
     /** v0.1.5: where batteryTempC came from — "sysfs", "dumpsys" (the helper's reading) or "broadcast" (the app's). */
@@ -287,15 +295,30 @@ final class ColorOs {
     }
 
     static String dumpsysVrr() {
+        serviceMissing = false;  // v1.0.0: only set when the system itself says the service cannot be found
         if (Link.alive()) {
             final Bundle b = Link.shell(Vrr.OP_DUMPSYS_VRR, null, null);
-            if (b != null && b.getInt("exit", -1) == 0 && b.getString("out", "").length() > 0) return b.getString("out", "");
+            if (b != null) {
+                final String out = b.getString("out", "");
+                final String err = b.getString("err", "");
+                if (b.getInt("exit", -1) == 0 && out != null && out.length() > 0) return out;
+                if (Vrr.serviceNotFound(out) || Vrr.serviceNotFound(err)) {
+                    serviceMissing = true;  // the helper reached dumpsys and the ROM has no oplus_vrr_service
+                    return "";
+                }
+            }
         }
         if (checkRoot(false)) {
             final R r = su("dumpsys oplus_vrr_service", null, 15);
             if (r.ok() && !r.out.isEmpty()) return r.out;
+            if (Vrr.serviceNotFound(r.out) || Vrr.serviceNotFound(r.err)) {
+                serviceMissing = true;
+                return "";
+            }
         }
         final R r = exec(new String[]{"/system/bin/dumpsys", "oplus_vrr_service"}, null, 15);
+        if (r.ok() && !r.out.isEmpty()) return r.out;
+        if (Vrr.serviceNotFound(r.out) || Vrr.serviceNotFound(r.err)) serviceMissing = true;
         return r.ok() ? r.out : "";
     }
 
@@ -900,27 +923,27 @@ final class ColorOs {
             if (!checkRoot(true)) return new Result(false, Lang.s("s_root_missing"), false);
             final boolean wasMounted = isMounted();
             final String original = readOriginal(wasMounted);
-            if (original.isEmpty()) return new Result(false, Lang.ko("oplus_vrr_config.json을 읽지 못했습니다."), false);
+            if (original.isEmpty()) return new Result(false, Lang.s("s_apply_no_config"), false);
             final Vrr.Patch p = Vrr.patch(original);
             keys = Vrr.inspect(original);
             if (!p.ok) {
                 if (!p.missing.isEmpty()) return new Result(false, Lang.s("s_keys_missing") + String.join(", ", p.missing), true);
-                return new Result(false, Lang.ko("패치 검증 실패: ") + p.error, false);
+                return new Result(false, Lang.f("s_apply_bad_patch", p.error), false);
             }
             final R r = su(APPLY_SCRIPT, p.json, 30);
-            if (!r.ok()) return new Result(false, Lang.ko("마운트 실패: ") + r.text(), false);
+            if (!r.ok()) return new Result(false, Lang.f("s_apply_mount_failed", r.text()), false);
             final String back = readVisible();
             final Vrr.Patch check = Vrr.inspect(back);
-            if (!check.ok || !check.missing.isEmpty()) return new Result(false, Lang.ko("되읽기 검증 실패"), false);
+            if (!check.ok || !check.missing.isEmpty()) return new Result(false, Lang.s("s_apply_readback_failed"), false);
             for (String k : Vrr.PATCH_KEYS) {
-                if (!"false".equals(check.values.get(k))) return new Result(false, Lang.ko("패치가 반영되지 않았습니다: ") + k, false);
+                if (!"false".equals(check.values.get(k))) return new Result(false, Lang.f("s_apply_not_applied", k), false);
             }
             mounted = true;
             visibleJson = back;
             keys = check;
             final R reboot = su("setprop ctl.restart zygote", null, 8);
             lastActionAt = System.currentTimeMillis();
-            if (!reboot.ok()) return new Result(true, Lang.s("s_apply_ok") + " " + Lang.ko("(소프트 리부팅 실패: ") + reboot.text() + ")", false);
+            if (!reboot.ok()) return new Result(true, Lang.s("s_apply_ok") + " (" + Lang.s("s_reboot_bad") + reboot.text() + ")", false);
             return new Result(true, Lang.s("s_apply_ok"), false);
         } finally {
             release();
@@ -939,7 +962,7 @@ final class ColorOs {
             if (still) return new Result(false, Lang.s("s_restore_bad") + r.text(), false);
             final R reboot = su("setprop ctl.restart zygote", null, 8);
             lastActionAt = System.currentTimeMillis();
-            if (!reboot.ok()) return new Result(true, Lang.s("s_restore_ok") + " " + Lang.ko("(소프트 리부팅 실패: ") + reboot.text() + ")", false);
+            if (!reboot.ok()) return new Result(true, Lang.s("s_restore_ok") + " (" + Lang.s("s_reboot_bad") + reboot.text() + ")", false);
             return new Result(true, Lang.s("s_restore_ok"), false);
         } finally {
             release();
@@ -1800,6 +1823,9 @@ final class ColorOs {
         }
         if (dump.isEmpty()) {
             b.append(Lang.ko("- dumpsys oplus_vrr_service: 응답 없음\n"));
+            // v1.0.0: only when the system said the service cannot be found — a global build or another ROM — say
+            // plainly what still works and what cannot. A missing helper alone never carries this line.
+            if (serviceMissing) b.append(Lang.ko("- 이 ROM에는 ColorOS 주사율 서비스(oplus_vrr_service)가 없습니다 — 120Hz 투표·앱별 주사율·TouchIdle 해제는 동작하지 않고, 보간과 읽기 전용 진단만 안전하게 동작합니다.\n"));
         } else {
             b.append(Lang.ko("- dumpsys oplus_vrr_service 요약: parsed=")).append(vrr.parsed)
                     .append(" TouchIdleSwitch=").append(vrr.touchIdleSwitch)

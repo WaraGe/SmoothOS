@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 66;
+    static final int VERSION_CODE = 67;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2854,6 +2854,20 @@ final class Vrr {
     }
 
     /** Everything the one-tap 120Hz status report prints, gathered by the app from its cached reads. */
+    /**
+     * v1.0.0 (글로벌롬 안전 확인): true when a dumpsys answer says the ColorOS VRR service cannot be found — the
+     * signatures are the system's own runaway messages ("Can't find service: oplus_vrr_service", "service not found",
+     * or a line naming oplus_vrr_service with "not found"). A plain empty or permission-denied answer is not proof
+     * of a missing service and returns false, so the report never blames the ROM when only the helper is absent.
+     */
+    static boolean serviceNotFound(String s) {
+        if (s == null || s.isEmpty()) return false;
+        final String low = s.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("can't find service") || low.contains("cannot find service") || low.contains("service not found"))
+            return true;
+        return low.contains("oplus_vrr_service") && low.contains("not found");
+    }
+
     static final class StatusIn {
         String version = "";
         Doctor doctor;
@@ -2915,6 +2929,10 @@ final class Vrr {
         String pendingCompat = "";
         /** v0.6.6: storage cleanup line (UpdateStorage.spaceLine: leftovers count + decimal size) — "" omits. */
         String updateStorage = "";
+        /** v1.0.0 (v0.6.7 후보 2): blocking install reason line of the waiting APK (UpdateHistory.pendingBlockReportLine) — "" omits. */
+        String pendingBlock = "";
+        /** v1.0.0: the ROM answered no oplus VRR service (dumpsys oplus_vrr_service empty) — the safe-guidance line is added. */
+        boolean romUnsupported;
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
@@ -3044,6 +3062,13 @@ final class Vrr {
             b.append(Lang.f("s_report_pending_notice", clip(clean(in.pendingCompat), 200))).append('\n');
         if (in.updateStorage != null && !in.updateStorage.trim().isEmpty())
             b.append(clip(clean(in.updateStorage), 200)).append('\n');
+        // v1.0.0 (v0.6.7 후보 2): the blocking install reason of the waiting APK (InstallCheck signer / downgrade /
+        // package) — already a localized one-line sentence; clean · clip keeps it one bounded line like the rest.
+        if (in.pendingBlock != null && !in.pendingBlock.trim().isEmpty())
+            b.append(clip(clean(in.pendingBlock), 200)).append('\n');
+        // v1.0.0: a ROM whose oplus VRR service did not answer (e.g. a global build or a non-ColorOS ROM) gets the
+        // honest guidance line — the vote and TouchIdle unlock cannot work there, the rest stays safe.
+        if (in.romUnsupported) b.append(Lang.s("s_report_rom_unsupported")).append('\n');
         // v0.5.0: the check history (up to five records, summary, next action) is part of the unified report so the
         // update card's [진단 복사]/[진단 공유] carries the check records, the download result and the install result
         // together. UpdateHistory.reportBlock already cleans and clips every line; blank means nothing to add.
