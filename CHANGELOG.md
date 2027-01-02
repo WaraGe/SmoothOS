@@ -1,5 +1,38 @@
 # 변경 내역
 
+## 1.0.2 (2027-01-03)
+
+`v1.0.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 69). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로. 상류 엔진 최신 동향을 확인해 내장 엔진을 **SmoothEngine 6**(상류 `qoqoqi/android-frame-interpolation` engine 5·6, 2026-12-31)으로 올렸습니다.
+
+### 바뀐 점
+
+### ① 내장 엔진 SmoothEngine 3 → 6 (engine 5·6)
+- **engine 5**: 날갯짓처럼 모양이 바뀌며 움직이는 물체가 통째로 사라지던 것을 줄였습니다. 마지막 탐색(`search4o`)과 `pick`의 `OVER`가 피사체를 지나 배경과 배경을 잇는 긴 벡터를 한 번 더 심사합니다(상류 PC 시험 장면 36번 중 8번 → 3번). `motion/shaders/search.comp`·`pick.comp`·`motion/mplan.py`·`live/java/Plan.java`에 반영.
+- **engine 6**: 여러 움직임 정제 단계에서 같은 가림 비용이 중복 누적되어 정상 움직임이 정지로 뒤집히던 오류를 고쳤습니다(상류 #77, `pick.comp`). 상류도 일반판 실기·실제 게임·전력은 확인하지 못했습니다.
+- **실험실 화질 스위치 두 개 추가**(처음엔 꺼짐, `live/engine.txt`·`Options.java`·`engine.hpp`·`motion/build_shaders.py`): **또렷하게 그리기**(`sharp`, `FG_SHARP`, `mid_sharp_frag`, Odin3 1080p 한 장에 약 0.9ms 더, 가장자리 가는 테두리가 보이면 끄기)와 **작은 화면 촘촘히 찾기**(`dense`, 720p 이하에서 분석 단계 한 단계 추가, 720p에서 약 0.9ms 더, 장면에 따라 나빠질 수 있음, 720p보다 큰 화면은 변화 없음).
+- **상류 시험 엔진 제외**: 시험 엔진 7(목표 프레임: 두 배로·60fps·120fps로 채우기, 2027-01-01)과 시험 엔진 8(NPU로 보간: 스냅드래곤 8 Gen 2 이후·안드로이드 13 이상, 2027-01-02)은 아직 시험판이고 실제 게임에서 충분히 확인되지 않아 넣지 않았습니다. Glossary `smoothengine` 주의문·출처·라이선스(`s_credit_engine`, `s_upstream_engine_note`) 6개 언어에 적었습니다.
+- `live/engine.txt`의 `number`를 6으로 올려 앱 안 표시가 **SmoothEngine 6**이 됩니다. `app/plans.py`·`PlanTest`·`OptionsTest`가 dense 계획까지 `motion/mplan.py`와 바이트 대조합니다(`88 plans equal`).
+
+### ② 버전·테스트
+- `versionName 1.0.2` · `versionCode 69` · `Update.VERSION = "1.0.2"` · `Vrr.VERSION_CODE = 69`
+- 6개 언어 `g_smoothengine_name`·`g_smoothengine_core`·`g_smoothengine_caveat`·`s_credit_engine`·`s_upstream_engine_note`·`s_whats_new_title`·`s_whats_new_1..3`·`s_credit_text`를 갱신.
+- `VrrTest` v069: `live/engine.txt`의 `number 6`·`sharp`/`dense`, `Options`의 `FG_SHARP`·dense 계획, `Plan`의 `search4o`/`range`/`dense`, `mid.comp`의 `SHARP`·`mid_sharp_frag`, `engine.hpp`의 `FG_SHARP`, 6개 언어 Glossary(`SmoothEngine 6`·engine 5/6 서술·시험 엔진 7/8 제외 안내)와 credit을 단언합니다.
+
+### 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **30,214검사**(v1.0.1 30,095 → +119, 신규 `v069` 블록), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31 · 15,480참조 · 178클래스), 6개 언어 448문장 · `88 plans equal`(dense 포함) · 옵션 192조합.
+- 서명: 기존 키 v3-only(인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`), `zipalign -c 4` OK, `aapt2 dump badging`: versionCode `69` · versionName `1.0.2`, 권한 9개 유지.
+- 실서명 APK: **1,159,210바이트 (1,159.21 KB · 1.16 MB)**, SHA-256 `cc416fa55bd23a4bd694e21434cc0a280fe5332fb663ef2fd2726655c50fb7d7`.
+- 라이브 확인: TODO-LIVE
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `1.0.2` · versionCode `69` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-1.0.2.apk` (1,159,210바이트 · 1,159.21 KB · 1.16 MB) + `SmoothOS-1.0.2.apk.sha256`
+- SHA-256: `cc416fa55bd23a4bd694e21434cc0a280fe5332fb663ef2fd2726655c50fb7d7`
+- 서명: `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2` (v3-only)
+- 이전 버전: `v1.0.1` (versionCode 68) → `v1.0.2` (versionCode 69) 업데이트 가능
+
 ## 1.0.1 (2027-01-02)
 
 `v1.0.0` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 68). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
