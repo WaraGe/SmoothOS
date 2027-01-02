@@ -1,0 +1,95 @@
+name: "📱 실기기 제보 · Device report"
+description: "실제 기기에서 써 보고 어떤 기능이 동작했는지 알려 주세요. README의 «사용자 확인 기기» 표에 반영됩니다."
+title: "[실기기] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        실제 기기에서 확인한 결과를 남겨 주시면 다른 사용자가 내려받기 전에 참고할 수 있습니다.
+        이슈는 누구나 볼 수 있으니 시리얼·MAC·IP·와이파이 이름 같은 개인 정보는 적지 마세요.
+  - type: dropdown
+    id: device
+    attributes:
+      label: "기기 모델"
+      options:
+        - "OPPO Pad Mini OPD2515 (ColorOS 17 · CN)"
+        - "OPPO Pad Mini OPD2516 (글로벌롬)"
+        - "다른 기기"
+    validations:
+      required: true
+  - type: input
+    id: rom
+    attributes:
+      label: "ColorOS · Android 버전"
+      placeholder: "예: ColorOS 17.0.1.201 CN01 · Android 16"
+    validations:
+      required: true
+  - type: input
+    id: chip
+    attributes:
+      label: "칩(SoC) — 선택"
+      placeholder: "예: 설정 → 태블릿 정보에 보이는 칩 이름"
+  - type: input
+    id: app_version
+    attributes:
+      label: "SmoothOS 버전"
+      placeholder: "예: 1.1.0 (versionCode 70)"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: "엔진 (실험실 → 엔진 선택기)"
+      options:
+        - "SmoothEngine 8 (기본)"
+        - "SmoothEngine 7 (실험실)"
+        - "SmoothEngine 6"
+        - "모르겠음"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: "연결 모드"
+      options:
+        - "비루팅(순정)"
+        - "임시 루팅(su)"
+        - "둘 다 해 봤음"
+        - "모르겠음"
+    validations:
+      required: true
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: "전체 결과"
+      options:
+        - "대체로 잘 동작함"
+        - "일부만 동작함"
+        - "동작하지 않음"
+    validations:
+      required: true
+  - type: checkboxes
+    id: verified
+    attributes:
+      label: "직접 확인한 기능 (되는 것에 체크)"
+      options:
+        - label: "120Hz 투표 (빠른 설정 타일 포함)"
+        - label: "앱별 주사율 지정 · 저장한 프리셋 다시 적용"
+        - label: "TouchIdle 해제 — 임시 루팅(su)"
+        - label: "자동 재투표 · 과열 시 일시 중단"
+        - label: "프레임 보간 (게임에서 부드러움 확인)"
+        - label: "120Hz Doctor 진단"
+        - label: "앱 내 업데이트 확인 · 설치"
+  - type: textarea
+    id: result
+    attributes:
+      label: "어떤 점이 좋았고 어떤 점이 아쉬웠나요?"
+      description: "어떤 게임·앱에서 썼는지, 60Hz로 떨어지는 현상이 줄었는지 적어 주시면 큰 도움이 됩니다."
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "진단 보고서 (자동 가림) — 선택"
+      description: "진단 페이지의 **보고서 복사·공유**로 만든 보고서를 붙여 넣어 주세요."
+      render: text

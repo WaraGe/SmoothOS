@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "⬇ 최신 버전 내려받기 · Releases"
+    url: https://github.com/WaraGe/SmoothOS/releases/latest
+    about: "설치 파일(APK · .sha256)과 버전별 변경 이력은 Releases에 있습니다."
+  - name: "📖 문서 · 사용 설명서"
+    url: https://github.com/WaraGe/SmoothOS/tree/main/docs
+    about: "구조·진단·엔진·ColorOS 문서와 6개 언어 README를 모아 두었습니다."
+  - name: "🔐 보안 문제 신고"
+    url: https://github.com/WaraGe/SmoothOS/security/policy
+    about: "보안 취약점은 공개 이슈 대신 SECURITY.md의 절차를 따라 주세요."
