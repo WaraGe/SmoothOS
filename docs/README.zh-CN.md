@@ -10,7 +10,8 @@
 
 基于开源项目 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（引擎 6），在 OPPO Pad Mini **OPD2515（ColorOS 17）** 上，以**免 root（原厂）**和**临时 root（su）**两种模式解决最后触控后绘制掉到 60Hz 的 **TouchIdle（OTI）** 问题。
 
-[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![Downloads](https://img.shields.io/github/downloads/WaraGe/SmoothOS/total?label=downloads&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases) [![Stars](https://img.shields.io/github/stars/WaraGe/SmoothOS?label=stars&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/stargazers) [![Issues](https://img.shields.io/github/issues/WaraGe/SmoothOS?label=issues&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/issues)<br>
+[![Android SDK](https://img.shields.io/badge/Android%20SDK-31%2B%20%28minSdk%29%20%C2%B7%2034%20%28target%29-3DDC84)](../app/AndroidManifest.xml) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) [![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C)](COLOROS.md) ![Languages](https://img.shields.io/badge/languages-6-555)
 
 [**⬇ 下载最新版本（SmoothOS-1.1.0.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新记录（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [应用内使用说明（HTML）](../app/guide/사용설명서.html)
 
@@ -197,3 +198,33 @@ bash tools/test.sh
 **GPL-3.0-or-later**（[LICENSE](../LICENSE)） + **署名例外**（[LICENSE-EXCEPTION.md](../LICENSE-EXCEPTION.md)） · 第三方软件 [THIRD_PARTY.md](../THIRD_PARTY.md) · 基于 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（engine-3）。不提供任何担保。
 
 Android、OPPO、OPPO Pad Mini、ColorOS 为各自所有者的商标，本项目与这些公司无关。
+
+---
+
+<div align="center">
+
+## 使用反馈 · ⭐ Star · 真机报告
+
+<a href="https://github.com/WaraGe/SmoothOS/stargazers"><img src="https://img.shields.io/github/stars/WaraGe/SmoothOS?style=for-the-badge&label=%E2%AD%90%20Star&color=1F6F5C" alt="Star SmoothOS on GitHub" width="170"></a>
+
+**如果 SmoothOS 在你的设备上运行良好，请点一下 ⭐ Star。**<br>
+Star 和反馈能帮助更多 OPPO Pad Mini 用户找到并下载这个应用。
+
+</div>
+
+| 你想留下什么 | 去哪里 |
+|---|---|
+| 🐞 **Bug 反馈** — 闪退、画面异常或功能不工作时 | [提交 Bug](https://github.com/WaraGe/SmoothOS/issues/new?template=bug_report.yml) |
+| 📱 **真机报告** — 哪些功能能用、哪里不方便 | [真机报告](https://github.com/WaraGe/SmoothOS/issues/new?template=device_report.yml) |
+| 💡 **功能建议** — 希望增加的功能 | [功能建议](https://github.com/WaraGe/SmoothOS/issues/new?template=feature_request.yml) |
+| ⭐ **使用体验** — 在哪些游戏里效果更好 | [新建 Issue](https://github.com/WaraGe/SmoothOS/issues/new) 或应用信息页面的反馈入口 |
+
+Issue 模板会依次询问以下内容。
+
+- **设备型号** — OPD2515（ColorOS 17 · CN）/ OPD2516（国际版 ROM）/ 其他设备
+- **ColorOS · Android 版本**、**SmoothOS 版本**（versionCode）
+- **引擎** — 实验室 → 引擎选择器（SmoothEngine 6 · 7 · 8）
+- **连接模式** — 免 root（原厂）/ 临时 root（su）
+- **诊断报告** — 诊断页面 → **复制/分享报告**（序列号、MAC、IP、Wi‑Fi 名称、邮箱、令牌会自动遮蔽）
+
+确认可用的设备会记录在上方的 **用户确认设备** 表中。升级到新版本后问题是否依旧，也请一并告知。

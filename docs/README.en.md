@@ -10,7 +10,8 @@
 
 Built on the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine 6), it tackles ColorOS 17's **TouchIdle (OTI)** problem on the OPPO Pad Mini **OPD2515** — drawing dropping to 60 Hz after the last touch — in **both no-root (stock)** and **temporary-root (su)** modes.
 
-[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![Downloads](https://img.shields.io/github/downloads/WaraGe/SmoothOS/total?label=downloads&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases) [![Stars](https://img.shields.io/github/stars/WaraGe/SmoothOS?label=stars&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/stargazers) [![Issues](https://img.shields.io/github/issues/WaraGe/SmoothOS?label=issues&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/issues)<br>
+[![Android SDK](https://img.shields.io/badge/Android%20SDK-31%2B%20%28minSdk%29%20%C2%B7%2034%20%28target%29-3DDC84)](../app/AndroidManifest.xml) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) [![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C)](COLOROS.md) ![Languages](https://img.shields.io/badge/languages-6-555)
 
 [**⬇ Download the latest release (SmoothOS-1.1.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [In-app manual (HTML)](../app/guide/사용설명서.html)
 
@@ -197,3 +198,33 @@ The full changelog is on **[GitHub Releases](https://github.com/WaraGe/SmoothOS/
 **GPL-3.0-or-later** ([LICENSE](../LICENSE)) + **attribution exception** ([LICENSE-EXCEPTION.md](../LICENSE-EXCEPTION.md)) · third-party software [THIRD_PARTY.md](../THIRD_PARTY.md) · based on [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine-3). No warranty.
 
 Android, OPPO, OPPO Pad Mini and ColorOS are trademarks of their respective owners; this project is not affiliated with them.
+
+---
+
+<div align="center">
+
+## Reviews · ⭐ Star · Real-device reports
+
+<a href="https://github.com/WaraGe/SmoothOS/stargazers"><img src="https://img.shields.io/github/stars/WaraGe/SmoothOS?style=for-the-badge&label=%E2%AD%90%20Star&color=1F6F5C" alt="Star SmoothOS on GitHub" width="170"></a>
+
+**If SmoothOS worked on your device, please tap ⭐ Star.**<br>
+Stars and reports are what help other OPPO Pad Mini owners find and download the app.
+
+</div>
+
+| What you leave | Where |
+|---|---|
+| 🐞 **Bug report** — the app closes, a screen looks wrong, or a feature does not work | [Bug report](https://github.com/WaraGe/SmoothOS/issues/new?template=bug_report.yml) |
+| 📱 **Device report** — which features worked and what felt missing | [Device report](https://github.com/WaraGe/SmoothOS/issues/new?template=device_report.yml) |
+| 💡 **Feature request** — something you would like to see | [Feature request](https://github.com/WaraGe/SmoothOS/issues/new?template=feature_request.yml) |
+| ⭐ **Review** — how it felt in your games | [Open an issue](https://github.com/WaraGe/SmoothOS/issues/new) or the feedback link on the app info screen |
+
+The issue template asks for these in order.
+
+- **Device model** — OPD2515 (ColorOS 17 · CN) / OPD2516 (global ROM) / another device
+- **ColorOS · Android version**, **SmoothOS version** (versionCode)
+- **Engine** — Lab → engine selector (SmoothEngine 6 · 7 · 8)
+- **Connection mode** — no-root (stock) / temporary root (su)
+- **Diagnostic report** — Diagnostics page → **Copy/Share report** (serial, MAC, IP, Wi-Fi name, e-mail and tokens are masked automatically)
+
+Devices you confirm are added to the **User-confirmed devices** table above. Telling us whether the same problem continues after updating to the newest version helps a lot, too.

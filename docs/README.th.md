@@ -10,7 +10,8 @@
 
 พัฒนาจาก [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (เอนจิน 6) แบบโอเพนซอร์ส แก้ปัญหา **TouchIdle (OTI)** บน OPPO Pad Mini **OPD2515 (ColorOS 17)** ที่การวาดภาพลดลงไปเป็น 60Hz หลังแตะครั้งสุดท้าย ทั้งในโหมด **ไม่รูท (ออร์จินัล)** และ **รูทชั่วคราว (su)**
 
-[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![Downloads](https://img.shields.io/github/downloads/WaraGe/SmoothOS/total?label=downloads&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases) [![Stars](https://img.shields.io/github/stars/WaraGe/SmoothOS?label=stars&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/stargazers) [![Issues](https://img.shields.io/github/issues/WaraGe/SmoothOS?label=issues&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/issues)<br>
+[![Android SDK](https://img.shields.io/badge/Android%20SDK-31%2B%20%28minSdk%29%20%C2%B7%2034%20%28target%29-3DDC84)](../app/AndroidManifest.xml) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) [![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C)](COLOROS.md) ![Languages](https://img.shields.io/badge/languages-6-555)
 
 [**⬇ ดาวน์โหลดเวอร์ชันล่าสุด (SmoothOS-1.1.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [ประวัติการเปลี่ยนแปลง (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [คู่มือในแอป (HTML)](../app/guide/사용설명서.html)
 
@@ -197,3 +198,33 @@ bash tools/test.sh
 **GPL-3.0-or-later** ([LICENSE](../LICENSE)) + **ข้อยกเว้นการระบุที่มา** ([LICENSE-EXCEPTION.md](../LICENSE-EXCEPTION.md)) · ซอฟต์แวร์ประกอบ [THIRD_PARTY.md](../THIRD_PARTY.md) · อ้างอิง [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine-3) ไม่มีการรับประกัน
 
 Android, OPPO, OPPO Pad Mini และ ColorOS เป็นเครื่องหมายการค้าของเจ้าของแต่ละราย โปรเจกต์นี้ไม่มีความเกี่ยวข้องกับบริษัทเหล่านั้น
+
+---
+
+<div align="center">
+
+## รีวิวการใช้งาน · ⭐ Star · รายงานเครื่องจริง
+
+<a href="https://github.com/WaraGe/SmoothOS/stargazers"><img src="https://img.shields.io/github/stars/WaraGe/SmoothOS?style=for-the-badge&label=%E2%AD%90%20Star&color=1F6F5C" alt="Star SmoothOS on GitHub" width="170"></a>
+
+**ถ้าแอปทำงานดีบนเครื่องของคุณ ฝากกด ⭐ Star สักครั้ง**<br>
+ดาวและการรีวิวช่วยให้ผู้ใช้ OPPO Pad Mini คนอื่นค้นหาและดาวน์โหลดแอปนี้ได้ง่ายขึ้นมาก
+
+</div>
+
+| สิ่งที่อยากฝากไว้ | ไปที่ |
+|---|---|
+| 🐞 **รายงานบั๊ก** — แอปปิดเอง หน้าจอแปลก หรือฟีเจอร์ไม่ทำงาน | [รายงานบั๊ก](https://github.com/WaraGe/SmoothOS/issues/new?template=bug_report.yml) |
+| 📱 **รายงานเครื่องจริง** — ฟีเจอร์ไหนใช้ได้ และอะไรยังไม่ดี | [รายงานเครื่องจริง](https://github.com/WaraGe/SmoothOS/issues/new?template=device_report.yml) |
+| 💡 **เสนอฟีเจอร์** — ฟีเจอร์ที่อยากให้มี | [เสนอฟีเจอร์](https://github.com/WaraGe/SmoothOS/issues/new?template=feature_request.yml) |
+| ⭐ **รีวิวการใช้งาน** — เล่นเกมไหนแล้วลื่นขึ้น | [เปิด Issue](https://github.com/WaraGe/SmoothOS/issues/new) หรือช่องส่งความคิดเห็นในหน้าเกี่ยวกับแอป |
+
+เทมเพลต Issue จะถามตามลำดับนี้
+
+- **รุ่นเครื่อง** — OPD2515 (ColorOS 17 · CN) / OPD2516 (ROM สากล) / เครื่องอื่น
+- **เวอร์ชัน ColorOS · Android**, **เวอร์ชัน SmoothOS** (versionCode)
+- **เอนจิน** — ห้องทดลอง → ตัวเลือกเอนจิน (SmoothEngine 6 · 7 · 8)
+- **โหมดเชื่อมต่อ** — ไม่รูท (ปกติ) / รูทชั่วคราว (su)
+- **รายงานการวินิจฉัย** — หน้ารายงานวินิจฉัย → **คัดลอก/แชร์รายงาน** (ซีเรียล, MAC, IP, ชื่อ Wi‑Fi, อีเมล และโทเคนถูกปิดบังอัตโนมัติ)
+
+เครื่องที่คุณยืนยันจะถูกเพิ่มในตาราง **อุปกรณ์ที่ผู้ใช้ยืนยัน** ด้านบน หากบอกด้วยว่าอัปเดตเป็นเวอร์ชันใหม่แล้วยังพบปัญหาเดิมอยู่ไหม จะช่วยได้มาก
