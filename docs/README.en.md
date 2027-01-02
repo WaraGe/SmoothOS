@@ -8,13 +8,13 @@
 
 **A frame-interpolation app that inserts new frames between the frames on an Android screen to make motion smoother**
 
-Built on the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine 3), it tackles ColorOS 17's **TouchIdle (OTI)** problem on the OPPO Pad Mini **OPD2515** — drawing dropping to 60 Hz after the last touch — in **both no-root (stock)** and **temporary-root (su)** modes.
+Built on the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine 6), it tackles ColorOS 17's **TouchIdle (OTI)** problem on the OPPO Pad Mini **OPD2515** — drawing dropping to 60 Hz after the last touch — in **both no-root (stock)** and **temporary-root (su)** modes.
 
 [![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
 
-[**⬇ Download the latest release (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [In-app manual (HTML)](../app/guide/사용설명서.html)
+[**⬇ Download the latest release (SmoothOS-1.0.2.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [In-app manual (HTML)](../app/guide/사용설명서.html)
 
-Current version **1.0.1** (versionCode 68) · package `dev.warage.smoothos` · built-in engine **SmoothEngine 3**
+Current version **1.0.2** (versionCode 69) · package `dev.warage.smoothos` · built-in engine **SmoothEngine 6**
 
 </div>
 
@@ -57,7 +57,7 @@ Real guide images bundled in the app's manual (`app/guide/사용설명서.html`)
 
 | Feature | What it does |
 |---|---|
-| **Frame interpolation** | **SmoothEngine 3** (upstream 2026-12-28 engine 3 source) inserts new frames between screen frames for smoother games and video. |
+| **Frame interpolation** | **SmoothEngine 6** (upstream 2026-12-31 engine 6 source) inserts new frames between screen frames for smoother games and video. |
 | **120 Hz defence** | 120 Hz vote (`service call oplusscreenmode`), per-app refresh rate with saved presets and one-tap re-apply, automatic re-vote when the rate drops to 60 Hz. |
 | **TouchIdle unlock (temporary root)** | The original `oplus_vrr_config.json` is never overwritten; a patched copy is `mount --bind`-ed, then a soft reboot. One-tap restore; a full reboot returns to stock. |
 | **120Hz Doctor** | Traffic-light check of 7 items (connection, TouchIdle, mount, active mode, settings values, vote conflict, real displayed FPS) with copyable fix commands. |
@@ -68,7 +68,7 @@ Real guide images bundled in the app's manual (`app/guide/사용설명서.html`)
 
 | Capability | No root (stock) | Temporary root (su) |
 |---|:---:|:---:|
-| Frame interpolation (SmoothEngine 3) | ✅ | ✅ |
+| Frame interpolation (SmoothEngine 6) | ✅ | ✅ |
 | 120 Hz vote · per-app refresh rate | ✅ runs via the interpolation helper | ✅ |
 | Active mode check · automatic re-vote | ✅ | ✅ |
 | Read / apply / restore refresh-rate settings | ✅ | ✅ |
@@ -89,7 +89,7 @@ Real guide images bundled in the app's manual (`app/guide/사용설명서.html`)
 
 ## Install and use
 
-1. Download `SmoothOS-1.0.1.apk` from [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) and install it. Check integrity with `.sha256`; the package name differs from the original, so both can be installed side by side.
+1. Download `SmoothOS-1.0.2.apk` from [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) and install it. Check integrity with `.sha256`; the package name differs from the original, so both can be installed side by side.
 2. On the **Connect** page, register this device (Wi‑Fi + wireless debugging) or connect over adb. With temporary root (su) it runs through su.
 3. On the **120Hz** page check the status badge (temporary root / no root) and TouchIdle, mount and current refresh rate, then:
    - with temporary root, open **TouchIdle unlock — temporary root (su)** and press apply or restore (the key check result is shown first);

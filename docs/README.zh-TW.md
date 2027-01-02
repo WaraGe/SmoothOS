@@ -8,13 +8,13 @@
 
 **在 Android 螢幕相鄰影格之間插入新影格、讓畫面更流暢的補幀應用程式**
 
-基於開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（引擎 3），在 OPPO Pad Mini **OPD2515（ColorOS 17）** 上，以**免 root（原廠）**與**暫時 root（su）**兩種模式解決最後觸控後繪製掉到 60Hz 的 **TouchIdle（OTI）** 問題。
+基於開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（引擎 6），在 OPPO Pad Mini **OPD2515（ColorOS 17）** 上，以**免 root（原廠）**與**暫時 root（su）**兩種模式解決最後觸控後繪製掉到 60Hz 的 **TouchIdle（OTI）** 問題。
 
 [![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
 
-[**⬇ 下載最新版本（SmoothOS-1.0.1.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新紀錄（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [應用程式內使用說明（HTML）](../app/guide/사용설명서.html)
+[**⬇ 下載最新版本（SmoothOS-1.0.2.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新紀錄（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [應用程式內使用說明（HTML）](../app/guide/사용설명서.html)
 
-目前版本 **1.0.1**（versionCode 68） · 套件名稱 `dev.warage.smoothos` · 內建引擎 **SmoothEngine 3**
+目前版本 **1.0.2**（versionCode 69） · 套件名稱 `dev.warage.smoothos` · 內建引擎 **SmoothEngine 6**
 
 </div>
 
@@ -57,7 +57,7 @@
 
 | 功能 | 說明 |
 |---|---|
-| **補幀** | **SmoothEngine 3**（上游 2026-12-28 引擎 3 原始碼）在螢幕影格之間插入新影格，讓遊戲與影片更流暢。 |
+| **補幀** | **SmoothEngine 6**（上游 2026-12-31 engine 6 原始碼）在螢幕影格之間插入新影格，讓遊戲與影片更流暢。 |
 | **120Hz 防護** | 120Hz 投票（`service call oplusscreenmode`）、依應用程式指定更新率並儲存預設與一鍵重新套用、掉到 60Hz 時自動重新投票。 |
 | **解除 TouchIdle（暫時 root）** | 絕不覆寫原 `oplus_vrr_config.json`，而是把副本 `mount --bind` 後軟重開機。一鍵還原；完整重開機自動回到原廠。 |
 | **120Hz Doctor** | 以號誌燈方式檢查 7 項（連線、TouchIdle、掛載、實際啟用模式、設定值、投票衝突、實際顯示 FPS），並提供可複製的修正指令。 |
@@ -68,7 +68,7 @@
 
 | 可以做的事 | 免 root（原廠） | 暫時 root（su） |
 |---|:---:|:---:|
-| 補幀（SmoothEngine 3） | ✅ | ✅ |
+| 補幀（SmoothEngine 6） | ✅ | ✅ |
 | 120Hz 投票 · 依應用程式更新率 | ✅ 透過補幀助手執行 | ✅ |
 | 查看實際啟用模式 · 自動重新投票 | ✅ | ✅ |
 | 讀取/套用/還原更新率設定值 | ✅ | ✅ |
@@ -89,7 +89,7 @@
 
 ## 安裝與使用
 
-1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-1.0.1.apk` 並安裝。可用 `.sha256` 驗證完整性；套件名稱與原版不同，可並存安裝。
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-1.0.2.apk` 並安裝。可用 `.sha256` 驗證完整性；套件名稱與原版不同，可並存安裝。
 2. 在**連線**頁面註冊本機（Wi‑Fi + 無線偵錯）或用 adb 連線。有暫時 root（su）時透過 su 執行。
 3. 在 **120Hz** 頁面查看狀態徽章（暫時 root/免 root）與 TouchIdle、掛載、目前更新率，然後：
    - 暫時 root 時，在 **解除 TouchIdle — 暫時 root（su）** 摺疊中按下套用或還原（先顯示金鑰檢查結果）；
