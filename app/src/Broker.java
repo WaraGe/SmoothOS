@@ -158,7 +158,7 @@ public class Broker extends Binder {
         b.unpack();
         b.load();
         // v0.1.4 audit: drain/close the helper's output and error streams like revoke does, so no pipe or fd is left behind.
-        final java.lang.Process appops = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").redirectErrorStream(true).start();
+        final java.lang.Process appops = new ProcessBuilder("/system/bin/appops", "set", "--user", "0", PKG, "SYSTEM_ALERT_WINDOW", "allow").redirectErrorStream(true).start();
         appops.getOutputStream().close();
         try {
             if (!appops.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) appops.destroyForcibly();
@@ -311,12 +311,12 @@ public class Broker extends Binder {
             final Thread t = new Thread(() -> {
                 try {
                     // v0.0.5 audit: no unbounded wait on the main thread; a hung pm/appops is ended after 10 s.
-                    final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").redirectErrorStream(true).start();
+                    final java.lang.Process pm = new ProcessBuilder("/system/bin/pm", "revoke", "--user", "0", PKG, "android.permission.WRITE_SECURE_SETTINGS").redirectErrorStream(true).start();
                     pm.getOutputStream().close();
                     if (!pm.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pm.destroyForcibly();
                     pm.getInputStream().close();
                     // and the overlay permission run() allowed at the start, back to whatever the system defaults to
-                    final java.lang.Process ao = new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").redirectErrorStream(true).start();
+                    final java.lang.Process ao = new ProcessBuilder("/system/bin/appops", "set", "--user", "0", PKG, "SYSTEM_ALERT_WINDOW", "default").redirectErrorStream(true).start();
                     ao.getOutputStream().close();
                     if (!ao.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) ao.destroyForcibly();
                     ao.getInputStream().close();

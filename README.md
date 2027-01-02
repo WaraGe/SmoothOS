@@ -10,9 +10,9 @@
 
 오픈소스 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25(엔진 3)를 바탕으로, OPPO Pad Mini **OPD2515(ColorOS 17)** 에서 마지막 터치 뒤 그리기가 60Hz로 떨어지는 **TouchIdle(OTI)** 문제를 **비루팅(순정)** 과 **임시 루팅(su)** 두 모드에서 해결합니다.
 
-[**⬇ 최신 버전 내려받기 (SmoothOS-1.0.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases)
+[**⬇ 최신 버전 내려받기 (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases)
 
-지금 버전은 **1.0.0** (versionCode 67) · 패키지 `dev.warage.smoothos` · 내장 엔진 **SmoothEngine 3**
+지금 버전은 **1.0.1** (versionCode 68) · 패키지 `dev.warage.smoothos` · 내장 엔진 **SmoothEngine 3**
 
 </div>
 
@@ -39,7 +39,7 @@
 
 ## 설치 및 사용법
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-1.0.0.apk`를 받아 설치합니다. `.sha256`으로 무결성을 확인할 수 있고, 원본 앱과 패키지명이 달라 나란히 설치됩니다.
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-1.0.1.apk`를 받아 설치합니다. `.sha256`으로 무결성을 확인할 수 있고, 원본 앱과 패키지명이 달라 나란히 설치됩니다.
 2. **연결** 페이지에서 이 기기를 등록하거나(와이파이 + 무선 디버깅) adb로 연결합니다. 임시 루팅(su)이 있으면 su로 실행합니다.
 3. **120Hz** 페이지에서 상태 배지(임시 루팅/비루팅)와 TouchIdle·마운트·현재 주사율을 확인한 뒤,
    - 임시 루팅이면 **TouchIdle 해제 — 임시 루팅(su)** 접기에서 적용/복원을 누릅니다(키 검사 결과가 먼저 표시).

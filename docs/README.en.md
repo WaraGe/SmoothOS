@@ -10,9 +10,9 @@
 
 Built on the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine 3), it tackles ColorOS 17's **TouchIdle (OTI)** problem on the OPPO Pad Mini **OPD2515** — drawing dropping to 60 Hz after the last touch — in **both no-root (stock)** and **temporary-root (su)** modes.
 
-[**⬇ Download the latest release (SmoothOS-1.0.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases)
+[**⬇ Download the latest release (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases)
 
-Current version **1.0.0** (versionCode 67) · package `dev.warage.smoothos` · built-in engine **SmoothEngine 3**
+Current version **1.0.1** (versionCode 68) · package `dev.warage.smoothos` · built-in engine **SmoothEngine 3**
 
 </div>
 
@@ -39,7 +39,7 @@ Current version **1.0.0** (versionCode 67) · package `dev.warage.smoothos` · b
 
 ## Install and use
 
-1. Download `SmoothOS-1.0.0.apk` from [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) and install it. Check integrity with `.sha256`; the package name differs from the original, so both can be installed side by side.
+1. Download `SmoothOS-1.0.1.apk` from [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) and install it. Check integrity with `.sha256`; the package name differs from the original, so both can be installed side by side.
 2. On the **Connect** page, register this device (Wi‑Fi + wireless debugging) or connect over adb. With temporary root (su) it runs through su.
 3. On the **120Hz** page check the status badge (temporary root / no root) and TouchIdle, mount and current refresh rate, then:
    - with temporary root, open **TouchIdle unlock — temporary root (su)** and press apply or restore (the key check result is shown first);

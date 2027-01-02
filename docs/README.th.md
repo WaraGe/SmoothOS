@@ -10,9 +10,9 @@
 
 พัฒนาจาก [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (เอนจิน 3) แบบโอเพนซอร์ส แก้ปัญหา **TouchIdle (OTI)** บน OPPO Pad Mini **OPD2515 (ColorOS 17)** ที่การวาดภาพลดลงไปเป็น 60Hz หลังแตะครั้งสุดท้าย ทั้งในโหมด **ไม่รูท (ออร์จินัล)** และ **รูทชั่วคราว (su)**
 
-[**⬇ ดาวน์โหลดเวอร์ชันล่าสุด (SmoothOS-1.0.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [ประวัติการเปลี่ยนแปลง (Releases)](https://github.com/WaraGe/SmoothOS/releases)
+[**⬇ ดาวน์โหลดเวอร์ชันล่าสุด (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [ประวัติการเปลี่ยนแปลง (Releases)](https://github.com/WaraGe/SmoothOS/releases)
 
-เวอร์ชันปัจจุบัน **1.0.0** (versionCode 67) · แพ็กเกจ `dev.warage.smoothos` · เอนจินในตัว **SmoothEngine 3**
+เวอร์ชันปัจจุบัน **1.0.1** (versionCode 68) · แพ็กเกจ `dev.warage.smoothos` · เอนจินในตัว **SmoothEngine 3**
 
 </div>
 
@@ -39,7 +39,7 @@
 
 ## ติดตั้งและใช้งาน
 
-1. ดาวน์โหลด `SmoothOS-1.0.0.apk` จาก [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) แล้วติดตั้ง ตรวจสอบความถูกต้องได้ด้วย `.sha256` ชื่อแพ็กเกจต่างจากแอปต้นฉบับจึงติดตั้งคู่กันได้
+1. ดาวน์โหลด `SmoothOS-1.0.1.apk` จาก [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) แล้วติดตั้ง ตรวจสอบความถูกต้องได้ด้วย `.sha256` ชื่อแพ็กเกจต่างจากแอปต้นฉบับจึงติดตั้งคู่กันได้
 2. ในหน้า**เชื่อมต่อ** ลงทะเบียนอุปกรณ์นี้ (Wi‑Fi + ดีบักไร้สาย) หรือเชื่อมต่อผ่าน adb หากมีรูทชั่วคราว (su) จะทำงานผ่าน su
 3. ในหน้า **120Hz** ดูป้ายสถานะ (รูทชั่วคราว/ไม่รูท) และ TouchIdle, การเมานต์, อัตรารีเฟรชปัจจุบัน แล้ว
    - ถ้ามีรูทชั่วคราว เปิดส่วน **ปลด TouchIdle — รูทชั่วคราว (su)** แล้วกดใช้หรือคืนค่า (จะแสดงผลตรวจคีย์ก่อน)

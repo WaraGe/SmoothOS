@@ -10,9 +10,9 @@
 
 オープンソースの [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（エンジン 3）をベースに、OPPO Pad Mini **OPD2515（ColorOS 17）** で最後のタッチ後に描画が 60Hz に落ちる **TouchIdle（OTI）** 問題を、**非 root（純正）**と**一時 root（su）**の 2 モードで解決します。
 
-[**⬇ 最新版をダウンロード（SmoothOS-1.0.0.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [変更履歴（Releases）](https://github.com/WaraGe/SmoothOS/releases)
+[**⬇ 最新版をダウンロード（SmoothOS-1.0.1.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [変更履歴（Releases）](https://github.com/WaraGe/SmoothOS/releases)
 
-現在のバージョン **1.0.0**（versionCode 67） · パッケージ `dev.warage.smoothos` · 内蔵エンジン **SmoothEngine 3**
+現在のバージョン **1.0.1**（versionCode 68） · パッケージ `dev.warage.smoothos` · 内蔵エンジン **SmoothEngine 3**
 
 </div>
 
@@ -39,7 +39,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-1.0.0.apk` をダウンロードしてインストールします。`.sha256` で整合性を確認でき、元のアプリとはパッケージ名が違うため並んでインストールできます。
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-1.0.1.apk` をダウンロードしてインストールします。`.sha256` で整合性を確認でき、元のアプリとはパッケージ名が違うため並んでインストールできます。
 2. **接続**ページでこの端末を登録（Wi‑Fi + ワイヤレスデバッグ）するか、adb で接続します。一時 root（su）があれば su で実行します。
 3. **120Hz** ページで状態バッジ（一時 root/非 root）と TouchIdle・マウント・現在のリフレッシュレートを確認し、
    - 一時 root なら **TouchIdle 解除 — 一時 root（su）** の折りたたみで適用/復元を押します（先にキー検査結果が表示されます）。

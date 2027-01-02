@@ -207,7 +207,7 @@ final class Adb implements Closeable {
     static String command(Context c, Cmd k) {
         switch (k) {
             case GRANT_SETTINGS:
-                return "pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1";
+                return "pm grant --user 0 " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1";
             case START_BROKER:
                 final String apk = Starter.quoted(c.getApplicationInfo().sourceDir);
                 return "CLASSPATH=" + apk + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";

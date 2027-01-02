@@ -10,9 +10,9 @@
 
 基於開源專案 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（引擎 3），在 OPPO Pad Mini **OPD2515（ColorOS 17）** 上，以**免 root（原廠）**與**暫時 root（su）**兩種模式解決最後觸控後繪製掉到 60Hz 的 **TouchIdle（OTI）** 問題。
 
-[**⬇ 下載最新版本（SmoothOS-1.0.0.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新紀錄（Releases）](https://github.com/WaraGe/SmoothOS/releases)
+[**⬇ 下載最新版本（SmoothOS-1.0.1.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新紀錄（Releases）](https://github.com/WaraGe/SmoothOS/releases)
 
-目前版本 **1.0.0**（versionCode 67） · 套件名稱 `dev.warage.smoothos` · 內建引擎 **SmoothEngine 3**
+目前版本 **1.0.1**（versionCode 68） · 套件名稱 `dev.warage.smoothos` · 內建引擎 **SmoothEngine 3**
 
 </div>
 
@@ -39,7 +39,7 @@
 
 ## 安裝與使用
 
-1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-1.0.0.apk` 並安裝。可用 `.sha256` 驗證完整性；套件名稱與原版不同，可並存安裝。
+1. 從 [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) 下載 `SmoothOS-1.0.1.apk` 並安裝。可用 `.sha256` 驗證完整性；套件名稱與原版不同，可並存安裝。
 2. 在**連線**頁面註冊本機（Wi‑Fi + 無線偵錯）或用 adb 連線。有暫時 root（su）時透過 su 執行。
 3. 在 **120Hz** 頁面查看狀態徽章（暫時 root/免 root）與 TouchIdle、掛載、目前更新率，然後：
    - 暫時 root 時，在 **解除 TouchIdle — 暫時 root（su）** 摺疊中按下套用或還原（先顯示金鑰檢查結果）；
