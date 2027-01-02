@@ -4,13 +4,15 @@
 
 [한국어](../README.md) | [English](README.en.md) | **简体中文** | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [ไทย](README.th.md)
 
-<img src="icon.png" width="160" alt="SmoothOS icon">
+<img src="icon.png" width="140" alt="SmoothOS icon">
 
 **在 Android 屏幕相邻帧之间插入新帧、让画面更流畅的补帧应用**
 
 基于开源项目 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25（引擎 3），在 OPPO Pad Mini **OPD2515（ColorOS 17）** 上，以**免 root（原厂）**和**临时 root（su）**两种模式解决最后触控后绘制掉到 60Hz 的 **TouchIdle（OTI）** 问题。
 
-[**⬇ 下载最新版本（SmoothOS-1.0.1.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新记录（Releases）](https://github.com/WaraGe/SmoothOS/releases)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+
+[**⬇ 下载最新版本（SmoothOS-1.0.1.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [更新记录（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [应用内使用说明（HTML）](../app/guide/사용설명서.html)
 
 当前版本 **1.0.1**（versionCode 68） · 包名 `dev.warage.smoothos` · 内置引擎 **SmoothEngine 3**
 
@@ -18,14 +20,62 @@
 
 ---
 
+<div align="center">
+
+### 应用内使用说明画面预览
+
+应用自带使用说明（`app/guide/사용설명서.html`）中的真实画面说明图片。
+
+<table>
+  <tr>
+    <td align="center"><img src="../app/guide/app.png" width="420" alt="首页"><br><sub><b>首页</b> — 何时开启（关闭 / 仅所选游戏 / 始终开启）、选择游戏、游戏内帧率显示窗</sub></td>
+    <td align="center"><img src="../app/guide/advanced.png" width="420" alt="画质与延迟"><br><sub><b>画质与延迟</b> — 优先项（自动 / 低延迟模式 / 稳定优先）、均匀间隔、降低分辨率处理</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/lab.png" width="420" alt="实验室"><br><sub><b>实验室</b> — 把 30fps 游戏补到 120fps、提前获取测试引擎、允许自制引擎（DLL）</sub></td>
+    <td align="center"><img src="../app/guide/settings.png" width="420" alt="连接"><br><sub><b>连接</b> — 在本机注册、USB 调试·Wi‑Fi·通知状态、注册有效期</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/pair.png" width="420" alt="在本机注册"><br><sub><b>在本机注册</b> — 检查开发者选项·USB 调试·Wi‑Fi·通知四项，并在设置中输入代码</sub></td>
+    <td align="center"><img src="../app/guide/engine.png" width="420" alt="测试引擎"><br><sub><b>测试引擎 · 引擎 DLL</b> — 提前获取新引擎、以 DLL 文件放入自制引擎</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/about.png" width="420" alt="应用信息"><br><sub><b>应用信息</b> — 检查更新、发送意见（免登录 · GitHub Issue）</sub></td>
+    <td align="center"><img src="../app/guide/tool.png" width="420" alt="补帧安装工具"><br><sub><b>PC 安装工具</b> — USB 连接 · 安装 · 在本机注册（推荐） · 在设备上使用</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/notice.png" width="420" alt="配对码通知"><br><sub><b>配对码通知</b> — 请输入配对码（6 位代码）</sub></td>
+    <td align="center"><img src="../app/guide/fps.png" width="140" alt="帧率显示窗"><br><sub><b>帧率显示窗</b> — 游戏内显示实际补帧帧率（例：119 fps · 原始 118）</sub></td>
+  </tr>
+</table>
+
+</div>
+
+---
+
 ## 主要功能
 
-- **补帧** — **SmoothEngine 3**（上游 2026-12-28 引擎 3 源码）在屏幕帧之间插入新帧，让游戏和视频更流畅。
-- **120Hz 防护** — 120Hz 投票（`service call oplusscreenmode`）、按应用设置刷新率并保存预设与一键重新应用、掉到 60Hz 时自动重新投票。
-- **解除 TouchIdle（临时 root）** — 绝不覆盖原 `oplus_vrr_config.json`，而是把副本 `mount --bind` 后软重启。一键恢复；完全重启自动回到原厂。
-- **120Hz Doctor** — 以红绿灯方式检查 7 项（连接、TouchIdle、挂载、实际激活模式、设置值、投票冲突、实际显示 FPS），并给出可复制的修复命令。
-- **刷新率工具** — 快捷设置磁贴一键 120Hz 投票、实际显示 FPS 测量（SurfaceFlinger timestats）、刷新率设置值读取/应用/恢复、过热（40°C 以上）时暂停自动重新投票、设置备份/恢复 JSON、诊断报告复制·分享。
-- **应用内更新** — 从 GitHub Releases 检查新版本 → 校验 SHA-256 → 安装。支持六种语言（한국어·English·简体中文·繁體中文·日本語·ไทย）与纯白/纯黑主题。
+| 功能 | 说明 |
+|---|---|
+| **补帧** | **SmoothEngine 3**（上游 2026-12-28 引擎 3 源码）在屏幕帧之间插入新帧，让游戏和视频更流畅。 |
+| **120Hz 防护** | 120Hz 投票（`service call oplusscreenmode`）、按应用设置刷新率并保存预设与一键重新应用、掉到 60Hz 时自动重新投票。 |
+| **解除 TouchIdle（临时 root）** | 绝不覆盖原 `oplus_vrr_config.json`，而是把副本 `mount --bind` 后软重启。一键恢复；完全重启自动回到原厂。 |
+| **120Hz Doctor** | 以红绿灯方式检查 7 项（连接、TouchIdle、挂载、实际激活模式、设置值、投票冲突、实际显示 FPS），并给出可复制的修复命令。 |
+| **刷新率工具** | 快捷设置磁贴一键 120Hz 投票、实际显示 FPS 测量（SurfaceFlinger timestats）、刷新率设置值读取/应用/恢复、过热（40°C 以上）时暂停自动重新投票、设置备份/恢复 JSON、诊断报告复制·分享。 |
+| **应用内更新** | 从 GitHub Releases 检查新版本 → 校验 SHA-256 → 安装。支持六种语言（한국어·English·简体中文·繁體中文·日本語·ไทย）与纯白/纯黑主题。 |
+
+### 免 root（原厂）与临时 root（su）对比
+
+| 可以做的事 | 免 root（原厂） | 临时 root（su） |
+|---|:---:|:---:|
+| 补帧（SmoothEngine 3） | ✅ | ✅ |
+| 120Hz 投票 · 按应用刷新率 | ✅ 通过补帧助手执行 | ✅ |
+| 查看实际激活模式 · 自动重新投票 | ✅ | ✅ |
+| 读取/应用/恢复刷新率设置值 | ✅ | ✅ |
+| 关闭 TouchIdle（`oplus_vrr_config.json`） | ❌ 只读分区 | ✅ 副本 bind-mount + 软重启 |
+| 一键恢复 | — | ✅ `umount` + 软重启 |
+
+> **尚未在真机验证。** 只通过了代码与 JVM 单元测试；TouchIdle 解除、120Hz 投票、刷新率设置、自动重新投票、游戏助手绕过都未在 OPD2515 上实测。应用内也显示同样的限制。
 
 ## 支持环境
 
@@ -45,6 +95,18 @@
    - 临时 root 时，在 **解除 TouchIdle — 临时 root（su）** 折叠中点击应用或恢复（先显示密钥检查结果）；
    - 免 root 时，在 **刷新率防护** 折叠中使用 120Hz 投票、自动重新投票与设置值，在 **按应用指定刷新率（免 root）** 折叠中为各应用指定刷新率。
 4. 重启后按 **重新应用已保存的应用预设（N 个）** 按钮，一次重新发送所有保存的按应用刷新率。
+
+> **国际版 ROM（OPD2516 等）：** 没有 ColorOS 刷新率服务（`oplus_vrr_service`）的 ROM 上，120Hz 投票、按应用刷新率、TouchIdle 解除无法使用，应用会在诊断中提示。
+
+<details>
+<summary><b>安装前准备 — 连接与无线调试</b></summary>
+
+1. 在平板 **设置 → 关于平板 → 版本号** 连按 7 次开启开发者选项，并打开 **USB（或无线）调试**。
+2. 在应用 **连接** 页面打开 **在本机注册**，会显示开发者选项、USB 调试、Wi‑Fi、通知四项是否已开启。
+3. 允许通知后，设置界面会以通知显示 6 位 **配对码**，把代码输入应用即完成注册。注册后即使连接中断，应用也会在 Wi‑Fi 下自动重连。
+4. 有 PC 时可以用随附的 **补帧安装工具**（`app/guide/tool.png`）按 USB 连接 → 安装 → 在本机注册（推荐）的顺序操作。没有 PC 也可以使用。
+
+</details>
 
 <details>
 <summary><b>临时 root（su）— 解除 TouchIdle 的工作原理</b></summary>
@@ -86,6 +148,20 @@
 </details>
 
 <details>
+<summary><b>常见问题</b></summary>
+
+- **不 root 能完全关闭 TouchIdle 吗？** 不能。TouchIdle 设置位于只读分区、开机只读一次，免 root 无法更改。应用改用 120Hz 投票、按应用刷新率和自动重新投票来阻止掉到 60Hz。
+- **支持哪些设备？** 以 OPPO Pad Mini **OPD2515**（ColorOS 17.0.1.201 CN01）为准。没有 `oplus_vrr_service` 的国际版 ROM（OPD2516 等）上 120Hz 相关功能无法使用，诊断会告知。
+- **软重启后会怎样？** 屏幕可能熄灭 10~20 秒，应用与设置仍保留。完全关机再开会解除挂载回到原厂，此时按 **重新应用已保存的应用预设（N 个）** 一次重新发送预设。
+- **重启后按应用刷新率消失了。** 它属于系统内存状态，重启会重置。在 120Hz 页面按 **重新应用已保存的应用预设（N 个）** 即可一次重新发送保存的值。
+- **电池变热时会怎样？** 打开过热时暂停自动重新投票开关（默认关）后，40°C 以上只暂停自动重新投票，38°C 以下自动恢复。手动投票、按应用指定、快捷设置磁贴随时可用。
+- **更新检查返回 403。** 应用以未认证方式调用 GitHub API，请稍后再试。
+- **能和原版应用一起安装吗？** 包名为 `dev.warage.smoothos`，可以并存安装。
+- **分享诊断报告安全吗？** 诊断与分享报告会自动遮蔽序列号、MAC/IP、Wi‑Fi 名称、邮箱、令牌等。
+
+</details>
+
+<details>
 <summary><b>用户确认设备</b></summary>
 
 <!-- 사용자 확인 시작: tools/feedback/devices.py -->
@@ -114,7 +190,7 @@ bash tools/test.sh
 
 ## 更新记录
 
-完整更新记录见 **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)**。
+完整更新记录见 **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)**；各版本详细说明也在 `docs/releases/` 中。
 
 ## 许可证
 

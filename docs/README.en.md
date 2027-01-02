@@ -4,13 +4,15 @@
 
 [한국어](../README.md) | **English** | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [ไทย](README.th.md)
 
-<img src="icon.png" width="160" alt="SmoothOS icon">
+<img src="icon.png" width="140" alt="SmoothOS icon">
 
 **A frame-interpolation app that inserts new frames between the frames on an Android screen to make motion smoother**
 
 Built on the open-source [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25 (engine 3), it tackles ColorOS 17's **TouchIdle (OTI)** problem on the OPPO Pad Mini **OPD2515** — drawing dropping to 60 Hz after the last touch — in **both no-root (stock)** and **temporary-root (su)** modes.
 
-[**⬇ Download the latest release (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+
+[**⬇ Download the latest release (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [Changelog (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [In-app manual (HTML)](../app/guide/사용설명서.html)
 
 Current version **1.0.1** (versionCode 68) · package `dev.warage.smoothos` · built-in engine **SmoothEngine 3**
 
@@ -18,14 +20,62 @@ Current version **1.0.1** (versionCode 68) · package `dev.warage.smoothos` · b
 
 ---
 
+<div align="center">
+
+### Screens from the in-app manual
+
+Real guide images bundled in the app's manual (`app/guide/사용설명서.html`).
+
+<table>
+  <tr>
+    <td align="center"><img src="../app/guide/app.png" width="420" alt="Home screen"><br><sub><b>Home</b> — when to turn on (Off / Selected games only / Always on), choose games, in-game frame counter</sub></td>
+    <td align="center"><img src="../app/guide/advanced.png" width="420" alt="Picture and latency"><br><sub><b>Picture &amp; latency</b> — what to prioritise (Auto / Low-latency / Stability first), even spacing, render at reduced resolution</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/lab.png" width="420" alt="Lab"><br><sub><b>Lab</b> — 30 fps games at 120 fps, get test engines, allow custom engines (DLL)</sub></td>
+    <td align="center"><img src="../app/guide/settings.png" width="420" alt="Connection"><br><sub><b>Connection</b> — register on this device, USB debugging · Wi-Fi · notification status, registration lifetime</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/pair.png" width="420" alt="Register on this device"><br><sub><b>Register on this device</b> — check four items (developer options, USB debugging, Wi-Fi, notifications) and enter the code in Settings</sub></td>
+    <td align="center"><img src="../app/guide/engine.png" width="420" alt="Test engine"><br><sub><b>Test engine · Engine DLL</b> — get a new engine early, drop in a self-built engine as a DLL</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/about.png" width="420" alt="App info"><br><sub><b>App info</b> — check for updates, send feedback (without login · GitHub issue)</sub></td>
+    <td align="center"><img src="../app/guide/tool.png" width="420" alt="Frame interpolation setup tool"><br><sub><b>PC setup tool</b> — connect over USB · install · register on this device (recommended) · use on the device</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="../app/guide/notice.png" width="420" alt="Pairing code notification"><br><sub><b>Pairing code notification</b> — enter the pairing code (6-digit code)</sub></td>
+    <td align="center"><img src="../app/guide/fps.png" width="140" alt="Frame counter"><br><sub><b>Frame counter</b> — shows the interpolated frame rate in-game (e.g. 119 fps · source 118)</sub></td>
+  </tr>
+</table>
+
+</div>
+
+---
+
 ## Features
 
-- **Frame interpolation** — **SmoothEngine 3** (upstream 2026-12-28 engine 3 source) inserts new frames between screen frames for smoother games and video.
-- **120 Hz defence** — 120 Hz vote (`service call oplusscreenmode`), per-app refresh rate with saved presets and one-tap re-apply, automatic re-vote when the rate drops to 60 Hz.
-- **TouchIdle unlock (temporary root)** — the original `oplus_vrr_config.json` is never overwritten; a patched copy is `mount --bind`-ed, then a soft reboot. One-tap restore; a full reboot returns to stock.
-- **120Hz Doctor** — a traffic-light check of 7 items (connection, TouchIdle, mount, active mode, settings values, vote conflict, real displayed FPS) with copyable fix commands.
-- **Refresh-rate tools** — Quick Settings tile for a one-tap 120 Hz vote, real displayed-FPS measurement (SurfaceFlinger timestats), read/apply/restore of refresh-rate settings, thermal auto-pause (40 °C or higher), settings backup/restore JSON, copy/share diagnostics.
-- **In-app updates** — check GitHub Releases → verify SHA-256 → install. Six languages (한국어·English·简体中文·繁體中文·日本語·ไทย) and a pure white/black theme.
+| Feature | What it does |
+|---|---|
+| **Frame interpolation** | **SmoothEngine 3** (upstream 2026-12-28 engine 3 source) inserts new frames between screen frames for smoother games and video. |
+| **120 Hz defence** | 120 Hz vote (`service call oplusscreenmode`), per-app refresh rate with saved presets and one-tap re-apply, automatic re-vote when the rate drops to 60 Hz. |
+| **TouchIdle unlock (temporary root)** | The original `oplus_vrr_config.json` is never overwritten; a patched copy is `mount --bind`-ed, then a soft reboot. One-tap restore; a full reboot returns to stock. |
+| **120Hz Doctor** | Traffic-light check of 7 items (connection, TouchIdle, mount, active mode, settings values, vote conflict, real displayed FPS) with copyable fix commands. |
+| **Refresh-rate tools** | Quick Settings tile for a one-tap 120 Hz vote, real displayed-FPS measurement (SurfaceFlinger timestats), read/apply/restore of refresh-rate settings, thermal auto-pause (40 °C or higher), settings backup/restore JSON, copy/share diagnostics. |
+| **In-app updates** | Check GitHub Releases → verify SHA-256 → install. Six languages (한국어·English·简体中文·繁體中文·日本語·ไทย) and a pure white/black theme. |
+
+### No-root (stock) vs temporary root (su)
+
+| Capability | No root (stock) | Temporary root (su) |
+|---|:---:|:---:|
+| Frame interpolation (SmoothEngine 3) | ✅ | ✅ |
+| 120 Hz vote · per-app refresh rate | ✅ runs via the interpolation helper | ✅ |
+| Active mode check · automatic re-vote | ✅ | ✅ |
+| Read / apply / restore refresh-rate settings | ✅ | ✅ |
+| Turn off TouchIdle (`oplus_vrr_config.json`) | ❌ read-only partition | ✅ copy bind-mount + soft reboot |
+| One-tap restore | — | ✅ `umount` + soft reboot |
+
+> **Not yet verified on a real device.** Only code and JVM unit tests pass; TouchIdle unlock, the 120 Hz vote, refresh-rate settings, automatic re-vote and the Game Assistant workaround have not been checked on an OPD2515. The app states the same limits.
 
 ## Requirements
 
@@ -45,6 +95,18 @@ Current version **1.0.1** (versionCode 68) · package `dev.warage.smoothos` · b
    - with temporary root, open **TouchIdle unlock — temporary root (su)** and press apply or restore (the key check result is shown first);
    - without root, use the 120 Hz vote, automatic re-vote and settings values in **Refresh-rate defence**, and set per-app rates in **Per-app refresh rate (no root)**.
 4. After a reboot, press **Re-apply saved app presets (N)** to send all saved per-app rates again at once.
+
+> **Global ROM (OPD2516 etc.):** on a ROM without the ColorOS refresh service (`oplus_vrr_service`), the 120 Hz vote, per-app rates and TouchIdle unlock do not work; the app explains this in diagnostics.
+
+<details>
+<summary><b>Before you start — connecting and wireless debugging</b></summary>
+
+1. Tap **Settings → About tablet → Build number** 7 times to enable developer options, then turn on **USB (or wireless) debugging**.
+2. Open **Register on this device** on the app's **Connection** page; it shows whether developer options, USB debugging, Wi-Fi and notifications are on.
+3. Allow notifications and Settings shows a 6-digit **pairing code**; enter it in the app to finish registering. Once registered, the app reconnects by itself over Wi-Fi when the link drops.
+4. If you have a PC, the bundled **frame interpolation setup tool** (`app/guide/tool.png`) walks through USB connection → install → register on this device (recommended). A PC is not required.
+
+</details>
 
 <details>
 <summary><b>Temporary root (su) — how the TouchIdle unlock works</b></summary>
@@ -86,6 +148,20 @@ Requires temporary root (Shark-en etc.) and allowing SmoothOS in KernelSU. Witho
 </details>
 
 <details>
+<summary><b>FAQ</b></summary>
+
+- **Can I turn TouchIdle off completely without root?** No. The TouchIdle setting sits on a read-only partition read once at boot, so it cannot be changed without root. Instead the 120 Hz vote, per-app refresh rates and automatic re-vote hold off the drop to 60 Hz.
+- **Which device does it support?** OPPO Pad Mini **OPD2515** (ColorOS 17.0.1.201 CN01). On a global ROM without `oplus_vrr_service` (OPD2516 etc.) the 120 Hz features do not work and diagnostics tell you so.
+- **What happens on a soft reboot?** The screen may go dark for 10–20 s; apps and settings stay intact. A full power-off releases the mount and returns to stock; press **Re-apply saved app presets (N)** to resend all presets at once.
+- **Per-app rates disappeared after a reboot.** They are system memory state and reset on reboot. Press **Re-apply saved app presets (N)** on the 120Hz page to resend the saved values.
+- **What if the battery gets hot?** Turn on the thermal pause toggle (default OFF): above 40 °C only automatic re-votes pause and they resume at 38 °C or lower. Manual votes, per-app rates and the Quick Settings tile always work.
+- **The update check fails with 403.** The app calls the GitHub API without authentication; try again shortly.
+- **Can it be installed next to the original app?** Yes — the package is `dev.warage.smoothos`, so both install side by side.
+- **Is it safe to share a diagnostics report?** Diagnostics and shared reports mask serial numbers, MAC/IP addresses, Wi‑Fi names, e-mail addresses, tokens and more automatically.
+
+</details>
+
+<details>
 <summary><b>User-confirmed devices</b></summary>
 
 <!-- 사용자 확인 시작: tools/feedback/devices.py -->
@@ -114,7 +190,7 @@ Keep the signing key outside the repository. See [HOW_IT_WORKS.md](HOW_IT_WORKS.
 
 ## Changelog
 
-The full changelog is on **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)**.
+The full changelog is on **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)**; per-version notes are also in `docs/releases/`.
 
 ## License
 

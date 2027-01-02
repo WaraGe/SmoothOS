@@ -4,13 +4,15 @@
 
 **한국어** | [English](docs/README.en.md) | [简体中文](docs/README.zh-CN.md) | [繁體中文](docs/README.zh-TW.md) | [日本語](docs/README.ja.md) | [ไทย](docs/README.th.md)
 
-<img src="docs/icon.png" width="160" alt="SmoothOS icon">
+<img src="docs/icon.png" width="140" alt="SmoothOS icon">
 
 **안드로이드 화면의 프레임 사이에 새 프레임을 넣어 움직임을 부드럽게 만드는 프레임 보간 앱**
 
 오픈소스 [qoqoqi/android-frame-interpolation](https://github.com/qoqoqi/android-frame-interpolation) v0.25(엔진 3)를 바탕으로, OPPO Pad Mini **OPD2515(ColorOS 17)** 에서 마지막 터치 뒤 그리기가 60Hz로 떨어지는 **TouchIdle(OTI)** 문제를 **비루팅(순정)** 과 **임시 루팅(su)** 두 모드에서 해결합니다.
 
-[**⬇ 최신 버전 내려받기 (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases)
+[![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
+
+[**⬇ 최신 버전 내려받기 (SmoothOS-1.0.1.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [앱 내 사용 설명서 (HTML)](app/guide/사용설명서.html)
 
 지금 버전은 **1.0.1** (versionCode 68) · 패키지 `dev.warage.smoothos` · 내장 엔진 **SmoothEngine 3**
 
@@ -18,14 +20,62 @@
 
 ---
 
+<div align="center">
+
+### 앱 내 사용 안내 화면 미리보기
+
+앱에 들어 있는 사용 설명서(`app/guide/사용설명서.html`)의 실제 화면 안내 이미지입니다.
+
+<table>
+  <tr>
+    <td align="center"><img src="app/guide/app.png" width="420" alt="홈 화면"><br><sub><b>홈</b> — 언제 켤까요(끄기 / 고른 게임만 / 항상 켜기), 게임 고르기, 게임 중 프레임 표시창</sub></td>
+    <td align="center"><img src="app/guide/advanced.png" width="420" alt="화질과 지연"><br><sub><b>화질과 지연</b> — 우선할 것(자동 / 저지연 모드 / 안정 우선), 간격 고르게, 해상도 줄여 처리</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app/guide/lab.png" width="420" alt="실험실"><br><sub><b>실험실</b> — 30fps 게임을 120fps로, 시험 엔진 받기, 직접 만든 엔진(DLL) 허용</sub></td>
+    <td align="center"><img src="app/guide/settings.png" width="420" alt="연결"><br><sub><b>연결</b> — 이 기기에 등록, USB 디버깅·와이파이·알림 상태, 등록 유효 기간</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app/guide/pair.png" width="420" alt="이 기기에서 등록하기"><br><sub><b>이 기기에서 등록하기</b> — 개발자 옵션·USB 디버깅·와이파이·알림 네 가지를 확인하고 설정에서 코드 넣기</sub></td>
+    <td align="center"><img src="app/guide/engine.png" width="420" alt="시험 엔진"><br><sub><b>시험 엔진 · 엔진 DLL</b> — 새 엔진 미리 받기, 직접 만든 엔진을 DLL 파일로 넣기</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app/guide/about.png" width="420" alt="앱 정보"><br><sub><b>앱 정보</b> — 업데이트 확인, 의견 보내기(로그인 없이 · GitHub 이슈)</sub></td>
+    <td align="center"><img src="app/guide/tool.png" width="420" alt="프레임 보간 설치 도구"><br><sub><b>PC 설치 도구</b> — USB 연결 · 설치 · 이 기기에 등록(권장) · 기기에서 사용</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app/guide/notice.png" width="420" alt="페어링 코드 알림"><br><sub><b>페어링 코드 알림</b> — 페어링 코드를 입력하세요(6자리 코드)</sub></td>
+    <td align="center"><img src="app/guide/fps.png" width="140" alt="프레임 표시창"><br><sub><b>프레임 표시창</b> — 게임 중 실제 보간 프레임 수 표시(예: 119 fps · 원본 118)</sub></td>
+  </tr>
+</table>
+
+</div>
+
+---
+
 ## 주요 기능
 
-- **프레임 보간** — **SmoothEngine 3**(상류 2026-12-28 엔진 3 소스)이 화면 프레임 사이에 새 프레임을 넣어 게임·영상을 부드럽게 만듭니다.
-- **120Hz 방어** — 120Hz 투표(`service call oplusscreenmode`), 앱별 주사율 지정과 프리셋 저장·원탭 재적용, 60Hz로 떨어질 때 자동 재투표.
-- **TouchIdle 해제 (임시 루팅)** — 원본 `oplus_vrr_config.json`은 건드리지 않고 사본을 `mount --bind`한 뒤 소프트 리부팅합니다. 원탭 복원, 완전 재부팅 시 자동으로 순정 복귀.
-- **120Hz Doctor** — 연결·TouchIdle·마운트·실제 활성 모드·설정값·투표 충돌·실제 표시 FPS 7가지를 신호등으로 점검하고 조치 명령을 복사해 줍니다.
-- **주사율 도구** — 빠른 설정 타일 1탭 120Hz 투표, 실제 표시 FPS 측정(SurfaceFlinger timestats), 주사율 설정값 읽기/적용/복원, 과열(40°C 이상) 시 자동 재투표 일시 중단, 설정 백업/복원 JSON, 진단 보고서 복사·공유.
-- **앱 내 업데이트** — GitHub Releases에서 새 버전 확인 → SHA-256 검증 → 설치. 한국어·English·简体中文·繁體中文·日本語·ไทย 6개 언어, 순수 화이트/블랙 테마.
+| 기능 | 설명 |
+|---|---|
+| **프레임 보간** | **SmoothEngine 3**(상류 2026-12-28 엔진 3 소스)이 화면 프레임 사이에 새 프레임을 넣어 게임·영상을 부드럽게 만듭니다. |
+| **120Hz 방어** | 120Hz 투표(`service call oplusscreenmode`), 앱별 주사율 지정과 프리셋 저장·원탭 재적용, 60Hz로 떨어질 때 자동 재투표. |
+| **TouchIdle 해제 (임시 루팅)** | 원본 `oplus_vrr_config.json`은 건드리지 않고 사본을 `mount --bind`한 뒤 소프트 리부팅합니다. 원탭 복원, 완전 재부팅 시 자동으로 순정 복귀. |
+| **120Hz Doctor** | 연결·TouchIdle·마운트·실제 활성 모드·설정값·투표 충돌·실제 표시 FPS 7가지를 신호등으로 점검하고 조치 명령을 복사해 줍니다. |
+| **주사율 도구** | 빠른 설정 타일 1탭 120Hz 투표, 실제 표시 FPS 측정(SurfaceFlinger timestats), 주사율 설정값 읽기/적용/복원, 과열(40°C 이상) 시 자동 재투표 일시 중단, 설정 백업/복원 JSON, 진단 보고서 복사·공유. |
+| **앱 내 업데이트** | GitHub Releases에서 새 버전 확인 → SHA-256 검증 → 설치. 한국어·English·简体中文·繁體中文·日本語·ไทย 6개 언어, 순수 화이트/블랙 테마. |
+
+### 비루팅(순정)과 임시 루팅(su) 비교
+
+| 할 수 있는 일 | 비루팅(순정) | 임시 루팅(su) |
+|---|:---:|:---:|
+| 프레임 보간(SmoothEngine 3) | ✅ | ✅ |
+| 120Hz 투표 · 앱별 주사율 지정 | ✅ 보간 도우미로 실행 | ✅ |
+| 실제 활성 모드 확인 · 자동 재투표 | ✅ | ✅ |
+| 주사율 설정값 읽기/적용/복원 | ✅ | ✅ |
+| TouchIdle(`oplus_vrr_config.json`) 끄기 | ❌ 읽기 전용 파티션 | ✅ 사본 bind-mount + 소프트 리부팅 |
+| 원탭 복원 | — | ✅ `umount` + 소프트 리부팅 |
+
+> **실기기 검증 전입니다.** 코드와 JVM 단위 테스트만 확인했고, OPD2515에서 TouchIdle 해제·120Hz 투표·주사율 설정·자동 재투표·게임 어시스턴트 우회를 직접 확인하지 않았습니다. 앱에도 같은 한계를 표시합니다.
 
 ## 지원 환경
 
@@ -45,6 +95,18 @@
    - 임시 루팅이면 **TouchIdle 해제 — 임시 루팅(su)** 접기에서 적용/복원을 누릅니다(키 검사 결과가 먼저 표시).
    - 비루팅이면 **주사율 방어** 접기에서 120Hz 투표·자동 재투표·설정값을 쓰고, **앱별 주사율 지정 (비루팅)** 접기에서 앱별 주사율을 지정합니다.
 4. 재부팅 후에는 **저장한 앱 프리셋 다시 적용 (N개)** 버튼으로 저장한 앱별 주사율을 한 번에 다시 보냅니다.
+
+> **글로벌롬(OPD2516 등):** ColorOS 주사율 서비스(`oplus_vrr_service`)가 없는 ROM에서는 120Hz 투표·앱별 주사율·TouchIdle 해제가 동작하지 않으며 앱이 진단에서 이를 안내합니다.
+
+<details>
+<summary><b>설치 전 준비 — 연결과 무선 디버깅</b></summary>
+
+1. 태블릿 **설정 → 태블릿 정보 → 빌드 번호 7번**을 눌러 개발자 옵션을 켜고, **USB(또는 무선) 디버깅**을 켭니다.
+2. 앱의 **연결** 페이지에서 **이 기기에서 등록하기**를 열면 개발자 옵션·USB 디버깅·와이파이·알림 네 가지가 켜져 있는지 보여 줍니다.
+3. 알림을 허용하면 설정 화면에 6자리 **페어링 코드**가 알림으로 표시되고, 그 코드를 앱에 넣으면 등록이 끝납니다. 등록하면 연결이 끊겨도 와이파이에서 앱 스스로 다시 연결합니다.
+4. PC가 있다면 앱에 들어 있는 **프레임 보간 설치 도구**(`app/guide/tool.png`)로 USB 연결 → 설치 → 이 기기에 등록(권장) 순서를 안내받을 수 있습니다. PC가 꼭 필요하지는 않습니다.
+
+</details>
 
 <details>
 <summary><b>임시 루팅(su) — TouchIdle 해제 동작 방식</b></summary>
@@ -86,6 +148,20 @@
 </details>
 
 <details>
+<summary><b>자주 묻는 질문</b></summary>
+
+- **루팅 없이 TouchIdle을 완전히 끌 수 있나요?** 아니요. TouchIdle 설정은 읽기 전용 파티션에 있어 부팅 때 한 번만 읽히므로 비루팅에서는 바꿀 수 없습니다. 대신 120Hz 투표·앱별 주사율 지정·자동 재투표로 60Hz 강등을 막습니다.
+- **어느 기기에서 동작하나요?** OPPO Pad Mini **OPD2515**(ColorOS 17.0.1.201 CN01) 기준입니다. `oplus_vrr_service`가 없는 글로벌롬(OPD2516 등)에서는 120Hz 관련 기능이 동작하지 않고 진단이 이를 알려 줍니다.
+- **소프트 리부팅하면 어떻게 되나요?** 화면이 10~20초 꺼질 수 있고, 다시 켜지면 앱·설정은 그대로 남습니다. 완전히 껐다 켜면 마운트가 풀려 순정으로 돌아가고, **저장한 앱 프리셋 다시 적용 (N개)** 버튼으로 프리셋을 한 번에 다시 보냅니다.
+- **앱별 주사율이 재부팅 후 사라졌어요.** 앱별 주사율은 시스템 메모리 상태라 재부팅 시 초기화됩니다. 120Hz 페이지의 **저장한 앱 프리셋 다시 적용 (N개)** 을 누르면 저장해 둔 값을 한 번에 다시 보냅니다.
+- **배터리가 뜨거워지면 어떻게 되나요?** 과열 시 자동 재투표 일시 중단 토글(기본 OFF)을 켜면 40°C 이상에서 자동 재투표만 멈추고 38°C 이하에서 자동 재개합니다. 수동 투표·앱별 지정·빠른 설정 타일은 언제든 동작합니다.
+- **업데이트 확인이 403으로 실패해요.** GitHub API를 인증 없이 호출하기 때문입니다. 잠시 뒤 다시 시도하세요.
+- **원본 앱과 함께 설치할 수 있나요?** 패키지명이 `dev.warage.smoothos`로 달라 나란히 설치됩니다.
+- **진단 보고서를 공유해도 개인정보가 안전한가요?** 진단·공유 보고서는 시리얼·MAC·IP·와이파이 이름·이메일·토큰 등을 자동으로 가립니다.
+
+</details>
+
+<details>
 <summary><b>사용자 확인 기기</b></summary>
 
 <!-- 사용자 확인 시작: tools/feedback/devices.py -->
@@ -114,7 +190,7 @@ bash tools/test.sh
 
 ## 변경 이력
 
-전체 변경 이력은 **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)** 에서 볼 수 있습니다.
+전체 변경 이력은 **[GitHub Releases](https://github.com/WaraGe/SmoothOS/releases)** 에서 볼 수 있습니다. 버전별 상세 노트는 `docs/releases/`에 있습니다.
 
 ## 라이선스
 
