@@ -25,6 +25,7 @@
 - `bash tools/test.sh` 전체 통과: `VrrTest` **30,095검사**(v1.0.0 30,014 → +81, 신규 `v068` 블록), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `api_check` ok(minSdk 31 · 15,477참조 · 178클래스), 6개 언어 448문장 · `44 plans equal`.
 - 서명: 기존 키 v3-only(인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`), `zipalign -c 4` OK, `aapt2 dump badging`: versionCode `68` · versionName `1.0.1`, 권한 9개 유지.
 - 실서명 APK: **1,138,584바이트 (1,138.58 KB · 1.14 MB)**, SHA-256 `fe512431b295198b9caf28bd8566d8968dc788e1ceadf492bc3fcd35705e3e07`.
+- 라이브 확인(2027-01-02 22:27 KST): 공개 `releases/latest` = `v1.0.1` Latest(release id `507646426`, draft false·prerelease false, 자산 `SmoothOS-1.0.1.apk` 자산 id `989826128`·1,138,584바이트·API digest `sha256:fe512431b295198b9caf28bd8566d8968dc788e1ceadf492bc3fcd35705e3e07`, `SmoothOS-1.0.1.apk.sha256` 자산 id `989826126`·85바이트). 실제 `https://github.com/WaraGe/SmoothOS/releases/download/v1.0.1/SmoothOS-1.0.1.apk` → 302, `Location` 953자(`?sp=` 보존·`https://release-assets.githubusercontent.com/` 호스트) → 내려받은 파일 1,138,584바이트·SHA-256 `fe512431…e3e07` = `.sha256` 자산 내용 = API digest.
 
 ### 파일
 
