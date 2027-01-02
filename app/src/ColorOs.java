@@ -1709,6 +1709,12 @@ final class ColorOs {
         b.append(Lang.ko("SmoothOS 진단 요약")).append(" v").append(version).append("\n");
         // v0.2.0: say which engine is built into the app and which one is in use (SmoothEngine N).
         b.append(Lang.ko("- SmoothEngine: ")).append(Packs.label()).append(Lang.ko(" · 내장 엔진: SmoothEngine ")).append(Packs.builtinNumber()).append("\n");
+        // v1.1.0: the Lab engine selector (6 stable / 7 trial target frame rate / 8 trial NPU) and its choices
+        final Choices engPick = Packs.choices();
+        final String pick = engPick == null ? "6" : engPick.value("engine", Link::kept);
+        b.append(Lang.ko("- 엔진 선택(실험실): ")).append("7".equals(pick) ? "7 · 시험(목표 프레임)" : "8".equals(pick) ? "8 · 시험(NPU 보간)" : "6 · 안정")
+                .append(Lang.ko(" · 목표 프레임: ")).append(engPick == null ? "0" : engPick.value("more", Link::kept))
+                .append(Lang.ko(" · NPU 스위치: ")).append(engPick != null && engPick.on("npu", Link::kept) ? Lang.ko("켜짐") : Lang.ko("꺼짐")).append("\n");
         // v0.3.1: engine.dll missing / damaged / rollback failed is stated honestly here too, never hidden as success.
         // v0.3.4: one atomic snapshot of (kind, detail), plus the recovery notice and problem once each.
         final Packs.State engState = Packs.stateSnapshot();

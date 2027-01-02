@@ -1,5 +1,47 @@
 # 변경 내역
 
+## 1.1.0 (2027-01-03)
+
+`v1.0.2` 위에 업데이트할 수 있는 마이너 업데이트입니다(versionCode 70). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로.
+
+### 바뀐 점
+
+### ① 실험실 엔진 선택기 — 상류 시험 엔진 7(목표 프레임)·8(NPU 보간) 이식
+- **엔진 선택기**: 실험실의 `엔진` 항목에서 **6 · 안정(기본, 1.0.2와 동일)** / **7 · 시험(목표 프레임)** / **8 · 시험(NPU 보간)** 을 고릅니다. 기본값은 6 · 안정이며, 6에서는 목표 프레임과 NPU가 `mutes`로 꺼집니다.
+- **engine 7**(상류 `engine-7`, 커밋 `e73cf9f`, 2026-12-31): 목표 프레임(`more`: 두 배로·60fps·120fps로 채우기, `sixty.hpp`·`FG_GOAL`) — 30~60fps 게임을 60/120fps 격자에 맞춰 채웁니다.
+- **engine 8**(상류 `engine-8`, 커밋 `8ed2947`, 2027-01-02): NPU 보간(`npu/`, `libfgnpu.so`·`libfgnpu_skel.so`, `Npu.java`, `Overlay`) — 스냅드래곤 8 Gen 2 이상(Hexagon V73+)·Android 13 이상에서 GPU 대신 NPU로 보간하고, 없거나 실패하면 이유를 보여 주고 GPU로 이어서 보간합니다. DSP 프로그램은 zig 0.15.2로 빌드하며 Qualcomm SDK는 쓰지 않습니다.
+- **실기기 호환성 판정**: OPD2515/OPD2516은 스냅드래곤 8 Gen 5(SM8845)·Adreno 829·Android 16으로 엔진 8의 NPU 요건(8 Gen 2 이상·Android 13 이상)을 이론상 충족합니다(실기기 미검증, 런타임에 NPU 세대를 묻고 실패 시 GPU 폴백).
+- **이전 사용자 이전**: 1.0.2에서 ‘30fps 게임을 120fps로’를 켜 둔 사용자는 `Choices.migrateEngine`으로 자동으로 7 · 시험(‘120fps로 채우기’)으로 옮겨집니다.
+- 상류 시험판 경고 문구를 선택기 옵션 설명에 넣고, 이상 시 6 · 안정 또는 [실험 기능 모두 끄기]로 되돌릴 수 있습니다.
+
+### ② 프리셋 · 호환성 자가 진단
+- **빠른 프리셋 원탭**: 안정 기본·고선명(sharp+dense)·저지연(lead=low)·절전(small+안정 우선)·목표 120fps(시험 엔진 7).
+- **게임별 프리셋**: 고른 게임마다 프리셋을 지정하면, 그 게임이 앞에 있을 때만 엔진이 `FG_CHOSEN`에 덧씌워 보간합니다(`Presets.java`·`Overlay.java`·`Features.java`, Broker가 `Presets.sanitize`로 검증).
+- **호환성 자가 진단 · 요약 복사**(120Hz Doctor): 기기 모델·Android/oplusrom, SoC/GPU, Vulkan, 최대/지원/활성 주사율·표시 FPS, VRR 서비스, 임시 루팅/ADB 도우미(Shizuku 미사용), 보호 창, TouchIdle, 엔진 선택·목표 프레임·NPU 스위치, NPU 요건 판정을 한 번에 진단해 `Vrr.mask`로 마스킹한 요약을 복사합니다(`Vrr.CompatIn`·`compatSummary`·`npuRequirement`).
+
+### ③ 보안 · 안정성 보강
+- `dataExtractionRules`(`app/res/xml/data_extraction_rules.xml`): Android 12+ 클라우드 백업·기기 간(D2D) 전송에서 5개 도메인 전체 제외. `usesCleartextTraffic="false"` 명시, `allowBackup="false"` 유지.
+- 업데이트·엔진 다운로드 URL 규칙의 루프백 HTTP 거부 회귀 검사, `pm grant/revoke`·`appops set --user 0` 회귀 검사.
+- 글로벌롬 `Disable system optimization` 스위치를 켜 둔 동안의 권한 검사 완화(`persist.sys.permission.enable=false`) 보안 주의를 등록 안내(Starter·PC Setup.cs)에 추가.
+- **GuardWire v0.0.2 크래시 예방**: `Ui.window`의 시스템 바 모양 호출을 DecorView 우선 + null/예외 가드로 안전화하고, `MainActivity`·`PairActivity`·`GamesActivity`의 `Ui.window`/`applyWindowTheme` 호출을 모두 `setContentView()` 이후로 옮겼습니다.
+
+### ④ 버전 · 테스트
+- `versionName 1.1.0` · `versionCode 70` · `Update.VERSION = "1.1.0"` · `Vrr.VERSION_CODE = 70` · `engine.txt` number 8.
+- 새 테스트: `sixty_test`·`intake_test`·`beat_test`(C++), `NpuTest`, `OptionsTest` 1,728조합(엔진 6·7·8), `VrrTest` v070.
+- 6개 언어 `s_presets_*`·`s_game_presets_*`·`s_compat_*` 15개 키 추가, `g_smoothengine_name`(SmoothEngine 8)·`core`·`caveat`·`s_credit_engine`·`s_upstream_engine_note`·`s_whats_new_*`·`s_credit_text` 갱신.
+
+### 검증
+
+- `bash tools/test.sh` 전체 통과: `VrrTest` **30,606검사**(v1.0.2 30,334 → +272), `UpdateFeedTest` 658, `RedirectTest` 52, `InstallSessionTest` 115, `PacksFsTest` 204, `OptionsTest` 1,728조합, `NpuTest` ok, C++ 테스트 + asan/ubsan, `api_check` ok(minSdk 31 · 15,992참조 · 182클래스), 6개 언어 448문장 · `88 plans equal`.
+- 서명: 기존 키 v3-only(인증서 SHA-256 `ecbb201c4fd30a87c54d998ee562294cbbb0d8b759e8cc1c6e5b1f51180d9cd2`), `zipalign -c 4` OK, `aapt2 dump badging`: versionCode `70` · versionName `1.1.0` · minSdk 31 · targetSdk 34, 권한 9개 유지.
+- 실서명 APK: **1,606,186바이트 (1,606.19 KB · 1.61 MB)**, SHA-256 `ac7c00d5ea5368225abb8e689c9726316b1f2f757c689cd3f70a1060eab5ea78`.
+- 실기기(OPD2515/OPD2516) 미검증: 기기 없이 코드·JVM·호스트 테스트만 확인했습니다.
+
+### 파일
+
+- 패키지: `dev.warage.smoothos` · versionName `1.1.0` · versionCode `70` · minSdk 31 · targetSdk 34
+- 자산: `SmoothOS-1.1.0.apk` + `SmoothOS-1.1.0.apk.sha256`
+
 ## 1.0.2 (2027-01-03)
 
 `v1.0.1` 위에 업데이트할 수 있는 패치 버전입니다(versionCode 69). 새 권한 없음(9개 유지), 기존 서명 키 v3-only 그대로. 상류 엔진 최신 동향을 확인해 내장 엔진을 **SmoothEngine 6**(상류 `qoqoqi/android-frame-interpolation` engine 5·6, 2026-12-31)으로 올렸습니다.

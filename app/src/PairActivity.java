@@ -54,7 +54,6 @@ public class PairActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Ui.window(this);
         Ui.foldsReset();  // v0.3.6: this screen's accordions start from the first key (one independent counter per screen)
         tried = PairNotice.waiting;
         if (!PairNotice.waiting && !Starter.busy) Starter.paired = false;
@@ -73,6 +72,7 @@ public class PairActivity extends Activity {
         all.addView(col, new LinearLayout.LayoutParams(Math.min(getResources().getDisplayMetrics().widthPixels, Ui.dp(this, 680)), ViewGroup.LayoutParams.WRAP_CONTENT));
         scroll.addView(all);
         setContentView(scroll);
+        Ui.window(this);  // v1.1.0: after setContentView (insets controller / DecorView ready)
 
         Ui.heading(this, col, t("이 기기에서 등록하기", "Register on this device"));
         state = Ui.text(this, "", 15, Ui.WARN);

@@ -44,7 +44,6 @@ public class GamesActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Ui.window(this);
         chosen = Link.games();
         PackageManager pm = getPackageManager();
         TreeMap<String, App> all = new TreeMap<>();
@@ -87,6 +86,7 @@ public class GamesActivity extends Activity {
         });
         col.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(col);
+        Ui.window(this);  // v1.1.0: after setContentView (insets controller / DecorView ready)
     }
 
     private final class Rows extends BaseAdapter {

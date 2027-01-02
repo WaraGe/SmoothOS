@@ -798,14 +798,30 @@ final class Ui {
 
     static void window(Activity a) {
         applyTheme(a);
-        a.getWindow().setStatusBarColor(BG);
-        a.getWindow().setNavigationBarColor(BG);
-        a.getWindow().getDecorView().setBackgroundColor(BG);
+        // v1.1.0 (GuardWire v0.0.2 crash): window or DecorView can be null, and getInsetsController()/the DecorView's own
+        // controller throws NullPointerException before setContentView on some builds. Ask the decor view first, fall back
+        // to the window, and treat every failure as "no system bar appearance yet" instead of crashing the screen.
+        final android.view.Window w = a == null ? null : a.getWindow();
+        final android.view.View decor = w == null ? null : w.getDecorView();
+        if (w == null || decor == null) return;
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        decor.setBackgroundColor(BG);
         try {
-            final android.view.WindowInsetsController c = a.getWindow().getInsetsController();
+            android.view.WindowInsetsController c = null;
+            try {
+                c = decor.getWindowInsetsController();
+            } catch (RuntimeException | LinkageError ignored) {
+            }
+            if (c == null) {
+                try {
+                    c = w.getInsetsController();
+                } catch (RuntimeException | LinkageError ignored) {
+                }
+            }
             if (c != null) c.setSystemBarsAppearance(light ? android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0,
                     android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException | LinkageError ignored) {
         }
     }
 

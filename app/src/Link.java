@@ -57,6 +57,13 @@ final class Link {
         }
         // This was the app's until engine 1, next to two others: one switch for all reasons to keep 120 Hz now.
         if (prefs.contains("hold")) prefs.edit().putString(CHOICE + "hold", prefs.getBoolean("hold", false) ? "1" : "0").remove("hold").remove("pin").remove("oplus").apply();
+        // v1.1.0: a user who had the old 30fps → 120fps Lab switch on moves to the trial engine 7 (see Choices.migrateEngine).
+        final Map<String, String> moved = Choices.migrateEngine(prefs.getString(CHOICE + "engine", null), prefs.getString(CHOICE + "more", null));
+        if (!moved.isEmpty()) {
+            final SharedPreferences.Editor e = prefs.edit();
+            for (Map.Entry<String, String> x : moved.entrySet()) e.putString(CHOICE + x.getKey(), x.getValue());
+            e.apply();
+        }
     }
 
     static void connected(IBinder b) {
@@ -187,6 +194,29 @@ final class Link {
         return change;
     }
 
+    /** v1.1.0: writes several engine choices at once (a one-tap preset) and tells the broker once. */
+    static void applyChoices(Map<String, String> change) {
+        final SharedPreferences.Editor e = prefs.edit();
+        final StringBuilder keys = new StringBuilder();
+        for (Map.Entry<String, String> x : change.entrySet()) {
+            e.putString(CHOICE + x.getKey(), x.getValue());
+            keys.append(keys.length() == 0 ? "" : " ").append(x.getKey());
+        }
+        e.commit();  // some choices restart the screen, which ends this app as well
+        send(keys.toString());
+    }
+
+    /** v1.1.0: the per-game presets, package → preset tokens, as kept (sanctioned text). */
+    static String presets() {
+        return Presets.sanitize(prefs.getString("gamePresets", ""));
+    }
+
+    /** v1.1.0: sets (or clears, tokens "") one game's preset and sends it to the engine. */
+    static void preset(String pkg, String tokens) {
+        prefs.edit().putString("gamePresets", Presets.with(presets(), pkg, tokens)).commit();
+        send();
+    }
+
     /** Everything that is still being tried, off. */
     static void leaveLab() {
         final SharedPreferences.Editor e = prefs.edit();
@@ -246,6 +276,7 @@ final class Link {
         b.putString("touched", touched);
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
+        b.putString("presets", presets());  // v1.1.0: per-game presets for the engine to lay over the choices
         b.putBoolean("autoRevote", prefs.getBoolean("autoRevote", true));
         b.putBoolean("thermalPause", prefs.getBoolean("thermalPause", false));  // v0.1.4: thermal auto-pause (default OFF)
         // v0.3.9: PowerManager.isPowerSaveMode() needs no permission — the app hands its value to the broker, which

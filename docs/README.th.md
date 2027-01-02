@@ -12,9 +12,9 @@
 
 [![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
 
-[**⬇ ดาวน์โหลดเวอร์ชันล่าสุด (SmoothOS-1.0.2.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [ประวัติการเปลี่ยนแปลง (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [คู่มือในแอป (HTML)](../app/guide/사용설명서.html)
+[**⬇ ดาวน์โหลดเวอร์ชันล่าสุด (SmoothOS-1.1.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [ประวัติการเปลี่ยนแปลง (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [คู่มือในแอป (HTML)](../app/guide/사용설명서.html)
 
-เวอร์ชันปัจจุบัน **1.0.2** (versionCode 69) · แพ็กเกจ `dev.warage.smoothos` · เอนจินในตัว **SmoothEngine 6**
+เวอร์ชันปัจจุบัน **1.1.0** (versionCode 70) · แพ็กเกจ `dev.warage.smoothos` · เอนจินในตัว **SmoothEngine 8**
 
 </div>
 
@@ -57,7 +57,7 @@
 
 | ฟีเจอร์ | รายละเอียด |
 |---|---|
-| **แทรกเฟรม** | **SmoothEngine 6** (ซอร์สเอนจิน 6 ของ upstream 2026-12-31) ใส่เฟรมใหม่ระหว่างเฟรมบนหน้าจอให้เกมและวิดีโอลื่นขึ้น |
+| **แทรกเฟรม** | **SmoothEngine 8** (ซอร์สเอนจิน 6·7·8 ของ upstream; ตัวเลือกเอนจิน 6·7·8) ใส่เฟรมใหม่ระหว่างเฟรมบนหน้าจอให้เกมและวิดีโอลื่นขึ้น |
 | **การป้องกัน 120Hz** | โหวต 120Hz (`service call oplusscreenmode`), กำหนดอัตรารีเฟรชรายแอปพร้อมบันทึกพรีเซ็ตและใช้ซ้ำในแตะเดียว, โหวตซ้ำอัตโนมัติเมื่อหล่นไป 60Hz |
 | **ปลด TouchIdle (รูทชั่วคราว)** | ไม่เขียนทับ `oplus_vrr_config.json` ตัวจริง แต่ผูกสำเนาด้วย `mount --bind` แล้วรีบูตแบบซอฟต์ คืนค่าได้ในแตะเดียว รีบูตเต็มจะกลับเป็นออร์จินัลโดยอัตโนมัติ |
 | **120Hz Doctor** | ตรวจ 7 หัวข้อแบบไฟจราจร (การเชื่อมต่อ, TouchIdle, การเมานต์, โหมดที่ใช้งานจริง, ค่าตั้ง, การขัดกันของการโหวต, FPS ที่แสดงจริง) พร้อมคำสั่งแก้ไขให้คัดลอก |
@@ -68,7 +68,7 @@
 
 | สิ่งที่ทำได้ | ไม่รูท (ออร์จินัล) | รูทชั่วคราว (su) |
 |---|:---:|:---:|
-| แทรกเฟรม (SmoothEngine 6) | ✅ | ✅ |
+| แทรกเฟรม (SmoothEngine 8) | ✅ | ✅ |
 | โหวต 120Hz · อัตรารีเฟรชรายแอป | ✅ รันผ่านตัวช่วยแทรกเฟรม | ✅ |
 | ตรวจโหมดที่ใช้งานจริง · โหวตซ้ำอัตโนมัติ | ✅ | ✅ |
 | อ่าน/ใช้/คืนค่าการตั้งอัตรารีเฟรช | ✅ | ✅ |
@@ -89,7 +89,7 @@
 
 ## ติดตั้งและใช้งาน
 
-1. ดาวน์โหลด `SmoothOS-1.0.2.apk` จาก [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) แล้วติดตั้ง ตรวจสอบความถูกต้องได้ด้วย `.sha256` ชื่อแพ็กเกจต่างจากแอปต้นฉบับจึงติดตั้งคู่กันได้
+1. ดาวน์โหลด `SmoothOS-1.1.0.apk` จาก [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) แล้วติดตั้ง ตรวจสอบความถูกต้องได้ด้วย `.sha256` ชื่อแพ็กเกจต่างจากแอปต้นฉบับจึงติดตั้งคู่กันได้
 2. ในหน้า**เชื่อมต่อ** ลงทะเบียนอุปกรณ์นี้ (Wi‑Fi + ดีบักไร้สาย) หรือเชื่อมต่อผ่าน adb หากมีรูทชั่วคราว (su) จะทำงานผ่าน su
 3. ในหน้า **120Hz** ดูป้ายสถานะ (รูทชั่วคราว/ไม่รูท) และ TouchIdle, การเมานต์, อัตรารีเฟรชปัจจุบัน แล้ว
    - ถ้ามีรูทชั่วคราว เปิดส่วน **ปลด TouchIdle — รูทชั่วคราว (su)** แล้วกดใช้หรือคืนค่า (จะแสดงผลตรวจคีย์ก่อน)

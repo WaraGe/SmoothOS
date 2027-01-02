@@ -12,9 +12,9 @@
 
 [![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](../LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
 
-[**⬇ 最新版をダウンロード（SmoothOS-1.0.2.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [変更履歴（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [アプリ内説明書（HTML）](../app/guide/사용설명서.html)
+[**⬇ 最新版をダウンロード（SmoothOS-1.1.0.apk）**](https://github.com/WaraGe/SmoothOS/releases/latest) · [変更履歴（Releases）](https://github.com/WaraGe/SmoothOS/releases) · [アプリ内説明書（HTML）](../app/guide/사용설명서.html)
 
-現在のバージョン **1.0.2**（versionCode 69） · パッケージ `dev.warage.smoothos` · 内蔵エンジン **SmoothEngine 6**
+現在のバージョン **1.1.0**（versionCode 70） · パッケージ `dev.warage.smoothos` · 内蔵エンジン **SmoothEngine 8**
 
 </div>
 
@@ -57,7 +57,7 @@
 
 | 機能 | 説明 |
 |---|---|
-| **フレーム補間** | **SmoothEngine 6**（上流 2026-12-31 engine 6 ソース）が画面のフレーム間に新しいフレームを挿し、ゲームや動画を滑らかにします。 |
+| **フレーム補間** | **SmoothEngine 8**（上流 engine 6・7・8 ソース、実験室のエンジン選択 6・7・8）が画面のフレーム間に新しいフレームを挿し、ゲームや動画を滑らかにします。 |
 | **120Hz 防衛** | 120Hz 投票（`service call oplusscreenmode`）、アプリ別リフレッシュレート指定とプリセット保存・ワンタップ再適用、60Hz に落ちたときの自動再投票。 |
 | **TouchIdle 解除（一時 root）** | 元の `oplus_vrr_config.json` は書き換えず、コピーを `mount --bind` してからソフト再起動。ワンタップ復元、完全再起動で自動的に純正へ戻ります。 |
 | **120Hz Doctor** | 接続・TouchIdle・マウント・実際の有効モード・設定値・投票の競合・実際の表示 FPS の 7 項目を信号機式に点検し、対処コマンドをコピーできます。 |
@@ -68,7 +68,7 @@
 
 | できること | 非 root（純正） | 一時 root（su） |
 |---|:---:|:---:|
-| フレーム補間（SmoothEngine 6） | ✅ | ✅ |
+| フレーム補間（SmoothEngine 8） | ✅ | ✅ |
 | 120Hz 投票 · アプリ別リフレッシュレート | ✅ 補間ヘルパー経由で実行 | ✅ |
 | 実際の有効モード確認 · 自動再投票 | ✅ | ✅ |
 | リフレッシュレート設定値の読み取り/適用/復元 | ✅ | ✅ |
@@ -89,7 +89,7 @@
 
 ## インストールと使い方
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-1.0.2.apk` をダウンロードしてインストールします。`.sha256` で整合性を確認でき、元のアプリとはパッケージ名が違うため並んでインストールできます。
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest) から `SmoothOS-1.1.0.apk` をダウンロードしてインストールします。`.sha256` で整合性を確認でき、元のアプリとはパッケージ名が違うため並んでインストールできます。
 2. **接続**ページでこの端末を登録（Wi‑Fi + ワイヤレスデバッグ）するか、adb で接続します。一時 root（su）があれば su で実行します。
 3. **120Hz** ページで状態バッジ（一時 root/非 root）と TouchIdle・マウント・現在のリフレッシュレートを確認し、
    - 一時 root なら **TouchIdle 解除 — 一時 root（su）** の折りたたみで適用/復元を押します（先にキー検査結果が表示されます）。

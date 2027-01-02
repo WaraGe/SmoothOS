@@ -201,6 +201,17 @@ final class Choices {
         return b.toString();
     }
 
+    /**
+     * v1.1.0: before the engine selector (v1.0.2) the Lab switch `more` meant "30fps 게임을 120fps로". Upstream engine 7 and 8
+     * read its value "1" as "Fill to 120 fps" (the target frame rate), while the stable engine 6 does not use `more` at all.
+     * A user who had that switch on and has no engine choice kept yet moves to the trial engine 7, where "1" keeps meaning
+     * the 120 fps fill upstream gave it. Nothing to change: empty map.
+     */
+    static Map<String, String> migrateEngine(String engine, String more) {
+        if (engine != null || !"1".equals(more)) return java.util.Collections.emptyMap();
+        return java.util.Map.of("engine", "7");
+    }
+
     /** What the versions up to 0.23 kept, in the way of this one. `was` gives null for what the user never changed. */
     static Map<String, String> since023(Function<String, Boolean> was) {
         final Map<String, String> now = new TreeMap<>();

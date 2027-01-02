@@ -13,7 +13,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * What the engine does beside the interpolation itself, for as long as the app is connected: keeping the screen at 120 Hz.
+ * What the engine does beside the interpolation itself, for as long as the app is connected: keeping the screen at 120 Hz, and
+ * going back to the GPU when the NPU fails (Npu).
  * It lives in the broker, in a class loader of its own, so that it is changed with the engine and not with the app. The broker
  * knows none of it: it says what happens (apply) and hands on what comes back. docs/ENGINE_PACK.md has the contract.
  * Everything runs on the main thread of the broker.
@@ -29,11 +30,16 @@ public final class Features implements Function<Bundle, Bundle> {
     // wanted
     private String others = "";  // the choices that are not for us
     private boolean hold;
+    private String engine = "6";  // v1.1.0: 6 stable, 7 trial (target frame), 8 trial (NPU) — only 8 may ask for the NPU
+    private final java.util.Map<String, String> presets = new java.util.HashMap<>();  // v1.1.0: game package -> preset tokens (Overlay)
+    private String front = "";  // the package in front, as last told by "front"
 
     private boolean running;
     private String rate = "";
     private final Rate screen = new Rate();
     private final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
+    private final Npu npu = new Npu();
+    private String npuSaid = "";    // what it was doing when it ended
     private boolean pinned;
     private float hz;               // what the interpolation knows
     private int heat;               // 0: no limit, 1: limited, 2: limit replaced
@@ -55,11 +61,18 @@ public final class Features implements Function<Bundle, Bundle> {
         final Bundle out = new Bundle();
         switch (in.getString("do", "")) {
             case "set":  // the user's choices; `restart`: the interpolation has to start anew for them
-                out.putBoolean("restart", set(in.getString("chosen", "")));
+                out.putBoolean("restart", set(in.getString("chosen", ""), in.getString("touched", ""), in.getString("presets", "")));
                 break;
-            case "front":  // another app is in front
+            case "front": {  // another app is in front; a different per-game preset restarts the interpolation
+                final String app = in.getString("app", "");
+                final boolean moved = !merged(front).equals(merged(app));
+                front = app;
+                npu.fresh();
                 reset();
+                updateNpu(false);
+                if (moved) out.putBoolean("restart", true);
                 break;
+            }
             case "start":  // the interpolation is about to start; `environment`: what it is told
                 out.putBundle("environment", environment());
                 rate = "";
@@ -74,7 +87,14 @@ public final class Features implements Function<Bundle, Bundle> {
                 status(out);
                 break;
             case "stopped":  // the interpolation has ended, or is ending
+                npuSaid = npu.said();
+                npu.stopped();
                 reset();
+                break;
+            case "ended":  // by itself
+                if (!npu.failed(npuSaid, in.getInt("exit"), SystemClock.elapsedRealtime())) break;
+                System.out.println("npu: stopped, going on with the GPU, " + in.getString("why", ""));
+                out.putBoolean("again", true);
                 break;
             case "close":  // another engine takes over, or the broker ends
                 free();
@@ -84,19 +104,48 @@ public final class Features implements Function<Bundle, Bundle> {
         return out;
     }
 
-    private boolean set(String chosen) {
+    private boolean set(String chosen, String touched, String presetsRaw) {
         final StringBuilder b = new StringBuilder();
         final Set<String> on = new HashSet<>(Arrays.asList(chosen.split(" ")));
         for (String w : chosen.split(" ")) if (!OWN.contains(w)) b.append(w).append(' ');
+        String picked = "6";
+        for (String w : on) if (w.startsWith("engine=")) picked = w.substring(7);
+        engine = "7".equals(picked) || "8".equals(picked) ? picked : "6";  // anything else cannot be chosen from engine.txt
+        final String wasMerged = merged(front);
         final boolean other = !b.toString().equals(others);
         others = b.toString();
+        // v1.1.0: the per-game presets laid over the choices; a change that moves the game in front restarts it too
+        presets.clear();
+        if (presetsRaw != null) for (String e : presetsRaw.trim().split(" +")) {
+            final int at = e.indexOf('=');
+            if (at > 0) presets.put(e.substring(0, at), e.substring(at + 1));
+        }
         if (hold && !on.contains("hold")) reset();
         hold = on.contains("hold");
-        return other;
+        // v1.1.0: the NPU belongs to the trial engine 8 only; the app also leaves the switch out while another engine is on
+        final boolean touchedNpu = (" " + touched + " ").contains(" npu ") || (" " + touched + " ").contains(" engine ");
+        updateNpu(touchedNpu);
+        return other || !wasMerged.equals(merged(front));
+    }
+
+    /** The words the engine is started with for `app`: the user's choices with that game's preset laid over them. */
+    private String merged(String app) {
+        return Overlay.merge(others, app == null ? null : presets.get(app));
+    }
+
+    /** The NPU is wanted when the words that will actually run ask for it (engine 8 and the switch on). */
+    private void updateNpu(boolean pressed) {
+        npu.wanted(Overlay.npu(merged(front)), pressed);
     }
 
     /** What the app shows: `say` after the numbers, `notes` by the name of a choice. Korean, "|", English. */
     private void status(Bundle out) {
+        final String n = npu.note();
+        if (n != null) {
+            final Bundle notes = new Bundle();
+            notes.putString("npu", n);
+            out.putBundle("notes", notes);
+        }
         if (running && heat != 0) out.putString("say", heat == 2 ? "기기가 뜨겁습니다. 120Hz를 유지하고 있습니다.|The device is hot. 120 Hz is being kept."
                 : "기기가 뜨거워 화면이 60Hz로 제한되었습니다.|The device is hot, so the screen is limited to 60 Hz.");
     }
@@ -105,11 +154,17 @@ public final class Features implements Function<Bundle, Bundle> {
         final Bundle e = new Bundle();
         // Waits for the trial if it still runs (it ended long before any game, as a rule).
         if (android.os.Build.VERSION.SDK_INT >= 34 && !servers()) e.putString("FG_NO_SERVERS", "1");
+        // v1.1.0: the words that run, with this game's preset laid over the user's choices (FG_CHOSEN is the broker's own
+        // key; the broker puts what this returns after it, so a per-game preset really reaches the engine)
+        final String eff = merged(front);
+        e.putString("FG_CHOSEN", eff);
+        if (Overlay.npu(eff) && npu.start(false, SystemClock.elapsedRealtime())) e.putString("FG_NPU", "1");
         return e;
     }
 
     private void line(String l) {
         if (l.startsWith("SCREEN ")) changed(Float.parseFloat(l.substring(7)));
+        else if (l.startsWith("tell npu ")) npu.said(l.substring(9));
         else if (l.startsWith("FPS ")) {
             rate = l.replace(" rest", "");
             pin.rate(l);

@@ -109,6 +109,7 @@ public class Broker extends Binder {
     int handleW, handleH;   // the screen it was last shown for
     String place = "";
     List<String> games = new ArrayList<>();
+    String presets = "";  // v1.1.0: the app's sanctioned per-game preset text (Presets.sanitize)
 
     // running
     final ChildSlot<java.lang.Process> slot = new ChildSlot<>();
@@ -609,7 +610,7 @@ public class Broker extends Binder {
     }
 
     private Bundle settings(String touched) {
-        return feature("set", "chosen", chosen, "touched", touched, "games", games);
+        return feature("set", "chosen", chosen, "touched", touched, "games", games, "presets", presets);
     }
 
     /** Tells the features that something has happened. Never null, and never throws: they are not ours. */
@@ -682,6 +683,8 @@ public class Broker extends Binder {
             if (games.size() >= 256) break;
             if (p != null && Vrr.validPackage(p)) games.add(p);
         }
+        // v1.1.0: per-game presets — only packages and picture/Lab tokens the app knows (Presets.sanitize), never raw text
+        presets = Presets.sanitize(b.getString("presets", ""));
         String touched = b.getString("touched", "");
         if (touched == null) touched = "";  // v0.0.7 audit: a null string extra must not reach the engine
         final boolean restart = settings(touched).getBoolean("restart", changed);

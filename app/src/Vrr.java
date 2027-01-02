@@ -199,7 +199,7 @@ final class Vrr {
     static final String PACKAGE = "dev.warage.smoothos";
     static final int SCHEMA = 1;
     /** v0.0.8: the app's own versionCode, kept in step with AndroidManifest.xml (checked by tools/test.sh). */
-    static final int VERSION_CODE = 69;
+    static final int VERSION_CODE = 70;
     /** A backup JSON larger than this (1 MB) is refused before parsing. */
     static final int BACKUP_MAX = 1024 * 1024;
     /** v0.0.8: the Doctor card asks for a re-check when the last check is older than 24 hours. */
@@ -2936,6 +2936,90 @@ final class Vrr {
     }
 
     /** v0.2.5: the GPU / renderer text and the upstream verified-range comparison (no new permission). */
+    /** v1.1.0: what the one-tap compatibility self-check gathers (all from cached reads; no new permission). */
+    static final class CompatIn {
+        String version = "", model = "", manufacturer = "", android = "", oplusRom = "", ota = "";
+        String gpu = "";
+        int gpuScope = -1, sdk = 0;
+        float maxHz = -1f, activeHz = -1f, fps = -1f;
+        String activeText = "", supported = "", fpsNote = "";
+        boolean timestatsParsed;
+        /** 1 = oplus_vrr_service answered, 0 = missing (global build or non-ColorOS), -1 = not checked yet. */
+        int vrrService = -1;
+        boolean rootChecked, rootOk, brokerAlive;
+        int engineBuiltin = 0;
+        String engineLabel = "", engineChoice = "6", engineMore = "0", npuNote = "";
+        boolean npuSwitch;
+        /** TouchIdle: 1 = off (good), 0 = on (attention), -1 = unknown. */
+        int touchIdle = -1;
+    }
+
+    /**
+     * v1.1.0: does this device meet upstream trial engine 8's NPU requirement (Snapdragon 8 Gen 2 / Hexagon V73 or later,
+     * Android 13+)? 1 = meets it by the maker family and SDK (not verified on this device), 0 = does not meet it,
+     * -1 = cannot be told. Only text facts: the GPU / SoC line and the SDK.
+     */
+    static int npuRequirement(String gpu, int sdk) {
+        if (sdk > 0 && sdk < 33) return 0;
+        final String g = clean(gpu == null ? "" : gpu).toLowerCase(java.util.Locale.ROOT);
+        if (g.isEmpty()) return -1;
+        if (g.contains("mali") || g.contains("mediatek") || g.contains("mtk") || g.contains("dimensity")
+                || g.contains("exynos") || g.contains("xclipse") || g.contains("tensor") || g.contains("kirin")
+                || g.contains("hisilicon")) return 0;
+        if (g.contains("adreno")) return 1;
+        return gpuScope("", g) == 1 ? 1 : gpuScope("", g) == 0 ? 0 : -1;
+    }
+
+    /** v1.1.0: the compatibility self-check as one short plain-text summary (Korean; mask before copying). */
+    static String compatSummary(CompatIn in) {
+        final StringBuilder b = new StringBuilder();
+        if (in == null) in = new CompatIn();
+        b.append(Lang.ko("SmoothOS 호환성 요약 · v")).append(clip(clean(in.version), 24)).append('\n');
+        final String model = clip(clean(in.model == null ? "" : in.model), 40);
+        final String maker = clip(clean(in.manufacturer == null ? "" : in.manufacturer), 32);
+        b.append(Lang.ko("- 기기: ")).append(maker.isEmpty() ? "-" : maker).append(' ').append(model.isEmpty() ? Lang.ko("미확인") : model)
+                .append(" · Android ").append(clip(clean(in.android == null ? "" : in.android), 24)).append(" (SDK ").append(in.sdk).append(')');
+        if (in.oplusRom != null && !in.oplusRom.isEmpty()) b.append(" · oplusrom ").append(clip(clean(in.oplusRom), 40));
+        if (in.ota != null && !in.ota.isEmpty()) b.append(" · ota ").append(clip(clean(in.ota), 40));
+        b.append('\n');
+        final String gpuShown = in.gpu == null || in.gpu.trim().isEmpty() ? Lang.ko("미확인") : clip(clean(in.gpu), 112);
+        b.append("- SoC/GPU: ").append(gpuShown).append(" — ").append(in.gpuScope > 0 ? Lang.ko("상류 검증 계열(스냅드래곤/Adreno, 같은 기기라는 뜻은 아님)")
+                : in.gpuScope == 0 ? Lang.ko("상류 검증 범위 밖(미검증)") : Lang.ko("계열 미확인")).append('\n');
+        b.append("- Vulkan: ").append(in.gpu == null || in.gpu.trim().isEmpty() ? Lang.ko("엔진 보고 미확인") : Lang.ko("엔진 보고 있음(") + clip(clean(in.gpu), 64) + ")").append('\n');
+        b.append(Lang.ko("- 화면: 최대 ")).append(in.maxHz > 0 ? String.format(java.util.Locale.ROOT, "%.1f Hz", in.maxHz) : Lang.ko("미확인"))
+                .append(Lang.ko(" · 지원 ")).append(in.supported == null || in.supported.isEmpty() ? Lang.ko("미확인") : clip(clean(in.supported), 60))
+                .append(Lang.ko(" · 활성 ")).append(in.activeText == null || in.activeText.isEmpty() ? Lang.ko("미확인") : clip(clean(in.activeText), 80))
+                .append(Lang.ko(" · 표시 FPS ")).append(in.timestatsParsed ? String.format(java.util.Locale.ROOT, "%.2f", in.fps) : Lang.ko("미측정"));
+        if (in.timestatsParsed && in.activeHz > 0) {
+            final int v = fpsVerdict(in.fps, in.activeHz, in.maxHz);
+            b.append(" (").append(v == FPS_MATCH ? Lang.ko("일치") : v == FPS_TOP ? Lang.ko("최대에 가까움")
+                    : v == FPS_LOWER || v == FPS_LOW ? Lang.ko("낮음(TouchIdle SW 강등 의심)") : v == FPS_DIFF ? Lang.ko("활성 모드와 다름") : Lang.ko("미확인")).append(')');
+        }
+        b.append('\n');
+        b.append(Lang.ko("- VRR 서비스(oplus_vrr_service): ")).append(in.vrrService == 1 ? Lang.ko("있음") : in.vrrService == 0
+                ? Lang.ko("없음(글로벌롬 등 — 120Hz 제어 비활성, 보간·읽기 진단만)") : Lang.ko("미확인(진단 전)")).append('\n');
+        b.append(Lang.ko("- 임시 루팅(su): ")).append(!in.rootChecked ? Lang.ko("미확인") : in.rootOk ? Lang.ko("확인됨(TouchIdle 해제 가능)") : Lang.ko("없음(비루팅)"))
+                .append(Lang.ko(" · ADB 도우미: ")).append(in.brokerAlive ? Lang.ko("연결됨") : Lang.ko("끊김")).append(Lang.ko(" · Shizuku: 미사용(직접 ADB 연결)")).append('\n');
+        b.append(Lang.ko("- 보호 창(비밀 모드·은행 앱): ")).append(in.sdk >= 34 ? Lang.ko("지원(Android 14+)") : Lang.ko("미지원(Android 12·13)")).append('\n');
+        b.append("- TouchIdle: ").append(in.touchIdle == 1 ? Lang.ko("꺼짐(mEnable=false)") : in.touchIdle == 0 ? Lang.ko("켜짐(mEnable=true — 주의)") : Lang.ko("미확인")).append('\n');
+        final String pick = "7".equals(in.engineChoice) ? Lang.ko("7 · 시험(목표 프레임)") : "8".equals(in.engineChoice) ? Lang.ko("8 · 시험(NPU 보간)") : Lang.ko("6 · 안정");
+        final String target = "60".equals(in.engineMore) ? Lang.ko("60fps로 채우기") : "1".equals(in.engineMore) ? Lang.ko("120fps로 채우기") : Lang.ko("두 배로");
+        final String label = in.engineLabel == null || in.engineLabel.isEmpty() ? "SmoothEngine " + in.engineBuiltin : clip(clean(in.engineLabel), 40);
+        b.append(Lang.ko("- 엔진: 내장 SmoothEngine ")).append(in.engineBuiltin).append(Lang.ko(" · 사용 중 ")).append(label).append(Lang.ko(" · 선택 ")).append(pick)
+                .append(Lang.ko(" · 목표 ")).append(target).append(Lang.ko(" · NPU 스위치 ")).append(in.npuSwitch ? Lang.ko("켜짐") : Lang.ko("꺼짐")).append('\n');
+        final int req = npuRequirement(in.gpu, in.sdk);
+        b.append(Lang.ko("- NPU 보간(엔진 8) 요건: 스냅드래곤 8 Gen 2 이상(Hexagon V73+)·Android 13+ → 이 기기: "))
+                .append(req == 1 ? Lang.ko("요건 충족 추정(실기기 미검증)") : req == 0 ? Lang.ko("요건 미달(미지원)") : Lang.ko("판정 불가(SoC 미확인)")).append('\n');
+        final String note = in.npuNote == null ? "" : in.npuNote;
+        final int bar = note.indexOf('|');
+        final String noteKo = bar > 0 ? note.substring(0, bar) : note;
+        if (noteKo.startsWith("!")) b.append(Lang.ko("- NPU 상태(주의): ")).append(clip(clean(noteKo.substring(1)), 160)).append('\n');
+        else if (!noteKo.isEmpty()) b.append(Lang.ko("- NPU 상태: ")).append(clip(clean(noteKo), 160)).append('\n');
+        if ("7".equals(in.engineChoice) || "8".equals(in.engineChoice))
+            b.append(Lang.ko("- 시험 엔진 주의: 상류 시험판(실제 게임·장기 사용 검증 부족). 이상하면 실험실의 엔진을 6 · 안정으로 되돌리거나 [실험 기능 모두 끄기]를 누르세요.\n"));
+        return b.toString();
+    }
+
     static final class GpuInfo {
         /** "Adreno (TM) 830 · SoC Qualcomm SM8750" (cleaned and short); "" when nothing was readable. */
         String display = "";

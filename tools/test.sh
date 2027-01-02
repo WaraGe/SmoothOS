@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p out/test
-for t in live/*_test.cpp; do
+for t in live/*_test.cpp npu/*_test.cpp; do
     n=$(basename "$t" .cpp)
     g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread "$t" -o "out/test/$n"
     echo "== $n"
@@ -29,7 +29,7 @@ changelog = re.search(r'^## (\d+(?:\.\d+){1,3}) ', Path('CHANGELOG.md').read_tex
 updater = re.search(r'static final String VERSION = "([^"]+)"', Path('app/src/Update.java').read_text('utf-8'))[1]
 if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
-if beta != 69:
+if beta != 70:
     sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 68)')
 for r in sorted(Path('.').glob('README*.md')) + sorted(Path('docs').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
@@ -49,7 +49,7 @@ echo "== policy"
 javac -encoding UTF-8 --release 11 -d out/test/classes live/java/Plan.java app/src/Policy.java app/src/Lang.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes dev.warage.smoothos.PolicyTest
 echo "== options"
-javac -encoding UTF-8 --release 11 -d out/test/classes live/java/Plan.java live/java/Options.java app/src/Choices.java app/test/OptionsTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes live/java/Plan.java live/java/Options.java live/java/Overlay.java app/src/Choices.java app/src/Presets.java app/test/OptionsTest.java
 java -cp out/test/classes dev.warage.smoothos.OptionsTest live/engine.txt
 echo "== trial engine"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Lang.java app/src/Which.java app/src/Choices.java app/src/Pack.java app/test/PackTest.java
@@ -63,6 +63,10 @@ java -cp out/test/classes dev.warage.smoothos.SessionTest
 
 javac -encoding UTF-8 --release 11 -d out/test/classes live/java/Pin.java app/test/PinTest.java
 java -cp out/test/classes dev.warage.smoothos.PinTest
+
+echo "== interpolation on the NPU"
+javac -encoding UTF-8 --release 11 -d out/test/classes live/java/Npu.java app/test/NpuTest.java
+java -cp out/test/classes dev.warage.smoothos.NpuTest
 
 # Rate.java reads and sets the display mode through hidden interfaces. RateTest runs it against stand-ins of those few
 # classes (Android 13's shape, a 165 Hz panel) to check the 120 Hz pin, its release and the takeover after a restart.
@@ -168,7 +172,7 @@ javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/
 java -cp out/test/classes dev.warage.smoothos.FeedbackTest
 python3 tools/feedback/devices_test.py
 echo "== SmoothOS ColorOS VRR"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java app/src/UpdateHistory.java app/src/SafePrefs.java app/src/UpdateCheck.java app/test/stand-ins/packs/android/content/SharedPreferences.java live/Guard.java app/test/VrrTest.java app/src/InstallCheck.java app/src/DialogFit.java app/src/UpdateStorage.java app/src/UndoStash.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Vrr.java app/src/Lang.java app/src/Glossary.java app/src/News.java app/src/Glass.java app/src/NumberField.java app/src/UpdateHistory.java app/src/SafePrefs.java app/src/UpdateCheck.java app/test/stand-ins/packs/android/content/SharedPreferences.java live/Guard.java app/test/VrrTest.java app/src/InstallCheck.java app/src/DialogFit.java app/src/UpdateStorage.java app/src/UndoStash.java app/src/Choices.java app/src/Presets.java
 java -cp out/test/classes dev.warage.smoothos.VrrTest
 echo "== install session boundary"
 # v0.4.7: the pure-Java PackageInstaller session rules of Update.hand() / Update.Result (InstallSession) on a fake installer

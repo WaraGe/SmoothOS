@@ -70,6 +70,7 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage.smoothos.FeedbackTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage.smoothos.SessionTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage.smoothos.PinTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage.smoothos.NpuTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'dev.warage.smoothos.PackTest', here.parent / 'live/engine.txt')
 plans.check(f'{eng}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))

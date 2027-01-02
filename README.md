@@ -12,9 +12,9 @@
 
 [![Latest release](https://img.shields.io/github/v/release/WaraGe/SmoothOS?label=release&color=1F6F5C)](https://github.com/WaraGe/SmoothOS/releases/latest) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE) ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84) ![Device](https://img.shields.io/badge/OPPO%20Pad%20Mini-OPD2515-1F6F5C) ![Languages](https://img.shields.io/badge/languages-6-555)
 
-[**⬇ 최신 버전 내려받기 (SmoothOS-1.0.2.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [앱 내 사용 설명서 (HTML)](app/guide/사용설명서.html)
+[**⬇ 최신 버전 내려받기 (SmoothOS-1.1.0.apk)**](https://github.com/WaraGe/SmoothOS/releases/latest) · [변경 이력 (Releases)](https://github.com/WaraGe/SmoothOS/releases) · [앱 내 사용 설명서 (HTML)](app/guide/사용설명서.html)
 
-지금 버전은 **1.0.2** (versionCode 69) · 패키지 `dev.warage.smoothos` · 내장 엔진 **SmoothEngine 6**
+지금 버전은 **1.1.0** (versionCode 70) · 패키지 `dev.warage.smoothos` · 내장 엔진 **SmoothEngine 8**
 
 </div>
 
@@ -57,7 +57,7 @@
 
 | 기능 | 설명 |
 |---|---|
-| **프레임 보간** | **SmoothEngine 6**(상류 2026-12-31 engine 6 소스)이 화면 프레임 사이에 새 프레임을 넣어 게임·영상을 부드럽게 만듭니다. |
+| **프레임 보간** | **SmoothEngine 8**(상류 engine 6·7·8 소스, 실험실 엔진 선택기 6·7·8)이 화면 프레임 사이에 새 프레임을 넣어 게임·영상을 부드럽게 만듭니다. |
 | **120Hz 방어** | 120Hz 투표(`service call oplusscreenmode`), 앱별 주사율 지정과 프리셋 저장·원탭 재적용, 60Hz로 떨어질 때 자동 재투표. |
 | **TouchIdle 해제 (임시 루팅)** | 원본 `oplus_vrr_config.json`은 건드리지 않고 사본을 `mount --bind`한 뒤 소프트 리부팅합니다. 원탭 복원, 완전 재부팅 시 자동으로 순정 복귀. |
 | **120Hz Doctor** | 연결·TouchIdle·마운트·실제 활성 모드·설정값·투표 충돌·실제 표시 FPS 7가지를 신호등으로 점검하고 조치 명령을 복사해 줍니다. |
@@ -68,7 +68,7 @@
 
 | 할 수 있는 일 | 비루팅(순정) | 임시 루팅(su) |
 |---|:---:|:---:|
-| 프레임 보간(SmoothEngine 6) | ✅ | ✅ |
+| 프레임 보간(SmoothEngine 8) | ✅ | ✅ |
 | 120Hz 투표 · 앱별 주사율 지정 | ✅ 보간 도우미로 실행 | ✅ |
 | 실제 활성 모드 확인 · 자동 재투표 | ✅ | ✅ |
 | 주사율 설정값 읽기/적용/복원 | ✅ | ✅ |
@@ -89,7 +89,7 @@
 
 ## 설치 및 사용법
 
-1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-1.0.2.apk`를 받아 설치합니다. `.sha256`으로 무결성을 확인할 수 있고, 원본 앱과 패키지명이 달라 나란히 설치됩니다.
+1. [Releases](https://github.com/WaraGe/SmoothOS/releases/latest)에서 `SmoothOS-1.1.0.apk`를 받아 설치합니다. `.sha256`으로 무결성을 확인할 수 있고, 원본 앱과 패키지명이 달라 나란히 설치됩니다.
 2. **연결** 페이지에서 이 기기를 등록하거나(와이파이 + 무선 디버깅) adb로 연결합니다. 임시 루팅(su)이 있으면 su로 실행합니다.
 3. **120Hz** 페이지에서 상태 배지(임시 루팅/비루팅)와 TouchIdle·마운트·현재 주사율을 확인한 뒤,
    - 임시 루팅이면 **TouchIdle 해제 — 임시 루팅(su)** 접기에서 적용/복원을 누릅니다(키 검사 결과가 먼저 표시).

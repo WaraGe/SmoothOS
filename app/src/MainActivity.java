@@ -144,6 +144,10 @@ public class MainActivity extends Activity {
     private String appOrderKey = "";
     private TextView smoothDiagEvents;
     private Button smoothDiagEventsClear;
+    // v1.1.0: quick picture presets, per-game presets (rebuilt when games or presets change) and the compatibility copy
+    private LinearLayout gamePresetBox;
+    private String gamePresetSig = "";
+    private Button smoothCompatCopy;
     private final Map<String, Boolean> appInstalled = new HashMap<>();
     private String appQuery = "";
     // v0.0.9: honest change warning badge, recent check history card and no-root checklist
@@ -247,7 +251,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Starter.prepareFolder(this);
-        applyWindowTheme();
+        // v1.1.0 (GuardWire v0.0.2): the window's insets controller needs the content view first — applyWindowTheme() now
+        // runs at the end of build(), right after setContentView() (see build()).
         if (b != null) {
             page = b.getInt("page");
             // v0.6.4: only "check" / "download" are accepted from the saved state.
@@ -448,6 +453,9 @@ public class MainActivity extends Activity {
             });
             setContentView(root);
         }
+        // v1.1.0 (GuardWire v0.0.2): after setContentView the DecorView and its insets controller exist; Ui.window also
+        // guards a null decor / RuntimeException on its own.
+        applyWindowTheme();
         go(page);
     }
 
@@ -715,6 +723,10 @@ public class MainActivity extends Activity {
         smoothDocShare = Ui.button(this, docActions, Lang.s("s_report_share"), false);
         Ui.sep(smoothDocShare, 8);
         smoothDocShare.setOnClickListener(v -> shareReport());
+        // v1.1.0: one-tap compatibility self-check (reads diagnostics fresh) and copies the masked summary
+        smoothCompatCopy = Ui.button(this, docActions, Lang.s("s_compat_copy"), false);
+        Ui.sep(smoothCompatCopy, 8);
+        smoothCompatCopy.setOnClickListener(v -> compatCheck());
         for (int i = 0; i < Vrr.DOC_ROWS; ++i) {
             final int row = i;
             final LinearLayout r = Ui.column(this);
@@ -3189,6 +3201,89 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** v1.1.0: one-tap compatibility self-check: fresh diagnostics read, then the masked compatibility summary copied. */
+    private void compatCheck() {
+        if (rereading || ColorOs.busy) {
+            copyCompat();
+            return;
+        }
+        rereading = true;
+        smoothMessage = Lang.s("s_reading");
+        refreshSmooth();
+        try {
+            new Thread(() -> {
+                String failure = "";
+                try {
+                    ColorOs.diagnose(getApplicationContext());
+                } catch (Throwable e) {
+                    failure = String.valueOf(e);
+                }
+                final String why = failure;
+                main.post(() -> {
+                    rereading = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    smoothMessage = why;
+                    if (!why.isEmpty()) Toast.makeText(this, why, Toast.LENGTH_LONG).show();
+                    copyCompat();
+                    refresh();
+                });
+            }, "smoothos-compat").start();
+        } catch (RuntimeException | Error e) {
+            rereading = false;
+            smoothMessage = "";
+            refreshSmooth();
+        }
+    }
+
+    /** v1.1.0: what the compatibility summary prints, from the cached reads (no new permission). */
+    private Vrr.CompatIn compatInputs() {
+        final Vrr.StatusIn base = reportInputs();
+        final Vrr.CompatIn in = new Vrr.CompatIn();
+        in.version = Update.VERSION;
+        in.model = Build.MODEL == null ? "" : Build.MODEL;
+        in.manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
+        in.android = Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE;
+        in.sdk = Build.VERSION.SDK_INT;
+        in.oplusRom = ColorOs.prop("ro.build.version.oplusrom");
+        in.ota = ColorOs.prop("ro.build.version.ota");
+        in.gpu = base.gpu == null ? "" : base.gpu;
+        in.gpuScope = base.gpuScope;
+        in.maxHz = base.maxHz;
+        in.activeText = base.activeText == null ? "" : base.activeText;
+        in.activeHz = base.activeHz;
+        final float[] sup = ColorOs.supportedHZ;
+        in.supported = Vrr.formatHzList(sup == null ? new float[0] : sup);
+        in.timestatsParsed = base.timestatsParsed;
+        in.fps = base.fps;
+        in.vrrService = ColorOs.diagAt == null || ColorOs.diagAt.isEmpty() ? -1 : ColorOs.vrrServiceMissing() ? 0 : 1;
+        in.rootChecked = ColorOs.rootChecked;
+        in.rootOk = ColorOs.rootOk;
+        in.brokerAlive = Link.alive();
+        in.engineBuiltin = Packs.builtinNumber();
+        in.engineLabel = Packs.label();
+        final Choices c = Packs.choices();
+        in.engineChoice = c.value("engine", Link::kept);
+        in.engineMore = c.value("more", Link::kept);
+        in.npuSwitch = c.on("npu", Link::kept);
+        final Bundle bs = Link.alive() ? Link.statusCached(null) : null;
+        if (bs != null) {
+            final Bundle said = bs.getBundle("said");
+            final Bundle notes = said == null ? null : said.getBundle("notes");
+            if (notes != null) {
+                final String n = notes.getString("npu", "");
+                in.npuNote = n == null ? "" : n;
+            }
+        }
+        final Vrr.VrrState vs = ColorOs.vrr;
+        in.touchIdle = vs != null && vs.beanEnable != null ? (vs.beanEnable ? 0 : 1) : -1;
+        return in;
+    }
+
+    /** v1.1.0: copies the masked compatibility summary. */
+    private void copyCompat() {
+        copy(Lang.s("s_compat_copied"), Vrr.mask(Vrr.compatSummary(compatInputs())));
+    }
+
     private void reread() {
         if (rereading || ColorOs.busy) return;
         rereading = true;
@@ -3934,9 +4029,88 @@ public class MainActivity extends Activity {
         final LinearLayout fold = Ui.fold(this, in, "picture", t("화질과 지연 설정", "Picture and latency settings"));
         Ui.gap(fold, 10);
         list(0, fold);
+        // v1.1.0: one-tap picture presets (engine 6 / 7 / 8, sharp, dense and the target frame linked) and per-game presets
+        Ui.section(this, fold, Lang.s("s_presets_title"));
+        Ui.note(this, fold, Lang.s("s_presets_about"), 4);
+        final LinearLayout presetsA = Ui.actions(this, fold);
+        Ui.gap(presetsA, 8);
+        for (int i = 0; i < 3; ++i) {
+            final String id = Presets.IDS[i];
+            final Button pb = Ui.button(this, presetsA, presetName(id), false);
+            if (i > 0) Ui.sep(pb, 8);
+            pb.setOnClickListener(v -> applyPreset(id));
+        }
+        final LinearLayout presetsB = Ui.actions(this, fold);
+        Ui.gap(presetsB, 8);
+        for (int i = 3; i < Presets.IDS.length; ++i) {
+            final String id = Presets.IDS[i];
+            final Button pb = Ui.button(this, presetsB, presetName(id), false);
+            if (i > 3) Ui.sep(pb, 8);
+            pb.setOnClickListener(v -> applyPreset(id));
+        }
+        final LinearLayout gpFold = Ui.fold(this, fold, "game_presets", Lang.s("s_game_presets_title"));
+        Ui.gap(gpFold, 10);
+        Ui.note(this, gpFold, Lang.s("s_game_presets_about"), 4);
+        gamePresetBox = Ui.column(this);
+        gpFold.addView(gamePresetBox);
         // v0.2.3 (self discovery, upstream 0.25 / Engine 2 note): capture-blocked windows (a browser's secret mode,
         // a banking app) are stepped aside for on Android 14+; on Android 12/13 the system does not tell us, so say so.
         Ui.note(this, fold, Lang.s("s_guard_note"), 8);
+    }
+
+    /** v1.1.0: one-tap preset: writes its engine choices and tells the broker once. */
+    private void applyPreset(String id) {
+        Link.applyChoices(Presets.choices(id));
+        Toast.makeText(this, Lang.f("s_preset_applied", presetName(id)), Toast.LENGTH_SHORT).show();
+        gamePresetSig = "";
+        refresh();
+    }
+
+    private String presetName(String id) {
+        return Lang.s("s_preset_" + id);
+    }
+
+    /** The preset id whose tokens equal `tokens`, "" for none, or "custom" when something else was kept. */
+    private static String presetOf(String tokens) {
+        if (tokens == null || tokens.isEmpty()) return "";
+        for (String id : Presets.IDS) if (Presets.tokens(id).equals(tokens)) return id;
+        return "custom";
+    }
+
+    /** v1.1.0: draws the chosen games with their preset (rebuilt only when the games, presets or language change). */
+    private void fillGamePresets() {
+        if (gamePresetBox == null) return;
+        final Set<String> games = Link.games();
+        final String raw = Link.presets();
+        final String sig = raw + "|" + new java.util.TreeSet<>(games) + "|" + Lang.resolved();
+        if (sig.equals(gamePresetSig)) return;
+        gamePresetSig = sig;
+        gamePresetBox.removeAllViews();
+        final Map<String, String> map = Presets.parse(raw);
+        final java.util.TreeSet<String> pkgs = new java.util.TreeSet<>(map.keySet());
+        pkgs.addAll(games);
+        if (pkgs.isEmpty()) {
+            gamePresetBox.addView(Ui.note(this, gamePresetBox, Lang.s("s_game_presets_none"), 4));
+            return;
+        }
+        for (String pkg : pkgs) {
+            final String id = presetOf(map.get(pkg));
+            final String shown = id.isEmpty() ? Lang.s("s_game_preset_default") : id.equals("custom") ? Lang.s("s_game_preset_custom") : presetName(id);
+            final Button row = Ui.button(this, gamePresetBox, appLabel(pkg) + " · " + shown, false);
+            row.setOnClickListener(v -> chooseGamePreset(pkg));
+        }
+    }
+
+    /** v1.1.0: pick one game's preset from the list (or remove it: the app's own choices then apply to that game). */
+    private void chooseGamePreset(String pkg) {
+        final String[] items = new String[Presets.IDS.length + 1];
+        for (int i = 0; i < Presets.IDS.length; ++i) items[i] = presetName(Presets.IDS[i]);
+        items[Presets.IDS.length] = Lang.s("s_game_preset_default");
+        Ui.list(this, appLabel(pkg), items, i -> {
+            Link.preset(pkg, i < Presets.IDS.length ? Presets.tokens(Presets.IDS[i]) : "");
+            gamePresetSig = "";
+            refresh();
+        }, Lang.s("s_close"));
     }
 
     /** A place for what the engine says belongs on this page. */
@@ -4690,6 +4864,7 @@ public class MainActivity extends Activity {
         final Choices can = Packs.choices();
         lists(can);
         fill(can);
+        fillGamePresets();  // v1.1.0: per-game preset rows (no-op unless games, presets or language changed)
         filling = false;
 
         // home
