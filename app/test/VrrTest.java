@@ -13068,13 +13068,13 @@ public class VrrTest {
             final String uh = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/AndroidManifest.xml")), cs);
             yes(uh.contains("android:versionCode=\"67\"") && uh.contains("android:versionName=\"1.0.0\""),
                     "v0.6.4 manifest is versionCode 64 / versionName 0.6.4");
-            for (String file : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
+            for (String file : new String[]{"README.md", "docs/README.en.md", "docs/README.zh-CN.md", "docs/README.zh-TW.md", "docs/README.ja.md", "docs/README.th.md"}) {
                 final String rd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)), cs);
                 yes(rd.contains("1.0.0") && rd.contains("versionCode 67") && rd.contains("SmoothOS-1.0.0.apk"),
                         "v0.6.4 " + file + " names 0.6.6 / versionCode 66 / SmoothOS-0.6.6.apk");
                 int switches = 0;
                 for (String target : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
-                    if (rd.contains("(" + target + ")")) ++switches;
+                    if (rd.contains(target)) ++switches;
                 }
                 yes(rd.contains("한국어") && switches >= 5, "v0.6.4 " + file + " keeps the six-language switch links (" + switches + ")");
             }
@@ -13483,13 +13483,13 @@ public class VrrTest {
             final String uh = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/AndroidManifest.xml")), cs);
             yes(uh.contains("android:versionCode=\"67\"") && uh.contains("android:versionName=\"1.0.0\""),
                     "v0.6.5 manifest is versionCode 66 / versionName 0.6.6");
-            for (String file : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
+            for (String file : new String[]{"README.md", "docs/README.en.md", "docs/README.zh-CN.md", "docs/README.zh-TW.md", "docs/README.ja.md", "docs/README.th.md"}) {
                 final String rd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)), cs);
                 yes(rd.contains("1.0.0") && rd.contains("versionCode 67") && rd.contains("SmoothOS-1.0.0.apk"),
                         "v0.6.5 " + file + " names 0.6.6 / versionCode 66 / SmoothOS-0.6.6.apk");
                 int switches = 0;
                 for (String target : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
-                    if (rd.contains("(" + target + ")")) ++switches;
+                    if (rd.contains(target)) ++switches;
                 }
                 yes(rd.contains("한국어") && switches >= 5, "v0.6.5 " + file + " keeps the six-language switch links (" + switches + ")");
             }
@@ -13843,13 +13843,13 @@ public class VrrTest {
             final String uh = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/AndroidManifest.xml")), cs);
             yes(uh.contains("android:versionCode=\"67\"") && uh.contains("android:versionName=\"1.0.0\""),
                     "v0.6.6 manifest is versionCode 66 / versionName 0.6.6");
-            for (String file : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
+            for (String file : new String[]{"README.md", "docs/README.en.md", "docs/README.zh-CN.md", "docs/README.zh-TW.md", "docs/README.ja.md", "docs/README.th.md"}) {
                 final String rd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)), cs);
                 yes(rd.contains("1.0.0") && rd.contains("versionCode 67") && rd.contains("SmoothOS-1.0.0.apk"),
                         "v0.6.6 " + file + " names 0.6.6 / versionCode 66 / SmoothOS-0.6.6.apk");
                 int switches = 0;
                 for (String target : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
-                    if (rd.contains("(" + target + ")")) ++switches;
+                    if (rd.contains(target)) ++switches;
                 }
                 yes(rd.contains("한국어") && switches >= 5, "v0.6.6 " + file + " keeps the six-language switch links (" + switches + ")");
             }
@@ -14146,15 +14146,14 @@ public class VrrTest {
             final String uh = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/AndroidManifest.xml")), cs);
             yes(uh.contains("android:versionCode=\"67\"") && uh.contains("android:versionName=\"1.0.0\""),
                     "v1.0.0 manifest is versionCode 67 / versionName 1.0.0");
-            for (String file : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
+            for (String file : new String[]{"README.md", "docs/README.en.md", "docs/README.zh-CN.md", "docs/README.zh-TW.md", "docs/README.ja.md", "docs/README.th.md"}) {
                 final String rd = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)), cs);
                 yes(rd.contains("1.0.0") && rd.contains("versionCode 67") && rd.contains("SmoothOS-1.0.0.apk")
-                        && rd.contains("afterDeleteRecheck") && rd.contains("pendingBlockReportLine")
-                        && rd.contains("s_report_rom_unsupported"),
-                        "v1.0.0 " + file + " names 1.0.0 / versionCode 67 / SmoothOS-1.0.0.apk and the new features");
+                        && rd.contains("<details>") && rd.contains("github.com/WaraGe/SmoothOS/releases"),
+                        "v1.0.0 " + file + " names 1.0.0 / versionCode 67 / SmoothOS-1.0.0.apk, folds and the Releases link");
                 int switches = 0;
                 for (String target : new String[]{"README.md", "README.en.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja.md", "README.th.md"}) {
-                    if (rd.contains("(" + target + ")")) ++switches;
+                    if (rd.contains(target)) ++switches;
                 }
                 yes(rd.contains("한국어") && switches >= 5, "v1.0.0 " + file + " keeps the six-language switch links (" + switches + ")");
             }

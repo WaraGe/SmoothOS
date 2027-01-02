@@ -31,7 +31,7 @@ if not manifest == readme == changelog == updater:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}, Update.java {updater}')
 if beta != 67:
     sys.exit(f'versionCode mismatch: AndroidManifest.xml {beta} (expected 67)')
-for r in sorted(Path('.').glob('README*.md')):
+for r in sorted(Path('.').glob('README*.md')) + sorted(Path('docs').glob('README*.md')):
     if manifest not in r.read_text('utf-8'):
         sys.exit(f'README missing version {manifest}: {r.name}')
 print('version', manifest, 'agrees in manifest, READMEs, CHANGELOG and Update.java')
